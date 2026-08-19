@@ -57,5 +57,6 @@ AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
 ```
 
 See [architecture](docs/architecture.md), [interfaces](docs/interfaces.md),
-[development](docs/development.md), and [operations](docs/operations.md) for the
-team workflow and deployment contract.
+[development](docs/development.md), [perception workflow](docs/perception-workflow.md),
+and [operations](docs/operations.md) for the team workflow and deployment
+contract.

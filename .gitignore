@@ -10,8 +10,12 @@ __pycache__/
 .env
 .idea/
 .vscode/
+data/
 models/**
 !models/README.md
 !models/manifest.yaml
+datasets/**
+!datasets/README.md
+!datasets/manifest.yaml
 test_data/**
 !test_data/README.md
