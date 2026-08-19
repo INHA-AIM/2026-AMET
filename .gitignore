@@ -19,3 +19,5 @@ datasets/**
 !datasets/manifest.yaml
 test_data/**
 !test_data/README.md
+collected_data/
+*.mp4

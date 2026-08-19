@@ -56,6 +56,38 @@ pipeline has been checked:
 AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
 ```
 
+## 카메라 영상 수집
+
+`tools/perception/data_collection/collect_video.py`는 시뮬레이터 카메라 REST API를
+주기적으로 폴링해 raw 프레임을 받아 mp4 영상으로 저장하는 도구다. 스크립트를
+실행하면 바로 녹화가 시작되며, 종료하려면 `Ctrl+C`를 누른다.
+
+설치:
+
+```bash
+pip install -r tools/perception/data_collection/requirements.txt
+```
+
+실행:
+
+```bash
+python tools/perception/data_collection/collect_video.py
+```
+
+카메라 서버 주소(`ROBOT_URL`), 저장 폴더(`OUTPUT_DIR`), 수집 FPS(`FPS`)는
+스크립트 상단의 설정 값을 수정해서 바꿀 수 있다.
+
+수집된 mp4는 파일명에 수집 시각이 포함되어(`collected_video_YYYYMMDD_HHMMSS.mp4`)
+여러 사람이 같은 폴더에 저장해도 덮어쓰지 않는다. 저장 위치는 팀 공유 폴더
+(`Z:\AIM_2026\대회\2026 자율주행 해커톤 경진대회 (AMET)`)이며, Git에는 커밋하지
+않는다 (`.gitignore`의 `*.mp4`, `collected_data/` 규칙 참고).
+
+수집이 끝나면(Ctrl+C 종료 포함) `docs/perception-workflow.md`의 데이터 수집
+컨벤션에 따라 `datasets/manifest.yaml`에 수집본 메타데이터(ID, 시각, 수집자,
+Git commit, 저장 경로, FPS, 프레임 수 등)가 자동으로 기록된다. `scenario`와
+`environment` 항목은 자동으로 채울 수 없어 `TODO` 상태로 남으므로, 수집 후
+직접 채워 넣어야 한다.
+
 ## Team workflows
 
 Perception responsibilities, dataset handling, labeling, backend layout, and
