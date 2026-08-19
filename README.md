@@ -1,22 +1,22 @@
-# AMET Autonomous Driving Stack
+# AMET 자율주행 스택
 
-AMET is a ROS 2 Jazzy workspace for the Autonomous Driving Mobility Expo
-competition. The repository keeps the competition-facing interfaces stable while
-allowing perception, planning, and control implementations to evolve independently.
+AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크스페이스입니다.
+대회 환경과 연결되는 외부 인터페이스는 안정적으로 유지하고, 인지·판단·제어 구현은
+각 파트가 독립적으로 발전시킬 수 있도록 구성합니다.
 
-## Architecture
+## 아키텍처
 
 ```text
-official sensors -> amet_perception -> /amet/perception/state
-                                      -> amet_planning
-                                      -> /amet/planning/cmd_vel
-                                      -> amet_control -> /cmd_vel
+주최 측 센서 -> amet_perception -> /amet/perception/state
+                                   -> amet_planning
+                                   -> /amet/planning/cmd_vel
+                                   -> amet_control -> /cmd_vel
 ```
 
-Only `amet_control` publishes the official `/cmd_vel` command. Motion is disabled
-by default, including in the simulator and vehicle profiles.
+주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_control`만 발행합니다. 시뮬레이터와
+실차 프로필을 포함한 모든 환경에서 차량 동작은 기본적으로 비활성화되어 있습니다.
 
-## Quick start with Docker
+## Docker로 빠르게 시작하기
 
 ```bash
 ./scripts/bootstrap.sh
@@ -25,21 +25,23 @@ docker compose run --rm dev ./scripts/check.sh --full
 docker compose up dev
 ```
 
-The default compose command starts the mock profile. To open a development shell:
+기본 Compose 명령은 mock 프로필을 실행합니다. 개발 셸을 열려면 다음 명령을
+사용합니다.
 
 ```bash
 docker compose run --rm dev bash
 ```
 
-The optional ML profile uses CPU ONNX Runtime by default so it works on every
-developer machine. Select a host-compatible GPU runtime explicitly when needed:
+선택 사항인 ML 프로필은 모든 팀원의 PC에서 실행할 수 있도록 기본적으로 CPU용
+ONNX Runtime을 사용합니다. GPU가 필요할 때는 호스트 환경과 호환되는 런타임을
+명시적으로 선택합니다.
 
 ```bash
 AMET_ONNXRUNTIME_PACKAGE=onnxruntime-gpu docker compose build ml
 docker compose --profile ml run --rm --gpus all ml
 ```
 
-## Native ROS 2 Jazzy
+## 네이티브 ROS 2 Jazzy 환경
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -49,8 +51,8 @@ source install/setup.bash
 ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py profile:=mock
 ```
 
-For simulator or vehicle use, keep `enable_motion:=false` until the complete
-pipeline has been checked:
+시뮬레이터나 실차에서 실행할 때도 전체 파이프라인 검증이 끝나기 전까지
+`enable_motion:=false`를 유지합니다.
 
 ```bash
 AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
@@ -88,14 +90,18 @@ Git commit, 저장 경로, FPS, 프레임 수 등)가 자동으로 기록된다.
 `environment` 항목은 자동으로 채울 수 없어 `TODO` 상태로 남으므로, 수집 후
 직접 채워 넣어야 한다.
 
-## Team workflows
+## 팀 개발 절차
 
-Perception responsibilities, dataset handling, labeling, backend layout, and
-model comparison rules are maintained in the
-[perception workflow](docs/perception-workflow.md). The organizer-provided
-Codespace is validation-only: do not edit source or run Git pull/push there.
+인지 파트의 역할 분담, 데이터 관리, 라벨링, 디렉터리 구성 및 모델 비교 기준은
+[인지 파트 개발 지침](docs/perception-workflow.md)에 정리되어 있습니다. 주최 측에서
+제공한 Codespace에는 팀 저장소를 클론하여 시뮬레이터 검증을 진행할 수 있습니다.
+대회 전에는 작은 수정도 Codespace에서 바로 반영할 수 있지만, 검증 후 즉시 커밋하고
+push하여 Codespace에만 존재하는 변경 사항을 남기지 않습니다.
 
-See [architecture](docs/architecture.md), [interfaces](docs/interfaces.md),
-[development](docs/development.md), [perception workflow](docs/perception-workflow.md),
-and [operations](docs/operations.md) for the team workflow and deployment
-contract.
+팀 개발 및 배포 규칙은 다음 문서를 참고합니다.
+
+- [아키텍처](docs/architecture.md)
+- [인터페이스](docs/interfaces.md)
+- [개발 지침](docs/development.md)
+- [인지 파트 개발 지침](docs/perception-workflow.md)
+- [시뮬레이터 및 실차 운영 지침](docs/operations.md)
