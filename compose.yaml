@@ -1,0 +1,38 @@
+name: amet
+
+x-amet-common: &amet-common
+  network_mode: host
+  ipc: host
+  stdin_open: true
+  tty: true
+  volumes:
+    - .:/workspace
+  working_dir: /workspace
+  environment:
+    ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+
+services:
+  dev:
+    <<: *amet-common
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+      args:
+        USER_UID: ${UID:-1000}
+        USER_GID: ${GID:-1000}
+    command: >-
+      bash -lc "./scripts/build.sh &&
+      source install/setup.bash &&
+      ros2 launch amet_bringup amet.launch.py profile:=mock enable_motion:=false"
+
+  ml:
+    <<: *amet-common
+    profiles: [ml]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.ml
+      args:
+        USER_UID: ${UID:-1000}
+        USER_GID: ${GID:-1000}
+        ONNXRUNTIME_PACKAGE: ${AMET_ONNXRUNTIME_PACKAGE:-onnxruntime}
+    command: bash

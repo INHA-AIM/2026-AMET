@@ -1,0 +1,12 @@
+.git
+.github
+build
+install
+log
+models/*
+!models/README.md
+!models/manifest.yaml
+test_data/*
+!test_data/README.md
+__pycache__
+*.pyc

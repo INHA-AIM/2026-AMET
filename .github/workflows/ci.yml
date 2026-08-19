@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main, race]
+  pull_request:
+
+jobs:
+  full-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build development image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.dev
+          load: true
+          tags: amet-dev:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Full ROS checks
+        run: >-
+          docker run --rm --user root --network host
+          -v "${{ github.workspace }}:/workspace"
+          -w /workspace amet-dev:ci
+          bash -lc './scripts/check.sh --full'

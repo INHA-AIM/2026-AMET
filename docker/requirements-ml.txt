@@ -1,0 +1,2 @@
+# Keep model-specific frameworks out of the core image.
+numpy>=1.26,<3

@@ -1,0 +1,17 @@
+build/
+install/
+log/
+.colcon/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.env
+.idea/
+.vscode/
+models/**
+!models/README.md
+!models/manifest.yaml
+test_data/**
+!test_data/README.md

@@ -1,0 +1,28 @@
+amet_perception:
+  ros__parameters:
+    camera_topic: /camera/image_raw/compressed
+    scan_topic: /scan_filtered
+    odom_topic: /odom
+    output_topic: /amet/perception/state
+    publish_rate_hz: 10.0
+    sensor_timeout_sec: 0.5
+    placeholder_valid: false
+
+amet_planning:
+  ros__parameters:
+    input_topic: /amet/perception/state
+    output_topic: /amet/planning/cmd_vel
+    publish_rate_hz: 10.0
+    input_timeout_sec: 0.5
+    target_speed_mps: 0.3
+    lateral_gain: 0.8
+    heading_gain: 1.0
+
+amet_control:
+  ros__parameters:
+    input_topic: /amet/planning/cmd_vel
+    output_topic: /cmd_vel
+    publish_rate_hz: 20.0
+    input_timeout_sec: 0.5
+    max_speed_mps: 0.5
+    max_steering_rate_rps: 1.0
