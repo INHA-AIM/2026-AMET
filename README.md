@@ -56,6 +56,13 @@ pipeline has been checked:
 AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
 ```
 
+## Team workflows
+
+Perception responsibilities, dataset handling, labeling, backend layout, and
+model comparison rules are maintained in the
+[perception workflow](docs/perception-workflow.md). The organizer-provided
+Codespace is validation-only: do not edit source or run Git pull/push there.
+
 See [architecture](docs/architecture.md), [interfaces](docs/interfaces.md),
 [development](docs/development.md), [perception workflow](docs/perception-workflow.md),
 and [operations](docs/operations.md) for the team workflow and deployment

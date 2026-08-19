@@ -70,12 +70,16 @@ OpenCV 및 학습 모델의 세부 출력은 backend 내부에 둔다. tensor, m
 1. 먼저 인지 대상의 우선순위와 클래스·annotation 규칙을 합의한다.
 2. 소량의 대표 데이터를 세 명이 함께 pilot 라벨링한다.
 3. pilot 결과를 학습·시각화하여 빠진 클래스와 애매한 경계 규칙을 수정한다.
-4. annotation 규칙을 고정하고 전체 데이터를 분담해 라벨링한다.
+4. annotation 규칙을 고정하고 Roboflow에서 전체 데이터를 분담해 라벨링한다.
 5. dataset version과 시나리오 단위 train/validation/test split을 확정한다.
 6. 우선순위에 따라 후보 모델을 담당자별로 나누어 동일 데이터로 학습한다.
 7. OpenCV baseline과 학습 모델을 같은 test split 및 rosbag으로 평가한다.
 8. 선택된 backend를 먼저 `sim` profile에 연결하고 검증 후 vehicle 적용을
    결정한다.
+
+Roboflow project credential과 API key는 Git에 저장하지 않는다. export한 이미지,
+라벨과 dataset archive도 artifact 저장소에서 관리하고 Git에는 dataset version과
+변환 규칙만 기록한다.
 
 전체 라벨링부터 시작하지 않는 이유는 annotation 규칙이 바뀌었을 때 대규모
 재작업이 발생하기 때문이다. pilot 데이터가 실제 학습과 평가 코드까지 한 번

@@ -18,11 +18,26 @@ AMET_PROFILE=sim AMET_ENABLE_MOTION=false \
 Only set `AMET_ENABLE_MOTION=true` after checking topic mappings, command limits,
 stale-input stopping, and the physical emergency-stop procedure.
 
-## Simulator edits
+## Organizer-provided Codespace policy
 
-Small changes that have run successfully in the simulator may be committed there,
-rebased on `origin/main`, checked, and pushed directly. Preserve unverified or
-alternative work on an `exp/*` branch so it cannot break the shared default.
+The organizer-provided Codespace is a deployment and validation environment, not
+a development workspace. Do not edit team source files or run `git pull`,
+`git push`, `git commit`, merge, or rebase there.
+
+All changes must be implemented, reviewed, tested, committed, and pushed from a
+team member's local development environment. A designated integrator then uploads
+a snapshot of the exact validated commit to the Codespace, builds it, and records
+the commit SHA, profile, model version, and scenario with the test result.
+
+If a problem is discovered in the Codespace, reproduce and fix it locally first.
+Upload a new commit snapshot after local checks pass; do not preserve an emergency
+edit that exists only in the Codespace.
+
+This policy prevents ephemeral simulator edits and an unknown remote state from
+becoming the team's unofficial source of truth. `main` remains the only shared
+development source of truth.
+
+## Simulator validation
 
 After a simulator validation, tag the exact commit:
 
