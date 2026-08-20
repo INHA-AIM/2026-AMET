@@ -114,6 +114,30 @@ Git commit, 저장 경로, FPS, 프레임 수 등)가 자동으로 기록된다.
 직접 채워 넣어야 한다. 두 스크립트 모두 이 등록 로직을
 `tools/perception/data_collection/dataset_manifest.py` 공용 모듈로 공유한다.
 
+### 자동 라벨용 동기 수집 (S2)
+
+위 프레임 덤프는 **사진만** 남긴다. 라벨을 손으로 찍지 않고 투영으로 자동 생성하려면
+사진마다 **그때의** 카메라 각도·차량 pose·물체 pose 가 같이 있어야 한다. 그래서 bag 으로
+묶는 경로를 따로 둔다.
+
+```bash
+# 터미널 1·2·3
+ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+SCENARIO="설명" ./tools/perception/data_collection/record_session.sh
+```
+
+수집한 bag 이 라벨 생성에 쓸 수 있는 상태인지 검사:
+
+```bash
+python3 tools/perception/data_collection/check_bag.py <세션>/bag
+```
+
+> **시뮬에서 처음 돌린다면 [S2 실증 runbook](docs/perception-s2-runbook.md) 을 먼저 읽으세요.**
+> 이 파이프라인은 ROS 2 와 시뮬레이터가 없는 환경에서 작성돼서, `ros2 topic echo` 의 출력
+> 형식과 20 Hz HTTP 폴링 유지 여부 등 **실측으로만 확인되는 가정**이 남아 있습니다.
+> runbook 의 §4 에 확인 명령과 보고 양식이 있습니다.
+
 ## 팀 개발 절차
 
 인지 파트의 역할 분담, 데이터 관리, 라벨링, 디렉터리 구성 및 모델 비교 기준은
@@ -128,4 +152,6 @@ push하여 Codespace에만 존재하는 변경 사항을 남기지 않습니다.
 - [인터페이스](docs/interfaces.md)
 - [개발 지침](docs/development.md)
 - [인지 파트 개발 지침](docs/perception-workflow.md)
+- [인지 학습 파이프라인 입문](docs/perception-primer.md) — 학습 모델이 처음이라면
+- [S2 수집 실증 runbook](docs/perception-s2-runbook.md) — 시뮬에서 처음 돌릴 때
 - [시뮬레이터 및 실차 운영 지침](docs/operations.md)

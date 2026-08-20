@@ -214,6 +214,17 @@ SCENARIO="콘 6개 예선배치, 시계방향 1랩" ./tools/perception/data_coll
 
 재생은 `ros2 bag play <세션>/bag --clock`. **투영 코드를 고쳐도 재수집 없이 라벨만 다시 만든다.**
 
+수집 결과가 라벨 생성에 쓸 수 있는지는 `check_bag.py` 로 검사한다. 필수 토픽 존재, 카메라와
+pose 의 **시계 정합**, 프레임-pose 매칭 간격을 본다.
+
+```bash
+python3 tools/perception/data_collection/check_bag.py <세션>/bag
+```
+
+> 시뮬에서 처음 돌린다면 [S2 실증 runbook](./perception-s2-runbook.md) 을 따른다.
+> 개발 환경에 ROS 2 가 없어 확인하지 못한 가정(echo 출력 형식, 폴링률, 시계 정합)이
+> runbook §4 에 정리돼 있고, 각각 확인 명령과 실패 시 조치가 있다.
+
 `sim_truth_publisher` 는 **시뮬 전용**이다. 실차에는 `/sim/api` 가 없어 `config/vehicle/system.yaml`
 에 넣지 않았다.
 

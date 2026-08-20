@@ -30,7 +30,7 @@ HTTP 는 별도 스레드에서 돌린다. 타이머 콜백에서 직접 요청�
 
 import json
 import threading
-import urllib.error
+import time
 import urllib.request
 
 import rclpy
@@ -40,7 +40,6 @@ from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReli
 from std_msgs.msg import String
 
 from amet_perception.sim_truth import (
-    SimTruthError,
     parse_objects,
     parse_vehicle_pose,
     summarize_objects,
@@ -65,6 +64,8 @@ class SimTruthPublisher(Node):
         self.declare_parameter("request_timeout_sec", 0.5)
         self.declare_parameter("frame_id", "map")
         self.declare_parameter("warn_period_sec", 5.0)
+        # 실측 폴링률 보고 주기. 0 이면 끈다.
+        self.declare_parameter("report_period_sec", 10.0)
 
         self.base = str(self.get_parameter("sim_api_base").value).rstrip("/")
         self.timeout = float(self.get_parameter("request_timeout_sec").value)
@@ -77,14 +78,33 @@ class SimTruthPublisher(Node):
 
         self._stop = threading.Event()
         self._threads = []
+        self._world_published = False
+        self._clock_warned = False
+        # 실제 폴링률을 측정해 목표 rate 를 지킬 수 있는지 보고한다.
+        # 20 Hz HTTP 폴링이 유지되는지는 실측 전에는 알 수 없다.
+        self._stats = {
+            "vehicle": {"ok": 0, "fail": 0, "last_latency": 0.0},
+            "objects": {"ok": 0, "fail": 0, "last_latency": 0.0},
+        }
+        self._targets = {
+            "vehicle": max(float(self.get_parameter("vehicle_rate_hz").value), 0.1),
+            "objects": max(float(self.get_parameter("objects_rate_hz").value), 0.1),
+        }
+        self._last_report = time.monotonic()
 
-        self.get_logger().info(f"시뮬 정답 재발행 시작: {self.base}")
+        use_sim_time = bool(self.get_parameter("use_sim_time").value)
+        self.get_logger().info(
+            f"시뮬 정답 재발행 시작: {self.base} (use_sim_time={use_sim_time}). "
+            "카메라 프레임과 같은 시계여야 라벨 시간 정합이 맞는다."
+        )
         self._publish_world_once()
 
-        self._spawn("vehicle", "/pose", float(self.get_parameter("vehicle_rate_hz").value),
-                    self._handle_pose)
-        self._spawn("objects", "/objects", float(self.get_parameter("objects_rate_hz").value),
-                    self._handle_objects)
+        self._spawn("vehicle", "/pose", self._targets["vehicle"], self._handle_pose)
+        self._spawn("objects", "/objects", self._targets["objects"], self._handle_objects)
+
+        report_period = float(self.get_parameter("report_period_sec").value)
+        if report_period > 0:
+            self.create_timer(report_period, self._report)
 
     # ---------- HTTP ----------
 
@@ -102,29 +122,70 @@ class SimTruthPublisher(Node):
         self._threads.append(thread)
 
     def _poll_loop(self, name, path, period, handler):
-        """주기적으로 한 엔드포인트를 읽어 발행한다. 실패해도 죽지 않고 계속 시도한다."""
+        """주기적으로 한 엔드포인트를 읽어 발행한다.
+
+        **어떤 예외에도 스레드가 죽으면 안 된다.** 죽으면 그 토픽만 조용히 사라져서,
+        수집이 끝난 뒤에야 라벨을 만들 수 없다는 걸 알게 된다. 그래서 광범위하게 잡고
+        계속 재시도한다.
+
+        로그 억제는 rclpy 의 ``throttle_duration_sec`` 대신 직접 센다. 그 인자가 없는
+        배포판에서 ``TypeError`` 가 나면 하필 except 블록 안이라 스레드가 죽는다.
+        """
         failures = 0
+        last_warn = 0.0
+        stats = self._stats[name]
         while not self._stop.is_set():
+            started = time.monotonic()
             try:
                 handler(self._get_json(path))
                 if failures:
                     self.get_logger().info(f"[{name}] 복구됨 (연속 실패 {failures}회 뒤)")
                     failures = 0
-            except (urllib.error.URLError, OSError, json.JSONDecodeError, SimTruthError) as exc:
+                stats["ok"] += 1
+                stats["last_latency"] = time.monotonic() - started
+            except Exception as exc:  # noqa: BLE001 - 스레드 생존이 최우선
                 failures += 1
-                self.get_logger().warning(
-                    f"[{name}] {path} 폴링 실패 #{failures}: {exc}",
-                    throttle_duration_sec=self.warn_period,
-                )
-            self._stop.wait(period)
+                stats["fail"] += 1
+                now = time.monotonic()
+                if now - last_warn >= self.warn_period:
+                    last_warn = now
+                    self.get_logger().warning(
+                        f"[{name}] {path} 폴링 실패 #{failures}: {type(exc).__name__}: {exc}"
+                    )
+            # 절대시각 기준으로 다음 주기를 잡아 처리 지연이 누적되지 않게 한다.
+            remaining = period - (time.monotonic() - started)
+            self._stop.wait(max(remaining, 0.0))
 
     # ---------- 핸들러 ----------
 
+    def _stamp(self):
+        """현재 시각. 시계가 아직 안 섰으면 ``None``.
+
+        ``use_sim_time`` 이 켜져 있으면 ``/clock`` 이 오기 전까지 0 을 돌려준다. 그 0 으로
+        stamp 를 찍으면 카메라 프레임과 시간 정합이 안 맞는 데이터가 조용히 쌓인다.
+        """
+        now = self.get_clock().now()
+        if now.nanoseconds == 0:
+            return None
+        return now.to_msg()
+
     def _handle_pose(self, payload):
+        stamp = self._stamp()
+        if stamp is None:
+            if not self._clock_warned:
+                self._clock_warned = True
+                self.get_logger().warning(
+                    "시계가 아직 0 이다. use_sim_time 이 true 인데 /clock 이 안 오는 상태로 보인다. "
+                    "stamp 없는 pose 는 라벨 정합에 쓸 수 없으므로 발행을 보류한다."
+                )
+            return
+        if self._clock_warned:
+            self._clock_warned = False
+            self.get_logger().info("시계 복구됨. pose 발행 재개.")
         x, y, z, yaw = parse_vehicle_pose(payload)
         qx, qy, qz, qw = yaw_to_quaternion(yaw)
         msg = PoseStamped()
-        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.stamp = stamp
         msg.header.frame_id = self.frame_id
         msg.pose.position.x = x
         msg.pose.position.y = y
@@ -141,6 +202,35 @@ class SimTruthPublisher(Node):
             {"world": world, "objects": objects}, ensure_ascii=False, separators=(",", ":")
         )))
 
+    def _report(self):
+        """실측 폴링률을 주기적으로 남긴다.
+
+        목표 rate 를 못 따라가면 라벨의 시간 정합이 나빠지므로, 로그만 보고도
+        rate 를 낮춰야 하는지 판단할 수 있어야 한다.
+        """
+        now = time.monotonic()
+        elapsed = now - self._last_report
+        self._last_report = now
+        if elapsed <= 0:
+            return
+        parts = []
+        for name, stats in self._stats.items():
+            achieved = stats["ok"] / elapsed
+            target = self._targets[name]
+            mark = "" if achieved >= target * 0.8 else "  <-- 목표 미달"
+            parts.append(
+                f"{name} {achieved:.1f}/{target:.0f}Hz "
+                f"(지연 {stats['last_latency'] * 1000:.0f}ms, 실패 {stats['fail']}){mark}"
+            )
+            stats["ok"] = 0
+            stats["fail"] = 0
+        self.get_logger().info("폴링률 — " + " | ".join(parts))
+
+        # 시작할 때 실패했으면 계속 재시도한다. 월드 식별 정보가 없으면 나중에
+        # 어느 월드에서 모은 bag 인지 알 수 없다.
+        if not self._world_published:
+            self._publish_world_once()
+
     def _publish_world_once(self):
         """월드 식별 정보를 latch 한다. 실패해도 노드는 계속 돈다."""
         try:
@@ -152,6 +242,7 @@ class SimTruthPublisher(Node):
             return
         ident = {k: payload.get(k) for k in ("world", "world_id", "rev", "display", "evaluation")}
         self.pub_world.publish(String(data=json.dumps(ident, ensure_ascii=False)))
+        self._world_published = True
         self.get_logger().info(
             f"월드: {ident.get('display')} (world_id {ident.get('world_id')}, "
             f"evaluation {ident.get('evaluation')})"

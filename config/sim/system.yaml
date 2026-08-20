@@ -1,6 +1,9 @@
 sim_truth_publisher:
   ros__parameters:
     # 시뮬 전용. 실차에는 /sim/api 가 없으므로 config/vehicle 에는 두지 않는다.
+    # 카메라 프레임(gz 브리지)은 시뮬 시간으로 stamp 된다. 재발행하는 pose 도 같은
+    # 시계여야 프레임과 pose 를 짝지을 수 있다. 다르면 라벨이 통째로 어긋난다.
+    use_sim_time: true
     sim_api_base: http://localhost/sim/api
     vehicle_rate_hz: 20.0
     objects_rate_hz: 5.0

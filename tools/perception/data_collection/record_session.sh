@@ -64,13 +64,20 @@ fi
 # 카메라 각도가 틀어진 채 모으면 라벨이 전부 어긋난다. 각도 정합을 확인하고 시작한다.
 if [[ "${SKIP_LOCK_CHECK:-0}" != "1" ]]; then
   echo "카메라 자세 정합 확인 중..."
+  # ros2 topic echo 의 출력 형식은 배포판마다 다르다(True / true / "data: true").
+  # 정확한 형태를 가정하지 않고 참/거짓 토큰의 존재만 본다.
   LOCKED="$(timeout 10 ros2 topic echo /camera_pose_hold/locked std_msgs/msg/Bool \
-              --once --field data 2>/dev/null | tr -d '[:space:]' || true)"
-  case "$LOCKED" in
-    True|true) echo "  정합 확인." ;;
-    False|false) die "카메라 자세가 목표에서 벗어나 있다. camera_pose_hold 로그를 확인." ;;
-    *) die "/camera_pose_hold/locked 를 읽지 못했다 (받은 값: '${LOCKED}')." ;;
-  esac
+              --once --field data 2>/dev/null || true)"
+  if grep -qiw 'true' <<<"$LOCKED"; then
+    echo "  정합 확인."
+  elif grep -qiw 'false' <<<"$LOCKED"; then
+    die "카메라 자세가 목표에서 벗어나 있다. camera_pose_hold 로그를 확인."
+  else
+    die "/camera_pose_hold/locked 를 읽지 못했다. 받은 출력: '${LOCKED}'
+  camera_pose_hold 가 떠 있는지 확인하고, 그래도 안 되면 이 출력을 팀에 공유해 주세요
+  (ros2 topic echo --field 의 출력 형식이 배포판마다 달라 파싱을 맞춰야 할 수 있습니다).
+  임시로 넘어가려면 SKIP_LOCK_CHECK=1."
+  fi
 fi
 
 mkdir -p "$SESSION"
@@ -81,23 +88,25 @@ git_dirty="$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | head -c1)"
 
 # 어떤 월드인지 bag 밖에서도 바로 보이게 남긴다. 연습 월드와 대회 월드를 섞으면
 # 트랙 길이·도로폭·콘 크기가 달라서 라벨이 무의미해진다.
-world_json="$(timeout 5 ros2 topic echo /sim_truth_publisher/world std_msgs/msg/String \
-                --once --field data 2>/dev/null | tr -d '\n' || echo '')"
+world_raw="$(timeout 5 ros2 topic echo /sim_truth_publisher/world std_msgs/msg/String \
+               --once --field data 2>/dev/null || echo '')"
 
-tilt_deg="$(timeout 5 ros2 param get /camera_pose_hold tilt_down_deg 2>/dev/null \
-             | grep -o '[-0-9.]*$' || echo unknown)"
+tilt_raw="$(timeout 5 ros2 param get /camera_pose_hold tilt_down_deg 2>/dev/null || echo '')"
 
-cat > "$SESSION/meta.json" <<EOF
-{
-  "stamp": "${STAMP}",
-  "git_sha": "${git_sha}",
-  "hostname": "$(hostname)",
-  "world": ${world_json:-null},
-  "camera_tilt_down_deg": "${tilt_deg}",
-  "scenario": "${SCENARIO:-}",
-  "notes": "${NOTES:-}"
+# JSON 조립은 session_meta.py 에 맡긴다. ros2 topic echo / param get 의 출력 형식이
+# 배포판마다 달라서(값만 / 'data:' 접두 / '---' 구분자 / 따옴표 이스케이프) 셸에서
+# 조립하면 깨진 JSON 이 조용히 만들어진다. 그쪽은 단위 테스트로 형식 변형을 커버한다.
+STAMP="$STAMP" GIT_SHA="$git_sha" HOSTNAME_="$(hostname)" \
+WORLD_RAW="$world_raw" TILT_RAW="$tilt_raw" \
+SCENARIO="${SCENARIO:-}" NOTES="${NOTES:-}" \
+  python3 "$(dirname "${BASH_SOURCE[0]}")/session_meta.py" "$SESSION/meta.json"
+
+read_meta() {
+  python3 -c 'import json,sys;v=json.load(open(sys.argv[1])).get(sys.argv[2]);print("" if v is None else v)' \
+    "$SESSION/meta.json" "$1" 2>/dev/null || echo ''
 }
-EOF
+world_json="$(read_meta world)"
+tilt_deg="$(read_meta camera_tilt_down_deg)"
 
 printf '%s\n' "${TOPICS[@]}" > "$SESSION/topics.txt"
 
