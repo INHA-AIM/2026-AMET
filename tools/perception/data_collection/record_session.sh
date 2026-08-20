@@ -64,7 +64,8 @@ fi
 # 카메라 각도가 틀어진 채 모으면 라벨이 전부 어긋난다. 각도 정합을 확인하고 시작한다.
 if [[ "${SKIP_LOCK_CHECK:-0}" != "1" ]]; then
   echo "카메라 자세 정합 확인 중..."
-  # ros2 topic echo 의 출력 형식은 배포판마다 다르다(True / true / "data: true").
+  # [미검증 U1 — docs/perception-s2-runbook.md §4] ros2 topic echo 의 출력 형식은
+  # 배포판마다 다르다(True / true / "data: true" / '---' 구분자 동반).
   # 정확한 형태를 가정하지 않고 참/거짓 토큰의 존재만 본다.
   LOCKED="$(timeout 10 ros2 topic echo /camera_pose_hold/locked std_msgs/msg/Bool \
               --once --field data 2>/dev/null || true)"

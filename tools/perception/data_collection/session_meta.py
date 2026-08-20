@@ -13,6 +13,10 @@
 셸 heredoc 으로 JSON 을 조립하면 이런 변형에서 **깨진 JSON 이 조용히 만들어진다.** 수집이
 끝난 뒤에야 메타데이터가 쓸모없다는 걸 알게 되므로, 파싱을 여기로 빼서 테스트한다.
 
+[미검증 U1 — docs/perception-s2-runbook.md §4] 위 변형은 단위 테스트로 커버했지만
+**Jazzy 의 실제 출력은 확인하지 못했다.** ``verify_s2.sh`` 가 실제 출력을 ``cat -A`` 로
+찍고 이 파서가 소화하는지 판정한다. 실패하면 그 원문을 보고 파서를 맞춘다.
+
 실행:
     python3 session_meta.py <출력경로>
 환경변수로 입력을 받는다: STAMP GIT_SHA HOSTNAME_ WORLD_RAW TILT_RAW SCENARIO NOTES
