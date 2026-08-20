@@ -2,22 +2,21 @@
 
 import time
 
-from amet_msgs.msg import PerceptionState
+from amet_msgs.msg import PerceptionState, PlanningLaneResult
 from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.node import Node
 
 
 class EndToEndProbe(Node):
-    """Observe valid state and moving commands on both command boundaries."""
+    """Observe lane input, motion, and fail-safe stop across the pipeline."""
 
     def __init__(self) -> None:
         super().__init__("amet_e2e_probe")
         self.seen_state = False
-        self.seen_plan = False
+        self.seen_lane = False
         self.seen_control = False
         self.seen_invalid_after_motion = False
-        self.seen_plan_stop_after_motion = False
         self.seen_control_stop_after_motion = False
         self.create_subscription(
             PerceptionState,
@@ -26,7 +25,10 @@ class EndToEndProbe(Node):
             10,
         )
         self.create_subscription(
-            Twist, "/amet/planning/cmd_vel", self._on_plan, 10
+            PlanningLaneResult,
+            "/amet/perception/planning_lane",
+            self._on_lane,
+            10,
         )
         self.create_subscription(Twist, "/cmd_vel", self._on_control, 10)
 
@@ -35,10 +37,8 @@ class EndToEndProbe(Node):
         if self.seen_control and not state.valid:
             self.seen_invalid_after_motion = True
 
-    def _on_plan(self, command: Twist) -> None:
-        self.seen_plan = self.seen_plan or command.linear.x > 0.0
-        if self.seen_control and command.linear.x == 0.0:
-            self.seen_plan_stop_after_motion = True
+    def _on_lane(self, lane: PlanningLaneResult) -> None:
+        self.seen_lane = self.seen_lane or (lane.valid and bool(lane.path))
 
     def _on_control(self, command: Twist) -> None:
         if command.linear.x > 0.0:
@@ -51,10 +51,9 @@ class EndToEndProbe(Node):
         return all(
             (
                 self.seen_state,
-                self.seen_plan,
+                self.seen_lane,
                 self.seen_control,
                 self.seen_invalid_after_motion,
-                self.seen_plan_stop_after_motion,
                 self.seen_control_stop_after_motion,
             )
         )
@@ -70,10 +69,9 @@ def main(args=None) -> None:
         if not node.complete:
             node.get_logger().error(
                 "missing pipeline observations: "
-                f"state={node.seen_state}, plan={node.seen_plan}, "
+                f"state={node.seen_state}, lane={node.seen_lane}, "
                 f"control={node.seen_control}, "
                 f"invalid_after_motion={node.seen_invalid_after_motion}, "
-                f"plan_stop={node.seen_plan_stop_after_motion}, "
                 f"control_stop={node.seen_control_stop_after_motion}"
             )
             raise SystemExit(1)

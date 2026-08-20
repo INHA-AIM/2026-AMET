@@ -7,23 +7,21 @@ ownership. Internal nodes and algorithms may change as experiments mature. The
 small set of cross-package topics is the stable integration contract.
 
 ```text
-CompressedImage / LaserScan / Odometry
-                 |
-                 v
-        amet_perception
-                 | /amet/perception/state
-                 v
-          amet_planning
-                 | /amet/planning/cmd_vel
-                 v
-           amet_control
-                 | /cmd_vel
-                 v
-       simulator or vehicle
+CompressedImage --------> amet_perception
+                                |
+                                | /amet/perception/planning_lane
+                                | PlanningLaneResult (vehicle frame)
+Odometry ---------------------->|
+                                v
+                         amet_control
+                                | /cmd_vel
+                                v
+                      simulator or vehicle
 ```
 
-`amet_control` is the only component permitted to publish `/cmd_vel`. It clamps
-commands and emits a stop command when its input is stale or motion is disabled.
+`amet_control` is the only component permitted to publish `/cmd_vel`. It applies
+Advanced Stanley control to the vehicle-frame lane path and emits a stop command
+when lane or odometry input is stale, invalid, or motion is disabled.
 The initial perception implementation is deliberately a placeholder and reports
 invalid output outside the mock profile.
 

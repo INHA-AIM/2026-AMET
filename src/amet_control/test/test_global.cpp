@@ -1,0 +1,43 @@
+#include <cmath>
+#include <stdexcept>
+
+#include "Global/global.hpp"
+#include "gtest/gtest.h"
+
+TEST(GlobalCalculation, ClampValue)
+{
+  EXPECT_DOUBLE_EQ(amet_control::ClampValue(2.0, -0.5, 0.5), 0.5);
+  EXPECT_DOUBLE_EQ(amet_control::ClampValue(-3.0, -1.0, 1.0), -1.0);
+  EXPECT_THROW((void)amet_control::ClampValue(0.0, 1.0, -1.0), std::invalid_argument);
+}
+
+TEST(GlobalCalculation, NormalizeAngle)
+{
+  EXPECT_NEAR(amet_control::NormalizeAngle(3.0 * amet_control::c_PI), amet_control::c_PI, 1e-12);
+  EXPECT_NEAR(amet_control::NormalizeAngle(-3.0 * amet_control::c_PI), -amet_control::c_PI, 1e-12);
+}
+
+TEST(GlobalCalculation, ClosestProjectionUsesForwardPath)
+{
+  const std::vector<amet_control::Point2D> path = {
+    {0.2, 0.1},
+    {0.5, 0.1},
+    {1.0, 0.1},
+  };
+  const auto projection = amet_control::FindClosestPathProjection(path, 0.0);
+  ASSERT_TRUE(projection.valid);
+  EXPECT_NEAR(projection.x, 0.2, 1e-12);
+  EXPECT_NEAR(projection.y, 0.1, 1e-12);
+  EXPECT_NEAR(projection.tangent_x, 1.0, 1e-12);
+}
+
+TEST(GlobalCalculation, BicycleModelUsesConfiguredWheelbase)
+{
+  EXPECT_NEAR(
+    amet_control::BicycleYawRate(0.1, 0.1, 0.18),
+    0.1 / 0.18 * std::tan(0.1),
+    1e-12);
+  EXPECT_THROW(
+    (void)amet_control::BicycleYawRate(0.1, 0.1, 0.0),
+    std::invalid_argument);
+}

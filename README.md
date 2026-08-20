@@ -7,10 +7,11 @@ AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크�
 ## 아키텍처
 
 ```text
-주최 측 센서 -> amet_perception -> /amet/perception/state
-                                   -> amet_planning
-                                   -> /amet/planning/cmd_vel
-                                   -> amet_control -> /cmd_vel
+카메라 -> amet_perception -> /amet/perception/planning_lane
+                                      |
+/odom --------------------------------+
+                                      v
+                                amet_control -> /cmd_vel
 ```
 
 주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_control`만 발행합니다. 시뮬레이터와

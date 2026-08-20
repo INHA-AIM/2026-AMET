@@ -2,6 +2,7 @@
 
 import math
 
+from amet_msgs.msg import LanePoint, PlanningLaneResult
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.node import Node
@@ -19,6 +20,9 @@ class MockSensors(Node):
         ).value
         scan_topic = self.declare_parameter("scan_topic", "/scan_filtered").value
         odom_topic = self.declare_parameter("odom_topic", "/odom").value
+        planning_lane_topic = self.declare_parameter(
+            "planning_lane_topic", "/amet/perception/planning_lane"
+        ).value
         rate = float(self.declare_parameter("publish_rate_hz", 10.0).value)
         self._stop_after = float(
             self.declare_parameter("stop_after_sec", 0.0).value
@@ -32,6 +36,10 @@ class MockSensors(Node):
             LaserScan, scan_topic, qos_profile_sensor_data
         )
         self._odom = self.create_publisher(Odometry, odom_topic, 10)
+        self._planning_lane = self.create_publisher(
+            PlanningLaneResult, planning_lane_topic, 10
+        )
+        self._frame_sequence = 0
         self.create_timer(1.0 / rate, self._publish)
 
     def _publish(self) -> None:
@@ -65,6 +73,21 @@ class MockSensors(Node):
         odom.child_frame_id = "base_link"
         odom.pose.pose.orientation.w = 1.0
         self._odom.publish(odom)
+
+        self._frame_sequence += 1
+        lane = PlanningLaneResult()
+        lane.valid = True
+        lane.frame_sequence = self._frame_sequence
+        lane.confidence = 0.99
+        lane.heading_rad = 0.0
+        lane.has_corner = False
+        lane.distance_to_corner_m = 0.0
+        for x in (0.20, 0.50, 1.00):
+            point = LanePoint()
+            point.x = x
+            point.y = 0.0
+            lane.path.append(point)
+        self._planning_lane.publish(lane)
 
 
 def main(args=None) -> None:

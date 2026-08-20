@@ -25,12 +25,18 @@ Unknown perception values are governed by the validity/detection fields. Model
 tensors, segmentation masks, and framework-specific outputs must remain private
 to the perception package.
 
-`/amet/planning/cmd_vel` and `/cmd_vel` use `geometry_msgs/msg/Twist`.
-`/cmd_vel` has one publisher: `amet_control`.
+`/amet/perception/planning_lane` uses
+`amet_msgs/msg/PlanningLaneResult`. Its path is ordered near-to-far in the
+vehicle base frame, where +x is forward and +y is left.
+
+`/cmd_vel` uses `geometry_msgs/msg/Twist` and has one publisher:
+`amet_control`. Control obtains measured longitudinal speed from
+`nav_msgs/msg/Odometry` on `/odom`.
 
 ## Safety contract
 
 - Motion is disabled unless `enable_motion:=true` is supplied explicitly.
-- Stale or invalid perception produces a zero planning command.
-- Stale planning commands produce a zero official command.
-- Control clamps linear and angular velocity to profile limits.
+- Stale or invalid lane perception produces a zero official command.
+- Missing or stale odometry produces a zero official command.
+- Control clamps linear velocity, steering angle, steering rate, and yaw rate
+  to profile limits.

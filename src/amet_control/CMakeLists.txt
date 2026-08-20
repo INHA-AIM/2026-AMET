@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.8)
+project(amet_control)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+find_package(ament_cmake REQUIRED)
+find_package(amet_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+
+add_library(amet_control_core STATIC
+  src/Global/global.cpp
+  src/Control/control.cpp
+)
+target_compile_features(amet_control_core PUBLIC cxx_std_17)
+target_include_directories(amet_control_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+  $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
+)
+
+add_executable(control_node src/main.cpp)
+target_compile_features(control_node PUBLIC cxx_std_17)
+target_link_libraries(control_node amet_control_core)
+ament_target_dependencies(control_node amet_msgs geometry_msgs nav_msgs rclcpp)
+
+install(TARGETS control_node
+  DESTINATION lib/${PROJECT_NAME}
+)
+install(DIRECTORY src/Control src/Global
+  DESTINATION include/${PROJECT_NAME}
+  FILES_MATCHING PATTERN "*.hpp"
+)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_global test/test_global.cpp)
+  target_compile_features(test_global PUBLIC cxx_std_17)
+  target_link_libraries(test_global amet_control_core)
+
+  ament_add_gtest(test_control test/test_control.cpp)
+  target_compile_features(test_control PUBLIC cxx_std_17)
+  target_link_libraries(test_control amet_control_core)
+endif()
+
+ament_package()
