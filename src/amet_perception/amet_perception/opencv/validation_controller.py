@@ -232,7 +232,7 @@ def main(args=None):
     camera_timeout = float(
         node.declare_parameter(
             "camera_timeout_sec",
-            0.30
+            0.75
         ).value
     )
 
@@ -249,6 +249,7 @@ def main(args=None):
     last_sequence = 0
     last_frame_at = time.monotonic()
     last_report_at = 0.0
+    last_no_subscriber_warning_at = 0.0
     stopped_for_stale_camera = False
 
     node.get_logger().warning(
@@ -271,6 +272,18 @@ def main(args=None):
             )
             now = time.monotonic()
 
+            if (
+                enabled
+                and publisher.get_subscription_count() == 0
+                and now - last_no_subscriber_warning_at >= 2.0
+            ):
+                node.get_logger().error(
+                    f"No subscriber on {output_topic}. Start amet_control "
+                    "in a separate terminal; nonzero commands cannot reach "
+                    "/cmd_vel."
+                )
+                last_no_subscriber_warning_at = now
+
             if node.frame_sequence == last_sequence:
                 if (
                     last_sequence == 0
@@ -282,6 +295,8 @@ def main(args=None):
                     )
 
                 if (
+                    last_sequence > 0
+                    and
                     now - last_frame_at > camera_timeout
                     and not stopped_for_stale_camera
                 ):
@@ -338,15 +353,22 @@ def main(args=None):
                 last_report_at = now
 
     except KeyboardInterrupt:
-        node.get_logger().info("Ctrl+C detected")
+        pass
     finally:
-        publisher.publish(stop_command)
-        rclpy.spin_once(
-            node,
-            timeout_sec=0.05
-        )
+        # ROS 2 Jazzy may invalidate the context before raising KeyboardInterrupt.
+        # Publish explicitly only while the context is still usable; amet_control
+        # independently stops on stale input when the context is already closed.
+        if rclpy.ok():
+            publisher.publish(stop_command)
+            rclpy.spin_once(
+                node,
+                timeout_sec=0.05
+            )
+
         node.destroy_node()
-        rclpy.shutdown()
+
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":
