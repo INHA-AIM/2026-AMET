@@ -86,9 +86,11 @@ python tools/perception/data_collection/collect_video.py
 스크립트 상단의 설정 값을 수정해서 바꿀 수 있다.
 
 수집된 mp4는 파일명에 수집 시각이 포함되어(`collected_video_YYYYMMDD_HHMMSS.mp4`)
-여러 사람이 같은 폴더에 저장해도 덮어쓰지 않는다. 저장 위치는 팀 공유 폴더
-(`Z:\AIM_2026\대회\2026 자율주행 해커톤 경진대회 (AMET)`)이며, Git에는 커밋하지
-않는다 (`.gitignore`의 `*.mp4`, `collected_data/` 규칙 참고).
+여러 사람이 같은 폴더에 저장해도 덮어쓰지 않는다. 저장 위치는 기본적으로 레포
+안의 `collected_data/`(로봇/시뮬레이터 컨테이너에는 팀 공유 폴더 `Z:\...`가
+마운트되어 있지 않기 때문)이며, Git에는 커밋하지 않는다 (`.gitignore`의 `*.mp4`,
+`collected_data/` 규칙 참고). 수집 후에는 Z: 드라이브가 마운트된 PC로 직접
+옮겨서 팀과 공유한다.
 
 수집이 끝나면(Ctrl+C 종료 포함) `docs/perception-workflow.md`의 데이터 수집
 컨벤션에 따라 `datasets/manifest.yaml`에 수집본 메타데이터(ID, 시각, 수집자,

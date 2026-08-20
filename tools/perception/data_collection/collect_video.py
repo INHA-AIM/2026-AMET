@@ -13,13 +13,16 @@ from sensor_msgs.msg import CompressedImage
 
 # ===== 설정 =====
 CAMERA_TOPIC = "/camera/image_raw/compressed"
-OUTPUT_DIR = r"Z:\AIM_2026\대회\2026 자율주행 해커톤 경진대회 (AMET)"
 FPS = 15
 INIT_WAIT_SEC = 1.0    # 첫 프레임 대기 1회당 타임아웃 (초)
 MAX_INIT_RETRIES = 5   # 첫 프레임 수신 실패 시 재시도 횟수
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MANIFEST_PATH = REPO_ROOT / "datasets" / "manifest.yaml"
+
+# 컨테이너/로봇 쪽에는 팀 공유 폴더(Z:\...)가 마운트돼 있지 않아 로컬(레포 내부)에
+# 저장한다. 수집 후에는 Z: 드라이브가 마운트된 PC에서 직접 옮겨야 한다.
+OUTPUT_DIR = str(REPO_ROOT / "collected_data")
 
 
 def decode_compressed_image(msg):
@@ -127,7 +130,8 @@ def collect_video():
     if first_frame is None:
         print("오류: 카메라 토픽에서 프레임을 받지 못했습니다. 토픽 이름과 시뮬레이터 상태를 확인하세요.")
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
         return
 
     height, width = first_frame.shape[:2]
@@ -168,7 +172,8 @@ def collect_video():
     finally:
         writer.release()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
         actual_duration = time.time() - start_time
         actual_fps = frame_count / actual_duration if actual_duration > 0 else 0
