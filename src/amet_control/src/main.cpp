@@ -39,6 +39,12 @@ public:
     parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.06);
     parameters_.corner_slow_distance_m = declare_parameter<float64>(
       "corner_slow_distance_m", 0.65);
+    parameters_.lookahead_min_m = declare_parameter<float64>("lookahead_min_m", 0.12);
+    parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 0.40);
+    parameters_.lookahead_speed_gain_sec = declare_parameter<float64>(
+      "lookahead_speed_gain_sec", 1.0);
+    parameters_.corner_lookahead_m = declare_parameter<float64>(
+      "corner_lookahead_m", 0.06);
     parameters_.minimum_confidence = declare_parameter<float64>("minimum_confidence", 0.50);
     parameters_.stanley_gain_low_speed = declare_parameter<float64>(
       "stanley_gain_low_speed", 1.4);
@@ -205,9 +211,11 @@ private:
     if (last_reported_state_ != "tracking") {
       RCLCPP_INFO(
         get_logger(),
-        "Tracking lane: seq=%llu confidence=%.2f cte=%.3fm heading=%.3frad",
+        "Tracking lane: seq=%llu confidence=%.2f cte=%.3fm heading=%.3frad "
+        "ld=%.3fm target=(%.3f, %.3f)m",
         static_cast<unsigned long long>(lane.frame_sequence), lane.confidence,
-        command.cross_track_error_m, command.heading_error_rad);
+        command.cross_track_error_m, command.heading_error_rad,
+        command.lookahead_distance_m, command.target_point.x, command.target_point.y);
       last_reported_state_ = "tracking";
     }
   }

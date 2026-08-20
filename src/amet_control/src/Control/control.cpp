@@ -40,6 +40,10 @@ void ValidateControlParameters(const ControlParameters & parameters)
   RequireNonNegative(parameters.cruise_speed_mps, "cruise_speed_mps");
   RequireNonNegative(parameters.corner_speed_mps, "corner_speed_mps");
   RequireNonNegative(parameters.corner_slow_distance_m, "corner_slow_distance_m");
+  RequirePositive(parameters.lookahead_min_m, "lookahead_min_m");
+  RequirePositive(parameters.lookahead_max_m, "lookahead_max_m");
+  RequireNonNegative(parameters.lookahead_speed_gain_sec, "lookahead_speed_gain_sec");
+  RequirePositive(parameters.corner_lookahead_m, "corner_lookahead_m");
   RequireNonNegative(parameters.stanley_gain_low_speed, "stanley_gain_low_speed");
   RequireNonNegative(parameters.stanley_gain_high_speed, "stanley_gain_high_speed");
   RequireNonNegative(parameters.gain_speed_min_mps, "gain_speed_min_mps");
@@ -62,6 +66,12 @@ void ValidateControlParameters(const ControlParameters & parameters)
   }
   if (parameters.gain_speed_max_mps <= parameters.gain_speed_min_mps) {
     throw std::invalid_argument("gain_speed_max_mps must exceed gain_speed_min_mps");
+  }
+  if (parameters.lookahead_max_m < parameters.lookahead_min_m) {
+    throw std::invalid_argument("lookahead_max_m must be at least lookahead_min_m");
+  }
+  if (parameters.corner_lookahead_m > parameters.lookahead_max_m) {
+    throw std::invalid_argument("corner_lookahead_m must not exceed lookahead_max_m");
   }
 }
 
@@ -104,12 +114,27 @@ ControlCommand AdvancedStanleyControl(
     return StopCommand(ControlStatus::kInvalidPath);
   }
 
+  float64 lookahead_distance = DynamicLookaheadDistance(
+    actual_speed_mps,
+    parameters.lookahead_min_m,
+    parameters.lookahead_max_m,
+    parameters.lookahead_speed_gain_sec);
+  if (lane.has_corner && lane.distance_to_corner_m <= parameters.corner_slow_distance_m) {
+    lookahead_distance = std::min(lookahead_distance, parameters.corner_lookahead_m);
+  }
+  const PathTarget target = FindLookaheadPathTarget(lane.path, projection, lookahead_distance);
+  if (!target.valid) {
+    return StopCommand(ControlStatus::kInvalidPath);
+  }
+
   ControlCommand command;
   command.status = ControlStatus::kTracking;
   command.cross_track_error_m =
     projection.tangent_x * projection.y -
     projection.tangent_y * (projection.x - parameters.control_point_offset_m);
-  command.heading_error_rad = NormalizeAngle(lane.heading_rad);
+  command.lookahead_distance_m = lookahead_distance;
+  command.target_point = target.point;
+  command.heading_error_rad = NormalizeAngle(std::atan2(target.tangent_y, target.tangent_x));
   command.stanley_gain = InterpolateStanleyGain(
     actual_speed_mps,
     parameters.gain_speed_min_mps,

@@ -46,6 +46,12 @@ amet_control:
     cruise_speed_mps: 0.10
     corner_speed_mps: 0.06
     corner_slow_distance_m: 0.65
+    # Stanley heading에 사용할 경로 preview 거리: 저속에서는 짧고, 속도가 오르면 길어진다.
+    lookahead_min_m: 0.12
+    lookahead_max_m: 0.40
+    lookahead_speed_gain_sec: 1.0
+    # 코너 감속 구간에서는 가까운 waypoint로 급격한 방향 변화에 빠르게 반응한다.
+    corner_lookahead_m: 0.06
     minimum_confidence: 0.50
     stanley_gain_low_speed: 1.4
     stanley_gain_high_speed: 0.1

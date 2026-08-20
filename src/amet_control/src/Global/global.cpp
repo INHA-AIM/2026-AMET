@@ -65,9 +65,81 @@ PathProjection FindClosestPathProjection(
       closest.y = projection_y;
       closest.tangent_x = dx / length;
       closest.tangent_y = dy / length;
+      closest.segment_index = index;
     }
   }
   return closest;
+}
+
+PathTarget FindLookaheadPathTarget(
+  const std::vector<Point2D> & path,
+  const PathProjection & projection,
+  float64 lookahead_distance_m)
+{
+  PathTarget target;
+  if (!projection.valid || !IsFinite(lookahead_distance_m) || lookahead_distance_m < 0.0 ||
+    path.size() < 2 || projection.segment_index + 1 >= path.size())
+  {
+    return target;
+  }
+
+  float64 remaining_distance = lookahead_distance_m;
+  Point2D segment_start{projection.x, projection.y};
+  float64 last_tangent_x = projection.tangent_x;
+  float64 last_tangent_y = projection.tangent_y;
+
+  for (std::size_t index = projection.segment_index; index + 1 < path.size(); ++index) {
+    const Point2D segment_end = path[index + 1];
+    const float64 dx = segment_end.x - segment_start.x;
+    const float64 dy = segment_end.y - segment_start.y;
+    const float64 segment_length = Normalize2D(dx, dy);
+
+    if (segment_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
+      segment_start = segment_end;
+      continue;
+    }
+
+    last_tangent_x = dx / segment_length;
+    last_tangent_y = dy / segment_length;
+    if (remaining_distance < segment_length) {
+      const float64 ratio = remaining_distance / segment_length;
+      target.valid = true;
+      target.point.x = segment_start.x + ratio * dx;
+      target.point.y = segment_start.y + ratio * dy;
+      target.tangent_x = last_tangent_x;
+      target.tangent_y = last_tangent_y;
+      return target;
+    }
+
+    remaining_distance -= segment_length;
+    segment_start = segment_end;
+  }
+
+  target.valid = true;
+  target.point = path.back();
+  target.tangent_x = last_tangent_x;
+  target.tangent_y = last_tangent_y;
+  return target;
+}
+
+float64 DynamicLookaheadDistance(
+  float64 speed_mps,
+  float64 minimum_lookahead_m,
+  float64 maximum_lookahead_m,
+  float64 speed_gain_sec)
+{
+  if (!IsFinite(speed_mps) || !IsFinite(minimum_lookahead_m) ||
+    !IsFinite(maximum_lookahead_m) || !IsFinite(speed_gain_sec) ||
+    minimum_lookahead_m <= 0.0 || maximum_lookahead_m < minimum_lookahead_m ||
+    speed_gain_sec < 0.0)
+  {
+    throw std::invalid_argument("invalid dynamic lookahead input");
+  }
+
+  return ClampValue(
+    minimum_lookahead_m + std::abs(speed_mps) * speed_gain_sec,
+    minimum_lookahead_m,
+    maximum_lookahead_m);
 }
 
 float64 InterpolateStanleyGain(

@@ -104,6 +104,43 @@ TEST(AdvancedStanley, CornerReducesCommandedSpeed)
 
   ASSERT_TRUE(command.valid());
   EXPECT_DOUBLE_EQ(command.linear_velocity_mps, parameters.corner_speed_mps);
+  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.corner_lookahead_m);
+}
+
+TEST(AdvancedStanley, LookaheadGrowsWithMeasuredSpeed)
+{
+  const auto parameters = TestParameters();
+  const auto slow = amet_control::AdvancedStanleyControl(
+    StraightLane(), 0.0, 0.10, 0.0, 0.1, parameters);
+  const auto fast = amet_control::AdvancedStanleyControl(
+    StraightLane(), 0.20, 0.10, 0.0, 0.1, parameters);
+
+  ASSERT_TRUE(slow.valid());
+  ASSERT_TRUE(fast.valid());
+  EXPECT_DOUBLE_EQ(slow.lookahead_distance_m, parameters.lookahead_min_m);
+  EXPECT_GT(fast.lookahead_distance_m, slow.lookahead_distance_m);
+}
+
+TEST(AdvancedStanley, CloseCornerWaypointUsesOutgoingPathHeading)
+{
+  auto lane = StraightLane();
+  lane.has_corner = true;
+  lane.distance_to_corner_m = 0.03;
+  lane.path = {
+    {0.20, 0.0},
+    {0.23, 0.0},
+    {0.23, 0.30},
+  };
+  const auto parameters = TestParameters();
+  const auto command = amet_control::AdvancedStanleyControl(
+    lane, 0.10, 0.10, 0.0, 0.1, parameters);
+
+  ASSERT_TRUE(command.valid());
+  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.corner_lookahead_m);
+  EXPECT_NEAR(command.target_point.x, 0.23, 1e-12);
+  EXPECT_NEAR(command.target_point.y, 0.03, 1e-12);
+  EXPECT_NEAR(command.heading_error_rad, amet_control::c_PI / 2.0, 1e-12);
+  EXPECT_DOUBLE_EQ(command.steering_angle_rad, parameters.maximum_steering_angle_rad);
 }
 
 TEST(AdvancedStanley, SteeringRateIsLimited)
