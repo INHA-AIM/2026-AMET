@@ -58,11 +58,16 @@ AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
 
 ## 카메라 영상 수집
 
-`tools/perception/data_collection/collect_video.py`는 시뮬레이터 카메라 REST API를
-주기적으로 폴링해 raw 프레임을 받아 mp4 영상으로 저장하는 도구다. 스크립트를
-실행하면 바로 녹화가 시작되며, 종료하려면 `Ctrl+C`를 누른다.
+`tools/perception/data_collection/collect_video.py`는 `/camera/image_raw/compressed`
+ROS 2 토픽([interfaces](docs/interfaces.md) 참고)을 구독해 raw 프레임을 받아 mp4
+영상으로 저장하는 도구다. 스크립트를 실행하면 바로 녹화가 시작되며, 종료하려면
+`Ctrl+C`를 누른다.
 
-설치:
+ROS 2 노드이므로 실행 전에 ROS 2 환경이 sourced 되어 있어야 한다
+(`source /opt/ros/jazzy/setup.bash`, 필요 시 워크스페이스 `install/setup.bash`도).
+`rclpy`, `sensor_msgs`는 pip 패키지가 아니라 ROS 2 설치에 포함되어 있다.
+
+설치 (pip 의존성만):
 
 ```bash
 pip install -r tools/perception/data_collection/requirements.txt
@@ -71,10 +76,11 @@ pip install -r tools/perception/data_collection/requirements.txt
 실행:
 
 ```bash
+source /opt/ros/jazzy/setup.bash
 python tools/perception/data_collection/collect_video.py
 ```
 
-카메라 서버 주소(`ROBOT_URL`), 저장 폴더(`OUTPUT_DIR`), 수집 FPS(`FPS`)는
+카메라 토픽(`CAMERA_TOPIC`), 저장 폴더(`OUTPUT_DIR`), 수집 FPS(`FPS`)는
 스크립트 상단의 설정 값을 수정해서 바꿀 수 있다.
 
 수집된 mp4는 파일명에 수집 시각이 포함되어(`collected_video_YYYYMMDD_HHMMSS.mp4`)
