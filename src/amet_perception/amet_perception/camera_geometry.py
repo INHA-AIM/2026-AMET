@@ -84,8 +84,16 @@ class Axis:
 
     def aligned(self, tolerance_rad):
         """관측 각도가 목표에 들어와 있는가."""
+        if self.observed is None:
+            return False
+        if abs(self.target_rad) <= tolerance_rad:
+            # 목표가 0 근처면 부호를 판별할 수 없다(양쪽 부호가 같은 값을 준다).
+            # 이 경우 부호는 애초에 의미가 없으므로 관측값이 0 근처인지만 본다.
+            # 이걸 빼먹으면 pan 목표가 0 일 때 sign 이 영원히 미확정으로 남아
+            # aligned() 가 항상 False 가 되고, locked 이 절대 서지 않는다.
+            return abs(self.observed) <= tolerance_rad
         expected = self.expected_joint()
-        if expected is None or self.observed is None:
+        if expected is None:
             return False
         return abs(self.observed - expected) <= tolerance_rad
 
@@ -93,6 +101,8 @@ class Axis:
         """로그용 한 줄 설명."""
         if self.observed is None:
             return f"{self.name}: joint 미수신"
+        if abs(self.target_rad) <= 1e-6:
+            return f"{self.name}: 관측 {math.degrees(self.observed):+.2f}deg 목표 0.00deg"
         expected = self.expected_joint()
         if expected is None:
             return f"{self.name}: 부호 미확정 (관측 {math.degrees(self.observed):+.2f}deg)"

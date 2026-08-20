@@ -4,9 +4,14 @@ camera_pose_hold:
     tilt_down_deg: 15.0
     pan_right_deg: 0.0
     command_rate_hz: 2.0
-    tolerance_deg: 1.0
-    # 0.0 = 시작 시 실측으로 판별. 확정되면 로그에 찍힌 값(+1 또는 -1)을 여기 고정한다.
-    tilt_joint_sign: 0.0
+    # 실측: -15.0deg 지령에 서보가 -14.2deg 로 정착한다(0.8deg 오차). 1.0deg 로는
+    # 아슬아슬해 flapping 위험이 있다. 투영·BEV 는 목표가 아니라 /joint_states 의
+    # 실측값을 쓰므로, 이 값은 "서보가 대략 지령대로 갔는가" 를 보는 게이트일 뿐이다.
+    tolerance_deg: 2.0
+    # 2026-08-20 시뮬 실측: 명령 -15.0deg -> joint -14.2deg 이므로 joint = +1 x command.
+    # 실차는 URDF 축(0 1 0)과 시뮬 SDF 축(0 -1 0)이 반대라 부호가 뒤집힐 수 있다.
+    # config/vehicle/system.yaml 은 0.0(자동 판별)으로 두고 08-25 에 재측정한다.
+    tilt_joint_sign: 1.0
     pan_joint_sign: 0.0
     joint_timeout_sec: 3.0
 

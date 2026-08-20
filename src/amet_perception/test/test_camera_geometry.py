@@ -90,6 +90,23 @@ class AxisAlignmentTest(unittest.TestCase):
         axis.update(math.radians(16.5), TOL)
         self.assertFalse(axis.aligned(TOL))
 
+    def test_zero_target_aligns_without_sign(self):
+        """pan 목표가 0 이면 부호를 판별할 수 없다. 그래도 정합으로 인정돼야 한다.
+
+        실측 회귀: 부호 미확정이면 aligned() 가 항상 False 가 되어 locked 이 영원히
+        서지 않았다 (2026-08-20 시뮬 실행에서 발견).
+        """
+        axis = Axis("pan", "camera_pan_joint", 0.0)
+        axis.update(math.radians(0.12), TOL)
+        self.assertEqual(axis.sign, SIGN_UNKNOWN)
+        self.assertTrue(axis.aligned(TOL))
+        self.assertNotIn("미확정", axis.describe())
+
+    def test_zero_target_rejects_large_deviation(self):
+        axis = Axis("pan", "camera_pan_joint", 0.0)
+        axis.update(math.radians(5.0), TOL)
+        self.assertFalse(axis.aligned(TOL))
+
     def test_no_observation_is_not_aligned(self):
         axis = Axis("tilt", "camera_tilt_joint", command_for_down_deg(15.0), sign=-1.0)
         self.assertFalse(axis.aligned(TOL))
