@@ -1,15 +1,15 @@
 import cv2
 import numpy as np
 import rclpy
-import subprocess
 import time
 import os
-import yaml
 from datetime import datetime
 from pathlib import Path
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
+
+import dataset_manifest
 
 # ===== 설정 =====
 CAMERA_TOPIC = "/camera/image_raw/compressed"
@@ -17,12 +17,9 @@ FPS = 15
 INIT_WAIT_SEC = 1.0    # 첫 프레임 대기 1회당 타임아웃 (초)
 MAX_INIT_RETRIES = 5   # 첫 프레임 수신 실패 시 재시도 횟수
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-MANIFEST_PATH = REPO_ROOT / "datasets" / "manifest.yaml"
-
 # 컨테이너/로봇 쪽에는 팀 공유 폴더(Z:\...)가 마운트돼 있지 않아 로컬(레포 내부)에
 # 저장한다. 수집 후에는 Z: 드라이브가 마운트된 PC에서 직접 옮겨야 한다.
-OUTPUT_DIR = str(REPO_ROOT / "collected_data")
+OUTPUT_DIR = str(dataset_manifest.REPO_ROOT / "collected_data")
 
 
 def decode_compressed_image(msg):
@@ -54,51 +51,6 @@ class CameraRecorderNode(Node):
             return None
         self.has_new_frame = False
         return self.latest_frame
-
-
-def git_output(*args):
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), *args],
-            capture_output=True, text=True, timeout=5, check=True,
-        )
-        return result.stdout.strip()
-    except Exception:
-        return ""
-
-
-def get_git_commit():
-    return git_output("rev-parse", "HEAD") or "unknown"
-
-
-def get_collector():
-    name = git_output("config", "user.name")
-    email = git_output("config", "user.email")
-    if name or email:
-        return f"{name} <{email}>".strip()
-    return "unknown"
-
-
-def append_manifest_entry(entry):
-    """datasets/manifest.yaml에 이번 수집본 메타데이터를 추가한다 (팀 컨벤션: docs/perception-workflow.md 참고)."""
-    try:
-        if MANIFEST_PATH.exists():
-            with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
-                manifest = yaml.safe_load(f) or {}
-        else:
-            manifest = {}
-
-        manifest.setdefault("schema_version", 1)
-        manifest.setdefault("datasets", [])
-        manifest["datasets"].append(entry)
-
-        with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
-            yaml.safe_dump(manifest, f, allow_unicode=True, sort_keys=False)
-
-        print(f"datasets/manifest.yaml에 수집본을 등록했습니다 (id: {entry['id']}).")
-    except Exception as e:
-        print(f"경고: manifest.yaml 등록 실패 - {e}")
-        print("수동으로 datasets/manifest.yaml에 이번 수집본을 기록해주세요.")
 
 
 def collect_video():
@@ -184,11 +136,11 @@ def collect_video():
         if fail_count > 0:
             print(f"수집 중 새 프레임이 없었던 tick: {fail_count}회 (영상에서는 직전 프레임 유지 없이 건너뛰어짐)")
 
-        append_manifest_entry({
+        dataset_manifest.append_entry({
             "id": dataset_id,
             "created_at": collected_at.isoformat(timespec="seconds"),
-            "collector": get_collector(),
-            "git_commit": get_git_commit(),
+            "collector": dataset_manifest.get_collector(),
+            "git_commit": dataset_manifest.get_git_commit(),
             "source": "ROS 2 topic subscription (tools/perception/data_collection/collect_video.py)",
             "topic": CAMERA_TOPIC,
             "msg_type": "sensor_msgs/msg/CompressedImage",

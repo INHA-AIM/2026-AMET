@@ -58,12 +58,17 @@ ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py profile:=mock
 AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
 ```
 
-## 카메라 영상 수집
+## 카메라 데이터 수집
 
-`tools/perception/data_collection/collect_video.py`는 `/camera/image_raw/compressed`
-ROS 2 토픽([interfaces](docs/interfaces.md) 참고)을 구독해 raw 프레임을 받아 mp4
-영상으로 저장하는 도구다. 스크립트를 실행하면 바로 녹화가 시작되며, 종료하려면
-`Ctrl+C`를 누른다.
+`tools/perception/data_collection/`에는 `/camera/image_raw/compressed` ROS 2
+토픽([interfaces](docs/interfaces.md) 참고)을 구독해 raw 프레임을 저장하는 도구가
+두 가지 있다. 스크립트를 실행하면 바로 수집이 시작되며, 종료하려면 `Ctrl+C`를
+누른다.
+
+- `collect_video.py` — 프레임을 mp4 영상 한 파일로 저장. 훑어보기/기록용으로 가볍다.
+- `collect_frames.py` — 프레임을 개별 이미지 파일로 저장(원본 압축 바이트를
+  디코드·재인코딩 없이 그대로 기록해 mp4 대비 화질 손실이 없다). 라벨링 등
+  프레임 단위 정밀도가 필요할 때 사용.
 
 ROS 2 노드이므로 실행 전에 ROS 2 환경이 sourced 되어 있어야 한다
 (`source /opt/ros/jazzy/setup.bash`, 필요 시 워크스페이스 `install/setup.bash`도).
@@ -79,24 +84,35 @@ pip install -r tools/perception/data_collection/requirements.txt
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-python tools/perception/data_collection/collect_video.py
+python tools/perception/data_collection/collect_video.py    # mp4로 저장
+python tools/perception/data_collection/collect_frames.py   # 개별 이미지로 저장
 ```
 
-카메라 토픽(`CAMERA_TOPIC`), 저장 폴더(`OUTPUT_DIR`), 수집 FPS(`FPS`)는
+카메라 토픽(`CAMERA_TOPIC`), 저장 폴더(`OUTPUT_DIR`), 수집 FPS(`FPS`)는 각
 스크립트 상단의 설정 값을 수정해서 바꿀 수 있다.
 
-수집된 mp4는 파일명에 수집 시각이 포함되어(`collected_video_YYYYMMDD_HHMMSS.mp4`)
-여러 사람이 같은 폴더에 저장해도 덮어쓰지 않는다. 저장 위치는 기본적으로 레포
-안의 `collected_data/`(로봇/시뮬레이터 컨테이너에는 팀 공유 폴더 `Z:\...`가
-마운트되어 있지 않기 때문)이며, Git에는 커밋하지 않는다 (`.gitignore`의 `*.mp4`,
-`collected_data/` 규칙 참고). 수집 후에는 Z: 드라이브가 마운트된 PC로 직접
-옮겨서 팀과 공유한다.
+수집 결과물은 파일/폴더명에 수집 시각이 포함되어 여러 사람이 같은 폴더에
+저장해도 덮어쓰지 않는다. 저장 위치는 기본적으로 레포 안의 `collected_data/`
+(로봇/시뮬레이터 컨테이너에는 팀 공유 폴더 `Z:\...`가 마운트되어 있지 않기
+때문)이며, Git에는 커밋하지 않는다 (`.gitignore`의 `*.mp4`, `collected_data/`
+규칙 참고). 수집 후에는 Z: 드라이브가 마운트된 PC로 직접 옮겨서 팀과 공유한다.
+
+```text
+collected_data/
+  collected_video_YYYYMMDD_HHMMSS.mp4       # collect_video.py 실행마다 1개
+  frames/
+    collected_frames_YYYYMMDD_HHMMSS/       # collect_frames.py 실행마다 폴더 1개
+      frame_000001.jpg
+      frame_000002.jpg
+      ...
+```
 
 수집이 끝나면(Ctrl+C 종료 포함) `docs/perception-workflow.md`의 데이터 수집
 컨벤션에 따라 `datasets/manifest.yaml`에 수집본 메타데이터(ID, 시각, 수집자,
 Git commit, 저장 경로, FPS, 프레임 수 등)가 자동으로 기록된다. `scenario`와
 `environment` 항목은 자동으로 채울 수 없어 `TODO` 상태로 남으므로, 수집 후
-직접 채워 넣어야 한다.
+직접 채워 넣어야 한다. 두 스크립트 모두 이 등록 로직을
+`tools/perception/data_collection/dataset_manifest.py` 공용 모듈로 공유한다.
 
 ## 팀 개발 절차
 
