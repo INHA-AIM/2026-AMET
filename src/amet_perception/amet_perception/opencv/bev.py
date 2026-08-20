@@ -212,6 +212,14 @@ MIN_LINE_INLIERS = 2
 
 CORNER_MIN_ANGLE_DEG = 65.0
 
+# 차량 가까운 점으로 주행 중인 중앙선을 먼저 고정한다.
+PRIMARY_SEED_MAX_X_M = 0.75
+
+# 두 번째 선은 실제 코너로 이어지는 충분한 관측이 있을 때만 사용한다.
+MIN_SECOND_LINE_INLIERS = 3
+MIN_SECOND_LINE_SPAN_M = 0.25
+MAX_CORNER_ENDPOINT_GAP_M = 0.30
+
 PATH_STEP_M = 0.03
 
 
@@ -898,6 +906,44 @@ def remove_inliers(
     ]
 
 
+def fit_primary_line(points):
+    """Fit the main centerline from near-field points, then extend it."""
+
+    seed_points = [
+        point
+        for point in points
+        if point.x <= PRIMARY_SEED_MAX_X_M
+    ]
+
+    # 중앙선이 먼 거리에서 처음 보이는 경우에는 기존 방식으로 되돌아간다.
+    if len(seed_points) < MIN_LINE_INLIERS:
+        return fit_line_ransac(points)
+
+    seed_line = fit_line_ransac(
+        seed_points
+    )
+
+    if not seed_line.valid:
+        return fit_line_ransac(points)
+
+    expanded_indices = [
+        index
+        for index, point in enumerate(points)
+        if point_line_distance(
+            point,
+            seed_line
+        ) < RANSAC_DISTANCE_THRESHOLD
+    ]
+
+    if len(expanded_indices) < MIN_LINE_INLIERS:
+        return seed_line
+
+    return refine_line(
+        points,
+        expanded_indices
+    )
+
+
 # ============================================================
 # 15. Corner
 # ============================================================
@@ -973,6 +1019,92 @@ def line_intersection(
         float(x),
         float(y)
     )
+
+
+def point_set_span(points):
+    """Return the largest observed distance within a small centroid set."""
+
+    best = 0.0
+
+    for i in range(len(points)):
+        for j in range(i + 1, len(points)):
+            best = max(
+                best,
+                math.hypot(
+                    points[i].x - points[j].x,
+                    points[i].y - points[j].y
+                )
+            )
+
+    return best
+
+
+def nearest_point_distance(reference, points):
+    if not points:
+        return float("inf")
+
+    return min(
+        math.hypot(
+            reference.x - point.x,
+            reference.y - point.y
+        )
+        for point in points
+    )
+
+
+def connected_corner_candidate(
+    line1,
+    line1_points,
+    line2,
+    line2_points
+):
+    """Accept line2 only when its measured segment connects to line1."""
+
+    if not line1.valid or not line2.valid:
+        return None
+
+    if len(line2_points) < MIN_SECOND_LINE_INLIERS:
+        return None
+
+    if point_set_span(line2_points) < MIN_SECOND_LINE_SPAN_M:
+        return None
+
+    if line_angle_deg(line1, line2) < CORNER_MIN_ANGLE_DEG:
+        return None
+
+    corner = line_intersection(
+        line1,
+        line2
+    )
+
+    if corner is None:
+        return None
+
+    if not (
+        BEV_X_MIN <= corner.x <= BEV_X_MAX
+        and BEV_Y_MIN <= corner.y <= BEV_Y_MAX
+    ):
+        return None
+
+    # 무한 직선끼리 교차하는 것만으로는 부족하다. 실제로 관측된 두 선분의
+    # 끝이 교차점 가까이에 있어야 도로의 연속된 코너로 판단한다.
+    if (
+        nearest_point_distance(
+            corner,
+            line1_points
+        ) > MAX_CORNER_ENDPOINT_GAP_M
+    ):
+        return None
+
+    if (
+        nearest_point_distance(
+            corner,
+            line2_points
+        ) > MAX_CORNER_ENDPOINT_GAP_M
+    ):
+        return None
+
+    return corner
 
 
 # ============================================================
@@ -1520,7 +1652,7 @@ def process_frame(frame, debug_mode, map_x=None, map_y=None):
     # RANSAC line 1
     # --------------------------------------
 
-    line1 = fit_line_ransac(
+    line1 = fit_primary_line(
         metric_points
     )
 
@@ -1554,49 +1686,22 @@ def process_frame(frame, debug_mode, map_x=None, map_y=None):
     )
 
     # --------------------------------------
-    # Corner
+    # Corner / line2 connectivity validation
     # --------------------------------------
 
-    has_corner = False
-    corner = None
+    corner = connected_corner_candidate(
+        line1,
+        line1_points,
+        line2,
+        line2_points
+    )
+    has_corner = corner is not None
 
-    if (
-        line1.valid
-        and
-        line2.valid
-    ):
-
-        angle = line_angle_deg(
-            line1,
-            line2
-        )
-
-        if (
-            angle
-            >= CORNER_MIN_ANGLE_DEG
-        ):
-
-            candidate = (
-                line_intersection(
-                    line1,
-                    line2
-                )
-            )
-
-            if candidate is not None:
-
-                if (
-                    BEV_X_MIN
-                    <= candidate.x
-                    <= BEV_X_MAX
-                    and
-                    BEV_Y_MIN
-                    <= candidate.y
-                    <= BEV_Y_MAX
-                ):
-
-                    has_corner = True
-                    corner = candidate
+    # 도로 밖 노란 면이 자체적으로 직선을 만들어도 중앙선과 연결되지
+    # 않았다면 경로와 디버그 fitted line 모두에서 제외한다.
+    if not has_corner:
+        line2 = LineModel()
+        line2_points = []
 
     # --------------------------------------
     # Path
