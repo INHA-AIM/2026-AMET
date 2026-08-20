@@ -6,7 +6,11 @@ import cv2
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (
+    QoSHistoryPolicy,
+    QoSProfile,
+    QoSReliabilityPolicy,
+)
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Float64
 
@@ -20,6 +24,16 @@ CAMERA_TILT_TOPIC = "/camera/tilt"
 CAMERA_TILT_COMMAND_DEG = -15.0
 CAMERA_SETTLE_SEC = 0.5
 CAMERA_CAPTURE_TIMEOUT_SEC = 15.0
+
+# OFF: 알고리즘만, LIGHT: 단일 실시간 창, FULL: 2x2 검증 창
+DEBUG_MODE = "LIGHT"
+DEBUG_VIEW_SCALE = 1.4
+
+CAMERA_QOS = QoSProfile(
+    history=QoSHistoryPolicy.KEEP_LAST,
+    depth=1,
+    reliability=QoSReliabilityPolicy.BEST_EFFORT,
+)
 
 
 # ============================================================
@@ -1331,7 +1345,7 @@ def draw_metric_grid(image):
 # ============================================================
 
 class SimulatorCameraCapture(Node):
-    """Set the PhysiCar camera tilt once and capture one stable JPEG frame."""
+    """Set the PhysiCar camera tilt once and keep the latest JPEG frame."""
 
     def __init__(self):
         super().__init__(
@@ -1339,6 +1353,7 @@ class SimulatorCameraCapture(Node):
         )
 
         self.frame = None
+        self.frame_sequence = 0
         self.tilt_sent = False
         self.camera_ready_at = float("inf")
 
@@ -1355,7 +1370,7 @@ class SimulatorCameraCapture(Node):
                 CompressedImage,
                 CAMERA_TOPIC,
                 self.on_image,
-                qos_profile_sensor_data
+                CAMERA_QOS
             )
         )
 
@@ -1428,64 +1443,14 @@ class SimulatorCameraCapture(Node):
             )
             return
 
+        # depth=1 QoS이므로 처리 속도보다 카메라가 빠르면 오래된 프레임은
+        # 버리고 가장 최근 프레임을 처리한다.
         self.frame = frame
+        self.frame_sequence += 1
 
 
-def capture_simulator_frame():
-
-    rclpy.init()
-    node = SimulatorCameraCapture()
-
-    deadline = (
-        time.monotonic()
-        + CAMERA_CAPTURE_TIMEOUT_SEC
-    )
-
-    try:
-
-        while (
-            rclpy.ok()
-            and node.frame is None
-            and time.monotonic() < deadline
-        ):
-            rclpy.spin_once(
-                node,
-                timeout_sec=0.1
-            )
-
-        if node.frame is None:
-
-            if not node.tilt_sent:
-                raise RuntimeError(
-                    "No subscriber found on "
-                    f"{CAMERA_TILT_TOPIC}"
-                )
-
-            raise RuntimeError(
-                "No valid JPEG received from "
-                f"{CAMERA_TOPIC}"
-            )
-
-        return node.frame.copy()
-
-    finally:
-
-        node.destroy_node()
-        rclpy.shutdown()
-
-def main():
-
-    frame = capture_simulator_frame()
-
-    print(
-        "Captured:",
-        CAMERA_TOPIC
-    )
-
-    print(
-        "Image shape:",
-        frame.shape
-    )
+def process_frame(frame, debug_mode, map_x=None, map_y=None):
+    """Run the yellow-centerline pipeline once for one camera frame."""
 
     if (
         frame.shape[1]
@@ -1498,59 +1463,6 @@ def main():
             "Image must be exactly "
             f"{IMAGE_WIDTH}x{IMAGE_HEIGHT}"
         )
-
-    print()
-    print("==============================")
-    print("Camera")
-    print("==============================")
-
-    print(
-        f"HFOV = {HFOV_DEG:.3f} deg"
-    )
-
-    print(
-        f"VFOV = {VFOV_DEG:.3f} deg"
-    )
-
-    print(
-        f"fx = {FX:.3f}"
-    )
-
-    print(
-        f"fy = {FY:.3f}"
-    )
-
-    print(
-        f"cx = {CX:.3f}"
-    )
-
-    print(
-        f"cy = {CY:.3f}"
-    )
-
-    print(
-        "Camera position = "
-        f"({CAMERA_X:.4f}, "
-        f"{CAMERA_Y:.4f}, "
-        f"{CAMERA_Z:.4f}) m"
-    )
-
-    print(
-        "Effective SIM pitch down = "
-        f"{CAMERA_PITCH_DOWN_DEG:.3f} deg"
-    )
-
-    print()
-    print(
-        f"BEV = "
-        f"{BEV_WIDTH} x "
-        f"{BEV_HEIGHT}"
-    )
-
-    print(
-        f"Resolution = "
-        f"{BEV_RESOLUTION} m/pixel"
-    )
 
     # --------------------------------------
     # Yellow mask
@@ -1577,58 +1489,33 @@ def main():
         )
     )
 
-    print()
-    print(
-        "Metric dash centroids:",
-        len(metric_points)
-    )
+    # 컬러 BEV와 mask BEV는 FULL 검증 모드에서만 만든다.
+    if debug_mode == "FULL":
+        if map_x is None or map_y is None:
+            raise ValueError("FULL debug mode requires IPM maps")
 
-    for i, p in enumerate(
-        metric_points
-    ):
-
-        print(
-            f"[{i}] "
-            f"X={p.x:.3f} m, "
-            f"Y={p.y:.3f} m"
+        bev_original = cv2.remap(
+            frame,
+            map_x,
+            map_y,
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=(0, 0, 0)
         )
-
-    # --------------------------------------
-    # Build IPM
-    # --------------------------------------
-
-    map_x, map_y = (
-        build_ipm_map()
-    )
-
-    # --------------------------------------
-    # NEW:
-    # Original BGR image -> Metric BEV
-    # --------------------------------------
-
-    bev_original = cv2.remap(
-        frame,
-        map_x,
-        map_y,
-        interpolation=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=(0, 0, 0)
-    )
-
-    # --------------------------------------
-    # Yellow mask -> BEV
-    # This is now visualization only.
-    # Connected Components is NOT done here.
-    # --------------------------------------
-
-    bev_mask = cv2.remap(
-        yellow_mask,
-        map_x,
-        map_y,
-        interpolation=cv2.INTER_NEAREST,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=0
-    )
+        bev_mask = cv2.remap(
+            yellow_mask,
+            map_x,
+            map_y,
+            interpolation=cv2.INTER_NEAREST,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0
+        )
+    else:
+        bev_original = np.zeros(
+            (BEV_HEIGHT, BEV_WIDTH, 3),
+            dtype=np.uint8
+        )
+        bev_mask = None
 
     # --------------------------------------
     # RANSAC line 1
@@ -1667,17 +1554,6 @@ def main():
         )
     )
 
-    print()
-    print(
-        f"Line1 inliers: "
-        f"{len(line1_points)} / {len(metric_points)}"
-    )
-
-    print(
-        f"Line2 inliers: "
-        f"{len(line2_points)} / {len(remaining)}"
-    )
-
     # --------------------------------------
     # Corner
     # --------------------------------------
@@ -1694,11 +1570,6 @@ def main():
         angle = line_angle_deg(
             line1,
             line2
-        )
-
-        print(
-            f"Line angle: "
-            f"{angle:.2f} deg"
         )
 
         if (
@@ -1727,12 +1598,6 @@ def main():
 
                     has_corner = True
                     corner = candidate
-
-                    print(
-                        "Corner:",
-                        f"X={corner.x:.3f}",
-                        f"Y={corner.y:.3f}"
-                    )
 
     # --------------------------------------
     # Path
@@ -1953,82 +1818,176 @@ def main():
                 2
             )
 
-    # --------------------------------------
-    # Console center path
-    # --------------------------------------
+    return {
+        "original_debug": original_debug,
+        "yellow_mask": yellow_mask,
+        "bev_original": bev_original,
+        "bev_mask": bev_mask,
+        "bev_debug": bev_debug,
+        "centroid_count": len(metric_points),
+        "line1_inliers": len(line1_points),
+        "line2_inliers": len(line2_points),
+        "path_count": len(path),
+        "has_corner": has_corner,
+    }
 
-    print()
-    print("==============================")
-    print("Center path [m]")
-    print("==============================")
 
-    for p in path:
+def pad_to_camera_size(image):
+    """Pad a BEV image to 480x360 so FULL-mode tiles line up."""
 
-        print(
-            f"X={p.x:.3f}, "
-            f"Y={p.y:.3f}"
+    if len(image.shape) == 2:
+        image = cv2.cvtColor(
+            image,
+            cv2.COLOR_GRAY2BGR
         )
 
-    # --------------------------------------
-    # Windows
-    # --------------------------------------
-
-    cv2.imshow(
-        "1. Original + Original Centroids",
-        original_debug
+    canvas = np.zeros(
+        (IMAGE_HEIGHT, IMAGE_WIDTH, 3),
+        dtype=np.uint8
     )
+    height = min(image.shape[0], IMAGE_HEIGHT)
+    width = min(image.shape[1], IMAGE_WIDTH)
+    canvas[:height, :width] = image[:height, :width]
+    return canvas
 
-    cv2.imshow(
-        "2. Yellow Mask",
-        yellow_mask
+
+def make_debug_view(result, debug_mode):
+    """Build one window image instead of opening several small windows."""
+
+    if debug_mode == "LIGHT":
+        return cv2.hconcat(
+            [
+                result["original_debug"],
+                result["bev_debug"]
+            ]
+        )
+
+    top = cv2.hconcat(
+        [
+            result["original_debug"],
+            cv2.cvtColor(
+                result["yellow_mask"],
+                cv2.COLOR_GRAY2BGR
+            )
+        ]
     )
-
-    # 이게 가장 중요
-    cv2.imshow(
-        "3. ORIGINAL IMAGE -> METRIC BEV",
-        bev_original
+    bottom = cv2.hconcat(
+        [
+            pad_to_camera_size(
+                result["bev_original"]
+            ),
+            pad_to_camera_size(
+                result["bev_debug"]
+            )
+        ]
     )
+    return cv2.vconcat([top, bottom])
 
-    cv2.imshow(
-        "4. Yellow Mask -> Metric BEV",
-        bev_mask
-    )
 
-    cv2.imshow(
-        "5. Metric BEV + Centroids + RANSAC + Path",
-        bev_debug
-    )
+def main():
+    debug_mode = DEBUG_MODE.upper()
+    if debug_mode not in {"OFF", "LIGHT", "FULL"}:
+        raise ValueError(
+            "DEBUG_MODE must be OFF, LIGHT, or FULL"
+        )
 
-    print()
-    print(
-        "Q / ESC / Ctrl+C to exit"
+    map_x = None
+    map_y = None
+    if debug_mode == "FULL":
+        map_x, map_y = build_ipm_map()
+
+    rclpy.init()
+    node = SimulatorCameraCapture()
+    deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
+    last_sequence = 0
+    processed_frames = 0
+    report_started_at = time.monotonic()
+    window_created = False
+
+    node.get_logger().info(
+        f"Waiting for {CAMERA_TOPIC}; debug={debug_mode}, "
+        f"pitch model={CAMERA_PITCH_DOWN_DEG:.1f} deg"
     )
 
     try:
-
-        while True:
-
-            key = (
-                cv2.waitKey(30)
-                & 0xFF
+        while rclpy.ok():
+            rclpy.spin_once(
+                node,
+                timeout_sec=0.01
             )
 
-            if (
-                key == ord("q")
-                or
-                key == 27
-            ):
-                break
+            if node.frame_sequence == last_sequence:
+                if (
+                    last_sequence == 0
+                    and time.monotonic() >= deadline
+                ):
+                    if not node.tilt_sent:
+                        raise RuntimeError(
+                            "No subscriber found on "
+                            f"{CAMERA_TILT_TOPIC}"
+                        )
+                    raise RuntimeError(
+                        "No valid JPEG received from "
+                        f"{CAMERA_TOPIC}"
+                    )
+                continue
+
+            # 콜백이 받은 가장 최신 프레임을 한 번만 복사해서 처리한다.
+            frame = node.frame.copy()
+            last_sequence = node.frame_sequence
+            result = process_frame(
+                frame,
+                debug_mode,
+                map_x,
+                map_y
+            )
+            processed_frames += 1
+
+            if debug_mode != "OFF":
+                debug_view = make_debug_view(
+                    result,
+                    debug_mode
+                )
+                if not window_created:
+                    cv2.namedWindow(
+                        "AMET Live Debug",
+                        cv2.WINDOW_NORMAL
+                    )
+                    cv2.resizeWindow(
+                        "AMET Live Debug",
+                        int(debug_view.shape[1] * DEBUG_VIEW_SCALE),
+                        int(debug_view.shape[0] * DEBUG_VIEW_SCALE)
+                    )
+                    window_created = True
+
+                cv2.imshow(
+                    "AMET Live Debug",
+                    debug_view
+                )
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord("q") or key == 27:
+                    break
+
+            now = time.monotonic()
+            elapsed = now - report_started_at
+            if elapsed >= 1.0:
+                node.get_logger().info(
+                    f"FPS={processed_frames / elapsed:.1f}, "
+                    f"centroids={result['centroid_count']}, "
+                    f"inliers={result['line1_inliers']}+"
+                    f"{result['line2_inliers']}, "
+                    f"path={result['path_count']}, "
+                    f"corner={result['has_corner']}"
+                )
+                processed_frames = 0
+                report_started_at = now
 
     except KeyboardInterrupt:
-
-        print(
-            "\nCtrl+C detected"
-        )
-
+        node.get_logger().info("Ctrl+C detected")
     finally:
-
         cv2.destroyAllWindows()
+        node.destroy_node()
+        rclpy.shutdown()
 
 
 if __name__ == "__main__":
