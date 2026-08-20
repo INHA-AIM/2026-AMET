@@ -71,22 +71,23 @@ ros2 bag record /camera/image_raw/compressed /joint_states /odom /scan_filtered
 나온다. 토픽이 아니라서 bag 에 안 들어간다.
 
 해결은 간단하다. 작은 노드가 그 API 를 주기적으로 읽어서 **ROS 토픽으로 다시 발행**하면
-같은 bag, 같은 시계에 들어온다. (`sim_truth_publisher` 로 만들 예정)
+같은 bag, 같은 시계에 들어온다. `sim_truth_publisher` 가 그 일을 한다.
 
 콘은 `movable: true` 라 차가 치면 실제로 밀린다. 그래서 시작할 때 한 번 받아두고 재사용하면
 **충돌 이후 프레임의 라벨이 전부 틀어진다.** 프레임과 같은 시각의 값이 필요한 이유다.
 
 ### 참고할 만한 선례
 
-`external/2026-HMAAC/scripts/` 에 잘 만든 bag 파이프라인이 있다. 가져올 패턴 셋:
+[2026-HMAAC](https://github.com/ahnsh03/2026-HMAAC) 에 잘 만든 bag 파이프라인이 있다.
+우리 `record_session.sh` 가 가져온 패턴 셋:
 
-- `record_eval_bag.sh` — 토픽 목록을 `topics.txt` 로 같이 남기고, **핵심 토픽이 없으면 녹화를
-  거부**한다. 우리는 여기에 하나 더 얹는다: 카메라 각도가 안 맞으면(`camera_pose_hold/locked`
-  가 false) 수집 거부.
-- `run_session.sh` — 세션마다 `meta.json` 에 git SHA·설정·호스트명을 자동 기록한다. 우리
-  `datasets/manifest.yaml` 은 지금 `scenario`/`environment` 가 6건 전부 `TODO` 인데, 이렇게
-  하면 사람이 안 적어도 남는다.
-- `topic_rates.sh` — 녹화 전에 각 토픽 Hz 를 찍어본다.
+- [`scripts/record_eval_bag.sh`](https://github.com/ahnsh03/2026-HMAAC/blob/main/scripts/record_eval_bag.sh) — 토픽 목록을 `topics.txt` 로
+  같이 남기고, **핵심 토픽이 없으면 녹화를 거부**한다. 우리는 여기에 하나 더 얹었다:
+  카메라 각도가 안 맞으면(`camera_pose_hold/locked` 가 false) 수집 거부.
+- [`scripts/run_session.sh`](https://github.com/ahnsh03/2026-HMAAC/blob/main/scripts/run_session.sh) — 세션마다 `meta.json` 에 git SHA·설정·
+  호스트명을 자동 기록한다. 우리 `datasets/manifest.yaml` 은 `scenario`/`environment` 가 6건
+  전부 `TODO` 인데, 이렇게 하면 사람이 안 적어도 남는다.
+- [`scripts/topic_rates.sh`](https://github.com/ahnsh03/2026-HMAAC/blob/main/scripts/topic_rates.sh) — 녹화 전에 각 토픽 Hz 를 찍어본다.
 
 ---
 
@@ -187,8 +188,9 @@ model = YOLO("best_ncnn_model")   # .pt 대신 디렉터리를 준다
 - **모바일·임베디드 ARM CPU 에 최적화**돼 있다. 우리 라즈베리파이가 정확히 그 대상이다.
 - **의존성이 거의 없다.** PyTorch 처럼 무거운 걸 안 깔아도 된다.
 
-차량 이미지에 `ncnn~=1.0` 이 이미 설치돼 있다(`physicar-ros` 의 pip 제약). 즉 **실행 환경은
-이미 준비돼 있다.**
+차량 이미지에 `ncnn~=1.0` 이 이미 설치돼 있다
+([physicar-ros 의 pip 제약](https://github.com/physicar-ai/physicar-ros/blob/main/deploy/real/etc/pip/constraints.txt)).
+즉 **실행 환경은 이미 준비돼 있다.**
 
 ### PNNX 가 뭔가
 
@@ -202,8 +204,8 @@ PNNX 를 불러 쓴다. 순서는 이렇다.
 best.pt  ──PNNX──▶  중간 표현  ──▶  model.ncnn.param + model.ncnn.bin
 ```
 
-`ultralytics/utils/export/ncnn.py` 를 보면 `pnnx.export(...)` 를 호출하고, 중간 파일들은
-끝나고 지운다.
+[`ultralytics/utils/export/ncnn.py`](https://github.com/ultralytics/ultralytics/blob/main/ultralytics/utils/export/ncnn.py)
+를 보면 `pnnx.export(...)` 를 호출하고, 중간 파일들은 끝나고 지운다.
 
 ### 여기가 함정이다
 
@@ -214,7 +216,9 @@ check_requirements("ncnn", cmds="--no-deps")
 check_requirements("pnnx==20260526")
 ```
 
-그런데 차량의 pip 제약(`constraints.txt`)에는 `ncnn` 은 있고 **`pnnx` 는 없다.**
+그런데 차량의
+[`constraints.txt`](https://github.com/physicar-ai/physicar-ros/blob/main/deploy/real/etc/pip/constraints.txt)
+에는 `ncnn` 은 있고 **`pnnx` 는 없다.**
 
 정리하면 이렇다.
 
@@ -258,13 +262,20 @@ yolo export model=yolo26n.pt format=ncnn imgsz=320
 
 **막히면 그 로그가 제일 중요한 정보다.** 학습을 아무리 잘해도 여기서 막히면 못 쓴다.
 
-### ② bag 수집 (S2)
+### ② bag 수집 돌려보기 (S2 — 도구는 만들어져 있다)
 
-`record_eval_bag.sh` 방식으로 만들되 우리 조건을 얹는다.
+`sim_truth_publisher` 와 `record_session.sh` 는 이미 있다. 쓰는 법은
+[perception-workflow.md](./perception-workflow.md#수집-세션-s2) 를 본다.
 
-- 기록 토픽: `/camera/image_raw/compressed`, `/joint_states`, `/odom`, `/scan_filtered`
-- 시작 전 **`camera_pose_hold/locked` 가 true 인지 확인**, 아니면 거부
-- 세션마다 `meta.json` 자동 기록 (git SHA, world_id, 카메라 각도, 목표 속도)
+지금 필요한 건 **시나리오 다양성**이다. 예선 콘 배치 그대로만 모으면 그 배치에 과적합된다.
+본선 콘 위치는 08-27 에 랜덤으로 공개되므로, 콘을 옮겨가며 모아야 한다.
+
+```bash
+# 콘은 movable 이라 pose 를 바꿀 수 있다
+curl -X POST http://localhost/sim/api/pose -d '{"name":"cone1","x":..,"y":..}'
+```
+
+수집 축: 콘 배치, 접근 각도, 차량의 도로 내 횡방향 위치, 직선/곡선, 신호 상태.
 
 ### ③ 검출 모델 학습 (콘 + 신호등 하우징)
 
