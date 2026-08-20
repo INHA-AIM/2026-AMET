@@ -20,6 +20,7 @@ setup(
     entry_points={
         "console_scripts": [
             "perception_node = amet_perception.perception_node:main",
+            "camera_pose_hold = amet_perception.camera_pose_hold:main",
         ],
     },
 )

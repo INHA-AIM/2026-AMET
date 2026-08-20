@@ -1,3 +1,15 @@
+camera_pose_hold:
+  ros__parameters:
+    # 사람이 읽는 단위: 아래로 숙인 각도 / 오른쪽으로 돌린 각도
+    tilt_down_deg: 15.0
+    pan_right_deg: 0.0
+    command_rate_hz: 2.0
+    tolerance_deg: 1.0
+    # 0.0 = 시작 시 실측으로 판별. 확정되면 로그에 찍힌 값(+1 또는 -1)을 여기 고정한다.
+    tilt_joint_sign: 0.0
+    pan_joint_sign: 0.0
+    joint_timeout_sec: 3.0
+
 amet_perception:
   ros__parameters:
     camera_topic: /camera/image_raw/compressed

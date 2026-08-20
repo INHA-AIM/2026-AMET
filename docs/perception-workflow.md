@@ -109,3 +109,60 @@ Roboflow project credential과 API key는 Git에 저장하지 않는다. export�
   각 backend를 개발한다.
 - 미완성 backend를 `main`에 합칠 때는 기본값에서 비활성화하고 mock, sim,
   vehicle의 기존 실행을 깨뜨리지 않아야 한다.
+
+## 사용 가능한 토픽
+
+`physicar_bringup/launch/sim.launch.py` 헤더가 **실차·시뮬 공통(topic parity)** 으로 명시한 것:
+
+```text
+/speed  /steering  /camera/pan  /camera/tilt  /audio
+/imu  /camera/image_raw/compressed  /scan  /scan_filtered  /odom  /clock
+/joint_states  /battery_state  /servo/commands
+```
+
+인지가 쓰는 것과 주의점:
+
+| 토픽 | 방향 | 비고 |
+|---|---|---|
+| `/camera/image_raw/compressed` | 입력 | 480×360, **15 fps 고정**. decode 는 한 번만 한다 |
+| `/joint_states` | 입력 | `camera_pan_joint`·`camera_tilt_joint` 의 **실제 각도**. 시뮬은 gz `JointStatePublisher` 가 발행 |
+| `/scan_filtered` | 입력 | best-effort sensor QoS. 콘 range 용 |
+| `/odom` | 입력 | LiDAR+IMU EKF 융합. teleport 후 offset 이 남을 수 있다 |
+| `/camera/tilt`, `/camera/pan` | **출력 전용** | 시뮬 bridge 가 `std_msgs/Float64]gz.msgs.Double` 로 ROS→gz 단방향이라 **echo 로 현재 각도를 읽을 수 없다** |
+
+`/sim/api/*` 는 시뮬 전용이라 실차에 없다. 데이터 수집·라벨 생성에만 쓰고 주행 경로에는 넣지 않는다.
+
+## 카메라 자세 고정
+
+카메라가 pan-tilt 서보 위에 있어 외참이 고정이 아니다. 월드 리셋이나 차량 재배치 후 서보가
+0 으로 돌아갈 수 있고, 명령 토픽이 fire-and-forget 이라 아무도 재지령하지 않으면 그대로 남는다.
+규정의 stateless 요건과 충돌하고, 라벨·추론 기하가 전부 어긋난다.
+
+`camera_pose_hold` 노드가 주기적으로 재지령하고 `/joint_states` 로 검증한다.
+
+```bash
+ros2 run amet_perception camera_pose_hold --ros-args --params-file config/sim/system.yaml
+```
+
+정합 상태는 `~/locked`(`std_msgs/Bool`)로 발행된다. **수집과 추론은 이 값이 true 일 때만 진행한다.**
+
+부호는 가정하지 않고 첫 지령 후 실측으로 판별한다 — 토픽 규약("+ 가 위쪽"), URDF 축(`0 1 0`),
+시뮬 SDF 축(`0 -1 0`)이 서로 어긋나기 때문이다. 확정되면 로그에 찍히므로
+`config/*/system.yaml` 의 `tilt_joint_sign` 에 고정한다.
+
+순수 로직은 `amet_perception/camera_geometry.py` 에 있고 ROS 없이 테스트된다.
+
+## 인지 1차 개발 단계
+
+| 단계 | 내용 | 산출물 | 상태 |
+|---|---|---|---|
+| S0 | 월드 정답 기하 확보 | `config/world/<world_id>/` | **완료** |
+| S1 | 카메라 자세 고정·검증 | `camera_pose_hold`, `camera_geometry` | **완료** |
+| S2 | 자세·pose 동기 수집 | `tools/perception/data_collection/` 확장 | 다음 |
+| S3 | 투영 기반 자동 라벨 생성 | `tools/perception/dataset/` | |
+| S4 | 오버레이 육안 검증 (경계 오차 ≤ 5 px) | 검증 리포트 | |
+| S5 | 후보 학습·비교 | `tools/perception/training/<candidate>/` | |
+
+S2 부터는 프레임마다 **같은 시각의** 카메라 각도·차량 pose·물체 pose 가 함께 기록되어야 한다.
+콘은 `movable: true` 라 주행 중 밀릴 수 있어서, 시작 시점 스냅샷을 재사용하면 충돌 이후
+프레임의 라벨이 전부 틀어진다.
