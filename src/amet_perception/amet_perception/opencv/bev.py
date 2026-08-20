@@ -25,9 +25,8 @@ CAMERA_TILT_COMMAND_DEG = -15.0
 CAMERA_SETTLE_SEC = 0.5
 CAMERA_CAPTURE_TIMEOUT_SEC = 15.0
 
-# OFF: 알고리즘만, LIGHT: 단일 실시간 창, FULL: 2x2 검증 창
-DEBUG_MODE = "LIGHT"
-DEBUG_VIEW_SCALE = 1.4
+# OFF: 알고리즘만, FULL: 기존 5개 검증 창
+DEBUG_MODE = "FULL"
 
 CAMERA_QOS = QoSProfile(
     history=QoSHistoryPolicy.KEEP_LAST,
@@ -1832,63 +1831,11 @@ def process_frame(frame, debug_mode, map_x=None, map_y=None):
     }
 
 
-def pad_to_camera_size(image):
-    """Pad a BEV image to 480x360 so FULL-mode tiles line up."""
-
-    if len(image.shape) == 2:
-        image = cv2.cvtColor(
-            image,
-            cv2.COLOR_GRAY2BGR
-        )
-
-    canvas = np.zeros(
-        (IMAGE_HEIGHT, IMAGE_WIDTH, 3),
-        dtype=np.uint8
-    )
-    height = min(image.shape[0], IMAGE_HEIGHT)
-    width = min(image.shape[1], IMAGE_WIDTH)
-    canvas[:height, :width] = image[:height, :width]
-    return canvas
-
-
-def make_debug_view(result, debug_mode):
-    """Build one window image instead of opening several small windows."""
-
-    if debug_mode == "LIGHT":
-        return cv2.hconcat(
-            [
-                result["original_debug"],
-                result["bev_debug"]
-            ]
-        )
-
-    top = cv2.hconcat(
-        [
-            result["original_debug"],
-            cv2.cvtColor(
-                result["yellow_mask"],
-                cv2.COLOR_GRAY2BGR
-            )
-        ]
-    )
-    bottom = cv2.hconcat(
-        [
-            pad_to_camera_size(
-                result["bev_original"]
-            ),
-            pad_to_camera_size(
-                result["bev_debug"]
-            )
-        ]
-    )
-    return cv2.vconcat([top, bottom])
-
-
 def main():
     debug_mode = DEBUG_MODE.upper()
-    if debug_mode not in {"OFF", "LIGHT", "FULL"}:
+    if debug_mode not in {"OFF", "FULL"}:
         raise ValueError(
-            "DEBUG_MODE must be OFF, LIGHT, or FULL"
+            "DEBUG_MODE must be OFF or FULL"
         )
 
     map_x = None
@@ -1902,7 +1849,6 @@ def main():
     last_sequence = 0
     processed_frames = 0
     report_started_at = time.monotonic()
-    window_created = False
 
     node.get_logger().info(
         f"Waiting for {CAMERA_TOPIC}; debug={debug_mode}, "
@@ -1944,25 +1890,26 @@ def main():
             processed_frames += 1
 
             if debug_mode != "OFF":
-                debug_view = make_debug_view(
-                    result,
-                    debug_mode
-                )
-                if not window_created:
-                    cv2.namedWindow(
-                        "AMET Live Debug",
-                        cv2.WINDOW_NORMAL
-                    )
-                    cv2.resizeWindow(
-                        "AMET Live Debug",
-                        int(debug_view.shape[1] * DEBUG_VIEW_SCALE),
-                        int(debug_view.shape[0] * DEBUG_VIEW_SCALE)
-                    )
-                    window_created = True
-
+                # 프레임 처리 전 시각화 방식과 동일하게 5개 창을 유지한다.
                 cv2.imshow(
-                    "AMET Live Debug",
-                    debug_view
+                    "1. Original + Original Centroids",
+                    result["original_debug"]
+                )
+                cv2.imshow(
+                    "2. Yellow Mask",
+                    result["yellow_mask"]
+                )
+                cv2.imshow(
+                    "3. ORIGINAL IMAGE -> METRIC BEV",
+                    result["bev_original"]
+                )
+                cv2.imshow(
+                    "4. Yellow Mask -> Metric BEV",
+                    result["bev_mask"]
+                )
+                cv2.imshow(
+                    "5. Metric BEV + Centroids + RANSAC + Path",
+                    result["bev_debug"]
                 )
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q") or key == 27:
