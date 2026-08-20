@@ -16,3 +16,85 @@ datasets:
   missed_ticks: 0
   scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
   environment: 'TODO: 환경 조건을 채워주세요'
+- id: video-20260820_082405
+  created_at: '2026-08-20T08:24:05'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: 115b6b1a53bc8bfcf0c74badaa899150173abc59
+  source: ROS 2 topic subscription (tools/perception/data_collection/collect_video.py)
+  topic: /camera/image_raw/compressed
+  msg_type: sensor_msgs/msg/CompressedImage
+  qos: sensor_data
+  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/collected_video_20260820_082405.mp4
+  target_fps: 15
+  actual_fps: 14.7
+  frame_count: 127
+  duration_seconds: 8.6
+  missed_ticks: 2
+  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
+  environment: 'TODO: 환경 조건을 채워주세요'
+- id: video-20260820_082913
+  created_at: '2026-08-20T08:29:13'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: 115b6b1a53bc8bfcf0c74badaa899150173abc59
+  source: ROS 2 topic subscription (tools/perception/data_collection/collect_video.py)
+  topic: /camera/image_raw/compressed
+  msg_type: sensor_msgs/msg/CompressedImage
+  qos: sensor_data
+  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/collected_video_20260820_082913.mp4
+  target_fps: 15
+  actual_fps: 14.54
+  frame_count: 1092
+  duration_seconds: 75.1
+  missed_ticks: 37
+  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
+  environment: 'TODO: 환경 조건을 채워주세요'
+- id: video-20260820_084104
+  created_at: '2026-08-20T08:41:04'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: eefd696c942fd71d6feb390b4b3d43487553ac8c
+  source: ROS 2 topic subscription (tools/perception/data_collection/collect_video.py)
+  topic: /camera/image_raw/compressed
+  msg_type: sensor_msgs/msg/CompressedImage
+  qos: sensor_data
+  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/collected_video_20260820_084104.mp4
+  target_fps: 15
+  actual_fps: 14.4
+  frame_count: 68
+  duration_seconds: 4.7
+  missed_ticks: 2
+  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
+  environment: 'TODO: 환경 조건을 채워주세요'
+- id: frames-20260820_084109
+  created_at: '2026-08-20T08:41:09'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: eefd696c942fd71d6feb390b4b3d43487553ac8c
+  source: ROS 2 topic subscription, raw frame dump, no re-encoding (tools/perception/data_collection/collect_frames.py)
+  topic: /camera/image_raw/compressed
+  msg_type: sensor_msgs/msg/CompressedImage
+  qos: sensor_data
+  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/frames/collected_frames_20260820_084109
+  image_format: jpg
+  target_fps: 15
+  actual_fps: 13.97
+  frame_count: 189
+  duration_seconds: 13.5
+  missed_ticks: 13
+  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
+  environment: 'TODO: 환경 조건을 채워주세요'
+- id: frames-20260820_084125
+  created_at: '2026-08-20T08:41:25'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: eefd696c942fd71d6feb390b4b3d43487553ac8c
+  source: ROS 2 topic subscription, raw frame dump, no re-encoding (tools/perception/data_collection/collect_frames.py)
+  topic: /camera/image_raw/compressed
+  msg_type: sensor_msgs/msg/CompressedImage
+  qos: sensor_data
+  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/frames/collected_frames_20260820_084125
+  image_format: jpg
+  target_fps: 15
+  actual_fps: 14.46
+  frame_count: 1004
+  duration_seconds: 69.4
+  missed_ticks: 38
+  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
+  environment: 'TODO: 환경 조건을 채워주세요'
