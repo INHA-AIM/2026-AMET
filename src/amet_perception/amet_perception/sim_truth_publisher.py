@@ -81,7 +81,9 @@ class SimTruthPublisher(Node):
         self._world_published = False
         self._clock_warned = False
         # 실제 폴링률을 측정해 목표 rate 를 지킬 수 있는지 보고한다.
-        # 20 Hz HTTP 폴링이 유지되는지는 실측 전에는 알 수 없다.
+        # [미검증 U2 — docs/perception-s2-runbook.md §4] 4 vCPU 클라우드에서 20 Hz HTTP
+        # 폴링이 유지되는지는 실측 전에는 알 수 없다. 못 따라가면 프레임과 pose 사이
+        # 간격이 벌어져 라벨 위치가 밀린다. 로그의 '목표 미달' 표시로 판단한다.
         self._stats = {
             "vehicle": {"ok": 0, "fail": 0, "last_latency": 0.0},
             "objects": {"ok": 0, "fail": 0, "last_latency": 0.0},
@@ -163,6 +165,10 @@ class SimTruthPublisher(Node):
 
         ``use_sim_time`` 이 켜져 있으면 ``/clock`` 이 오기 전까지 0 을 돌려준다. 그 0 으로
         stamp 를 찍으면 카메라 프레임과 시간 정합이 안 맞는 데이터가 조용히 쌓인다.
+
+        [미검증 U3·U4 — docs/perception-s2-runbook.md §4] 카메라 프레임(gz 브리지)과
+        이 stamp 가 실제로 같은 시계인지는 시뮬에서 확인해야 한다. 어긋나면 자동 라벨이
+        통째로 무의미해지므로 ``check_bag.py`` 가 이걸 판정한다.
         """
         now = self.get_clock().now()
         if now.nanoseconds == 0:
