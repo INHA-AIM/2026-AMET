@@ -175,6 +175,24 @@ BEV_X_MAX = 2.00
 BEV_Y_MIN = -0.50
 BEV_Y_MAX = 0.50
 
+# 컬러 BEV는 디버그 화면이 켜졌을 때만 생성한다.
+# 실제 인지 계산은 계속 centroid만 metric 좌표로 변환하므로,
+# show_path_bev=False이면 cv2.remap 연산이 전혀 실행되지 않는다.
+BEV_RESOLUTION = 0.005
+BEV_WIDTH = int(
+    round(
+        (BEV_Y_MAX - BEV_Y_MIN)
+        / BEV_RESOLUTION
+    )
+)
+BEV_HEIGHT = int(
+    round(
+        (BEV_X_MAX - BEV_X_MIN)
+        / BEV_RESOLUTION
+    )
+)
+PATH_BEV_WINDOW = "AMET Color BEV + Path"
+
 # ============================================================
 # 5. Connected Component parameters
 # ============================================================
@@ -421,7 +439,131 @@ CAMERA_POSITION = np.array(
 
 
 # ============================================================
-# 8. Image pixel -> metric ground
+# 8. Debug-only color BEV
+# ============================================================
+
+def ground_to_pixel(x, y):
+    """Project one vehicle-frame ground point into the camera image."""
+
+    point_base = np.array(
+        [x, y, 0.0],
+        dtype=np.float64
+    )
+    point_optical = (
+        R_BASE_FROM_OPTICAL.T
+        @ (point_base - CAMERA_POSITION)
+    )
+
+    if point_optical[2] <= 1e-6:
+        return None
+
+    u = (
+        FX * point_optical[0]
+        / point_optical[2]
+        + CX
+    )
+    v = (
+        FY * point_optical[1]
+        / point_optical[2]
+        + CY
+    )
+    return float(u), float(v)
+
+
+def build_color_bev_map():
+    """Build the inverse-perspective map once for debug visualization."""
+
+    map_x = np.full(
+        (BEV_HEIGHT, BEV_WIDTH),
+        -1,
+        dtype=np.float32
+    )
+    map_y = np.full(
+        (BEV_HEIGHT, BEV_WIDTH),
+        -1,
+        dtype=np.float32
+    )
+
+    for bev_v in range(BEV_HEIGHT):
+        x = (
+            BEV_X_MAX
+            - (bev_v + 0.5)
+            * BEV_RESOLUTION
+        )
+
+        for bev_u in range(BEV_WIDTH):
+            y = (
+                BEV_Y_MAX
+                - (bev_u + 0.5)
+                * BEV_RESOLUTION
+            )
+            pixel = ground_to_pixel(x, y)
+
+            if pixel is None:
+                continue
+
+            image_u, image_v = pixel
+            if (
+                0 <= image_u < IMAGE_WIDTH
+                and 0 <= image_v < IMAGE_HEIGHT
+            ):
+                map_x[bev_v, bev_u] = image_u
+                map_y[bev_v, bev_u] = image_v
+
+    return map_x, map_y
+
+
+def metric_to_bev_pixel(point):
+    """Convert a vehicle-frame metric path point to a color-BEV pixel."""
+
+    return (
+        int(round(
+            (BEV_Y_MAX - point.y)
+            / BEV_RESOLUTION
+        )),
+        int(round(
+            (BEV_X_MAX - point.x)
+            / BEV_RESOLUTION
+        ))
+    )
+
+
+def render_color_bev_path(frame, result, map_x, map_y):
+    """Render only the final path over the remapped original color image."""
+
+    color_bev = cv2.remap(
+        frame,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(0, 0, 0)
+    )
+
+    path_pixels = []
+    for point in result.path:
+        pixel = metric_to_bev_pixel(point)
+        if (
+            0 <= pixel[0] < BEV_WIDTH
+            and 0 <= pixel[1] < BEV_HEIGHT
+        ):
+            path_pixels.append(pixel)
+
+    if len(path_pixels) >= 2:
+        cv2.polylines(
+            color_bev,
+            [np.asarray(path_pixels, dtype=np.int32)],
+            False,
+            (0, 255, 0),
+            2,
+            cv2.LINE_AA
+        )
+
+    return color_bev
+
+
+# ============================================================
+# 9. Image pixel -> metric ground
 # ============================================================
 
 def pixel_to_ground(u, v):
@@ -1762,6 +1904,26 @@ def main():
         planning_lane_topic,
         10
     )
+    show_path_bev = bool(
+        node.declare_parameter(
+            "show_path_bev",
+            True
+        ).value
+    )
+    color_bev_map_x = None
+    color_bev_map_y = None
+
+    if show_path_bev:
+        color_bev_map_x, color_bev_map_y = build_color_bev_map()
+        cv2.namedWindow(
+            PATH_BEV_WINDOW,
+            cv2.WINDOW_NORMAL
+        )
+        cv2.resizeWindow(
+            PATH_BEV_WINDOW,
+            BEV_WIDTH * 2,
+            BEV_HEIGHT * 2
+        )
     deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
     last_sequence = 0
     processed_frames = 0
@@ -1770,7 +1932,8 @@ def main():
     node.get_logger().info(
         f"Waiting for {CAMERA_TOPIC}; "
         f"pitch model={CAMERA_PITCH_DOWN_DEG:.1f} deg; "
-        f"planning output={planning_lane_topic}"
+        f"planning output={planning_lane_topic}; "
+        f"color BEV={'ON' if show_path_bev else 'OFF'}"
     )
 
     try:
@@ -1806,6 +1969,22 @@ def main():
             planning_lane_publisher.publish(
                 make_planning_lane_message(result)
             )
+
+            if show_path_bev:
+                color_bev = render_color_bev_path(
+                    frame,
+                    result,
+                    color_bev_map_x,
+                    color_bev_map_y
+                )
+                cv2.imshow(
+                    PATH_BEV_WINDOW,
+                    color_bev
+                )
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord("q") or key == 27:
+                    break
+
             processed_frames += 1
 
             now = time.monotonic()
@@ -1825,6 +2004,8 @@ def main():
     except KeyboardInterrupt:
         node.get_logger().info("Ctrl+C detected")
     finally:
+        if show_path_bev:
+            cv2.destroyWindow(PATH_BEV_WINDOW)
         node.destroy_node()
         rclpy.shutdown()
 
