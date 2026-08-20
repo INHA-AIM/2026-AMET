@@ -1,3 +1,5 @@
+import time
+
 import cv2
 import numpy as np
 
@@ -10,31 +12,29 @@ from std_msgs.msg import Bool
 
 
 # ============================================================
-# 1. Camera
+# Camera
 # ============================================================
 
 CAMERA_TOPIC = "/camera/image_raw/compressed"
 
-IMAGE_WIDTH = 480
-IMAGE_HEIGHT = 360
-
 
 # ============================================================
-# 2. ROI
+# ROI
 #
 # x = 0 ~ 299   : 제거
-# x = 300 ~ 479 : 신호등 검출에 사용
+# x = 300 ~ 끝  : 사용
 # ============================================================
 
 ROI_X_START = 300
 
 
 # ============================================================
-# 3. HSV Threshold
+# HSV Threshold
 # ============================================================
 
 # ------------------------------------------------------------
 # RED 1
+#
 # H : 0 ~ 14
 # S : 170 ~ 255
 # V : 156 ~ 255
@@ -54,8 +54,12 @@ RED1_HIGH = np.array(
 # ------------------------------------------------------------
 # RED 2
 #
-# OpenCV HSV에서 빨간색은 H=0 경계를 걸치므로
-# 170~179 영역도 추가
+# OpenCV HSV의 Hue는 0~179이고,
+# RED는 0 경계를 걸치므로 반대쪽 범위도 사용
+#
+# H : 170 ~ 179
+# S : 170 ~ 255
+# V : 156 ~ 255
 # ------------------------------------------------------------
 
 RED2_LOW = np.array(
@@ -71,6 +75,7 @@ RED2_HIGH = np.array(
 
 # ------------------------------------------------------------
 # GREEN
+#
 # H : 51 ~ 70
 # S : 141 ~ 255
 # V : 197 ~ 255
@@ -88,23 +93,27 @@ GREEN_HIGH = np.array(
 
 
 # ============================================================
-# 4. Pixel Threshold
+# Pixel Threshold
 #
-# 일단 테스트용 임시값.
-# 실제 시뮬레이터에서 픽셀 수를 보고 최종 조정.
+# 아직 임시값.
+# 실제 RED/GREEN pixel 수를 보고 조정하면 됨.
 # ============================================================
 
 RED_PIXEL_THRESHOLD = 50
 GREEN_PIXEL_THRESHOLD = 50
 
 
-# GREEN이 몇 프레임 연속 검출되면
-# 최종 출발 신호로 인정할지
+# ============================================================
+# GREEN Confirm
+#
+# GREEN이 3프레임 연속 검출되면 출발
+# ============================================================
+
 GREEN_CONFIRM_FRAMES = 3
 
 
 # ============================================================
-# 5. Traffic Light Detector
+# Traffic Light Detector
 # ============================================================
 
 class TrafficLightDetector(Node):
@@ -113,11 +122,12 @@ class TrafficLightDetector(Node):
 
         super().__init__("traffic_light_detector")
 
-        # ----------------------------------------------------
-        # State
-        # ----------------------------------------------------
 
-        # 빨간불을 한 번이라도 정상적으로 확인했는지
+        # ====================================================
+        # State
+        # ====================================================
+
+        # RED가 한 번이라도 정상적으로 확인되었는지
         self.red_seen = False
 
         # GREEN 연속 검출 횟수
@@ -126,12 +136,21 @@ class TrafficLightDetector(Node):
         # 최종 출발 flag
         self.green_flag = False
 
+        # 첫 GREEN 검출 시각
+        self.first_green_time = None
 
-        # ----------------------------------------------------
+        # FLAG가 True가 되는 데 걸린 시간
+        self.flag_delay = None
+
+        # FLAG가 True가 되는 순간 로그를 한 번만 출력하기 위한 변수
+        self.delay_printed = False
+
+
+        # ====================================================
         # Camera Subscriber
-        # ----------------------------------------------------
+        # ====================================================
 
-        self.subscription = self.create_subscription(
+        self.camera_sub = self.create_subscription(
             CompressedImage,
             CAMERA_TOPIC,
             self.camera_callback,
@@ -139,33 +158,19 @@ class TrafficLightDetector(Node):
         )
 
 
-        # ----------------------------------------------------
-        # GREEN flag Publisher
+        # ====================================================
+        # Green Flag Publisher
         #
-        # 판단/제어에서 subscribe 가능
+        # 판단/제어팀에서 subscribe
         #
-        # /traffic_light/green_flag
-        # False : 아직 출발 금지
+        # False : 아직 출발 X
         # True  : 출발 가능
-        # ----------------------------------------------------
+        # ====================================================
 
         self.green_pub = self.create_publisher(
             Bool,
             "/traffic_light/green_flag",
             10
-        )
-
-
-        self.get_logger().info(
-            "Traffic Light Detector Started"
-        )
-
-        self.get_logger().info(
-            f"Camera topic: {CAMERA_TOPIC}"
-        )
-
-        self.get_logger().info(
-            f"ROI: x={ROI_X_START}~{IMAGE_WIDTH - 1}"
         )
 
 
@@ -176,7 +181,24 @@ class TrafficLightDetector(Node):
     def camera_callback(self, msg):
 
         # ====================================================
-        # ROS CompressedImage -> OpenCV BGR
+        # GREEN 확정 이후
+        #
+        # 신호등 HSV 연산은 더 이상 하지 않는다.
+        # True flag만 계속 publish
+        # ====================================================
+
+        if self.green_flag:
+
+            flag_msg = Bool()
+            flag_msg.data = True
+
+            self.green_pub.publish(flag_msg)
+
+            return
+
+
+        # ====================================================
+        # CompressedImage -> OpenCV BGR
         # ====================================================
 
         np_arr = np.frombuffer(
@@ -190,11 +212,6 @@ class TrafficLightDetector(Node):
         )
 
         if frame is None:
-
-            self.get_logger().warning(
-                "Failed to decode camera image"
-            )
-
             return
 
 
@@ -202,73 +219,22 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # Resolution Check
+        # ROI Check
         # ====================================================
 
         if width <= ROI_X_START:
-
-            self.get_logger().warning(
-                f"Invalid image width: {width}"
-            )
-
-            return
-
-
-        # ====================================================
-        # GREEN이 이미 확정되었다면
-        #
-        # 신호등 HSV 연산은 더 이상 하지 않는다.
-        # True flag만 유지해서 publish.
-        # ====================================================
-
-        if self.green_flag:
-
-            flag_msg = Bool()
-            flag_msg.data = True
-
-            self.green_pub.publish(
-                flag_msg
-            )
-
-            # 테스트 화면
-            debug = frame.copy()
-
-            cv2.putText(
-                debug,
-                "GREEN CONFIRMED - START",
-                (20, 40),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.8,
-                (0, 255, 0),
-                2,
-                cv2.LINE_AA
-            )
-
-            cv2.imshow(
-                "Traffic Light Detector",
-                debug
-            )
-
-            cv2.waitKey(1)
-
             return
 
 
         # ====================================================
         # ROI
         #
-        # 480 x 360 기준
-        #
         # x = 0 ~ 299 제거
-        # x = 300 ~ 479 사용
-        #
-        # 결과 크기:
-        #
-        # 180 x 360
+        # x = 300 ~ 끝만 사용
         # ====================================================
 
         roi = frame[
-            0:height,
+            :,
             ROI_X_START:width
         ]
 
@@ -284,7 +250,7 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # RED MASK 1
+        # RED Mask
         # ====================================================
 
         red_mask1 = cv2.inRange(
@@ -293,19 +259,12 @@ class TrafficLightDetector(Node):
             RED1_HIGH
         )
 
-
-        # ====================================================
-        # RED MASK 2
-        # ====================================================
-
         red_mask2 = cv2.inRange(
             hsv,
             RED2_LOW,
             RED2_HIGH
         )
 
-
-        # 두 RED 범위 결합
         red_mask = cv2.bitwise_or(
             red_mask1,
             red_mask2
@@ -313,7 +272,7 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # GREEN MASK
+        # GREEN Mask
         # ====================================================
 
         green_mask = cv2.inRange(
@@ -337,7 +296,7 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # 현재 Frame의 신호등 상태
+        # Current State
         # ====================================================
 
         if red_pixels >= RED_PIXEL_THRESHOLD:
@@ -354,40 +313,49 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # Start State Machine
+        # State Machine
+        #
+        # RED 확인
+        #    ↓
+        # GREEN 연속 3 frame
+        #    ↓
+        # FLAG = True
         # ====================================================
 
-        # ----------------------------------------------------
-        # Step 1.
-        # 빨간불이 실제로 있었는지 확인
-        # ----------------------------------------------------
-
         if not self.red_seen:
+
+            # ------------------------------------------------
+            # RED를 먼저 확인
+            # ------------------------------------------------
 
             if state == "RED":
 
                 self.red_seen = True
 
-                self.get_logger().info(
-                    "RED detected"
-                )
-
-
-        # ----------------------------------------------------
-        # Step 2.
-        # RED 확인 이후 GREEN을 기다림
-        # ----------------------------------------------------
 
         else:
 
+            # ------------------------------------------------
+            # RED 확인 후 GREEN 대기
+            # ------------------------------------------------
+
             if state == "GREEN":
+
+                # 첫 GREEN frame의 시각 저장
+                if self.green_count == 0:
+
+                    self.first_green_time = (
+                        time.perf_counter()
+                    )
 
                 self.green_count += 1
 
+
             else:
 
-                # 중간에 GREEN이 끊기면 다시 0부터
+                # GREEN이 연속으로 검출되지 않으면 초기화
                 self.green_count = 0
+                self.first_green_time = None
 
 
             # ------------------------------------------------
@@ -401,13 +369,22 @@ class TrafficLightDetector(Node):
 
                 self.green_flag = True
 
-                self.get_logger().info(
-                    "GREEN CONFIRMED -> START"
-                )
+
+                # --------------------------------------------
+                # 첫 GREEN 검출부터
+                # FLAG=True까지 걸린 시간 측정
+                # --------------------------------------------
+
+                if self.first_green_time is not None:
+
+                    self.flag_delay = (
+                        time.perf_counter()
+                        - self.first_green_time
+                    )
 
 
         # ====================================================
-        # GREEN Flag Publish
+        # Publish Green Flag
         # ====================================================
 
         flag_msg = Bool()
@@ -420,16 +397,15 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # Terminal Debug
+        # Console Output
+        #
+        # 필요한 값만 출력
         # ====================================================
 
         print(
             f"\r"
-            f"STATE={state:7s} | "
             f"RED={red_pixels:5d} | "
             f"GREEN={green_pixels:5d} | "
-            f"RED_SEEN={str(self.red_seen):5s} | "
-            f"GREEN_COUNT={self.green_count} | "
             f"FLAG={self.green_flag}",
             end="",
             flush=True
@@ -437,131 +413,70 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # Visualization
+        # FLAG True가 되는 순간 Delay 출력
+        # ====================================================
+
+        if (
+            self.green_flag
+            and
+            self.flag_delay is not None
+            and
+            not self.delay_printed
+        ):
+
+            print()
+
+            print(
+                f"GREEN FLAG DELAY: "
+                f"{self.flag_delay:.4f} sec "
+                f"({self.flag_delay * 1000:.1f} ms)"
+            )
+
+            self.delay_printed = True
+
+
+        # ====================================================
+        # Debug Visualization
         # ====================================================
 
         debug = frame.copy()
 
 
-        # ROI 영역 표시
-        cv2.rectangle(
+        # ROI 시작 위치 표시
+        cv2.line(
             debug,
             (ROI_X_START, 0),
-            (width - 1, height - 1),
+            (ROI_X_START, height - 1),
             (255, 255, 255),
             2
         )
 
 
         # ----------------------------------------------------
-        # State Color
+        # 현재 검출 상태 표시
         # ----------------------------------------------------
 
         if state == "RED":
 
-            state_color = (
-                0,
-                0,
-                255
-            )
+            state_color = (0, 0, 255)
 
         elif state == "GREEN":
 
-            state_color = (
-                0,
-                255,
-                0
-            )
+            state_color = (0, 255, 0)
 
         else:
 
-            state_color = (
-                255,
-                255,
-                255
-            )
+            state_color = (255, 255, 255)
 
-
-        # ----------------------------------------------------
-        # State
-        # ----------------------------------------------------
 
         cv2.putText(
             debug,
-            f"STATE: {state}",
+            state,
             (10, 30),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.7,
+            0.8,
             state_color,
             2,
-            cv2.LINE_AA
-        )
-
-
-        # ----------------------------------------------------
-        # RED Pixel Count
-        # ----------------------------------------------------
-
-        cv2.putText(
-            debug,
-            f"RED: {red_pixels}",
-            (10, 60),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (0, 0, 255),
-            1,
-            cv2.LINE_AA
-        )
-
-
-        # ----------------------------------------------------
-        # GREEN Pixel Count
-        # ----------------------------------------------------
-
-        cv2.putText(
-            debug,
-            f"GREEN: {green_pixels}",
-            (10, 85),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (0, 255, 0),
-            1,
-            cv2.LINE_AA
-        )
-
-
-        # ----------------------------------------------------
-        # RED Seen
-        # ----------------------------------------------------
-
-        cv2.putText(
-            debug,
-            f"RED SEEN: {self.red_seen}",
-            (10, 110),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (255, 255, 255),
-            1,
-            cv2.LINE_AA
-        )
-
-
-        # ----------------------------------------------------
-        # Green Count
-        # ----------------------------------------------------
-
-        cv2.putText(
-            debug,
-            (
-                f"GREEN COUNT: "
-                f"{self.green_count}/"
-                f"{GREEN_CONFIRM_FRAMES}"
-            ),
-            (10, 135),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (255, 255, 255),
-            1,
             cv2.LINE_AA
         )
 
@@ -570,7 +485,6 @@ class TrafficLightDetector(Node):
             "Traffic Light Detector",
             debug
         )
-
 
         cv2.waitKey(1)
 
@@ -596,10 +510,6 @@ def main(args=None):
     except KeyboardInterrupt:
 
         print()
-
-        print(
-            "Stopped by Ctrl+C"
-        )
 
     finally:
 
