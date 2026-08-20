@@ -1,4 +1,4 @@
-"""Low-speed simulator controller for validating the imported lane result.
+"""Low-speed simulator controller for validating the planning-lane ROS topic.
 
 This module never publishes the official ``/cmd_vel`` topic.  It publishes the
 internal planning command so that ``amet_control`` remains the only safety
@@ -10,37 +10,23 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from amet_msgs.msg import LanePoint, PlanningLaneResult
 from geometry_msgs.msg import Twist
 import rclpy
-
-if __package__:
-    from .bev import (
-        CAMERA_CAPTURE_TIMEOUT_SEC,
-        CAMERA_TOPIC,
-        LaneResult,
-        MetricPoint,
-        SimulatorCameraCapture,
-        YellowCenterlineDetector,
-    )
-else:
-    from bev import (
-        CAMERA_CAPTURE_TIMEOUT_SEC,
-        CAMERA_TOPIC,
-        LaneResult,
-        MetricPoint,
-        SimulatorCameraCapture,
-        YellowCenterlineDetector,
-    )
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
 
 
 DEFAULT_OUTPUT_TOPIC = "/amet/planning/cmd_vel"
+DEFAULT_INPUT_TOPIC = "/amet/perception/planning_lane"
+RESULT_WAIT_TIMEOUT_SEC = 15.0
 
 
 @dataclass(frozen=True)
 class ControlDecision:
     speed_mps: float
     yaw_rate_rps: float
-    target: Optional[MetricPoint]
+    target: Optional[LanePoint]
     reason: str
 
 
@@ -76,7 +62,7 @@ def select_lookahead_point(path, lookahead_m):
 
 
 def calculate_control(
-    result: LaneResult,
+    result: PlanningLaneResult,
     enabled,
     cruise_speed_mps,
     corner_speed_mps,
@@ -85,7 +71,7 @@ def calculate_control(
     minimum_confidence,
     maximum_yaw_rate_rps
 ):
-    """Calculate a bounded Pure Pursuit command from one imported LaneResult."""
+    """Calculate a bounded Pure Pursuit command from one ROS lane result."""
 
     if not enabled:
         return ControlDecision(
@@ -178,11 +164,12 @@ def to_twist(decision):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = SimulatorCameraCapture(
-        "amet_lane_validation_controller"
-    )
-    detector = YellowCenterlineDetector()
+    node = Node("amet_lane_validation_controller")
 
+    input_topic = node.declare_parameter(
+        "input_topic",
+        DEFAULT_INPUT_TOPIC
+    ).value
     output_topic = node.declare_parameter(
         "output_topic",
         DEFAULT_OUTPUT_TOPIC
@@ -229,13 +216,27 @@ def main(args=None):
             0.60
         ).value
     )
-    camera_timeout = float(
+    result_timeout = float(
         node.declare_parameter(
-            "camera_timeout_sec",
+            "result_timeout_sec",
             0.75
         ).value
     )
 
+    latest_result = None
+    last_result_at = 0.0
+
+    def on_result(message):
+        nonlocal latest_result, last_result_at
+        latest_result = message
+        last_result_at = time.monotonic()
+
+    subscription = node.create_subscription(
+        PlanningLaneResult,
+        input_topic,
+        on_result,
+        10
+    )
     publisher = node.create_publisher(
         Twist,
         output_topic,
@@ -244,18 +245,19 @@ def main(args=None):
     stop_command = Twist()
     deadline = (
         time.monotonic()
-        + CAMERA_CAPTURE_TIMEOUT_SEC
+        + RESULT_WAIT_TIMEOUT_SEC
     )
     last_sequence = 0
-    last_frame_at = time.monotonic()
     last_report_at = 0.0
     last_no_subscriber_warning_at = 0.0
-    stopped_for_stale_camera = False
+    last_no_input_warning_at = 0.0
+    stopped_for_stale_result = False
 
     node.get_logger().warning(
         "Validation controller is "
         + ("ENABLED" if enabled else "DISABLED")
-        + f"; output={output_topic}, cruise={cruise_speed:.2f}m/s"
+        + f"; input={input_topic}, output={output_topic}, "
+        + f"cruise={cruise_speed:.2f}m/s"
     )
 
     if not enabled:
@@ -273,6 +275,15 @@ def main(args=None):
             now = time.monotonic()
 
             if (
+                subscription.get_publisher_count() == 0
+                and now - last_no_input_warning_at >= 2.0
+            ):
+                node.get_logger().error(
+                    f"No publisher on {input_topic}. Start bev.py first."
+                )
+                last_no_input_warning_at = now
+
+            if (
                 enabled
                 and publisher.get_subscription_count() == 0
                 and now - last_no_subscriber_warning_at >= 2.0
@@ -284,39 +295,30 @@ def main(args=None):
                 )
                 last_no_subscriber_warning_at = now
 
-            if node.frame_sequence == last_sequence:
-                if (
-                    last_sequence == 0
-                    and now >= deadline
-                ):
+            if latest_result is None:
+                if now >= deadline:
                     raise RuntimeError(
-                        "No valid JPEG received from "
-                        f"{CAMERA_TOPIC}"
+                        "No planning-lane result received from "
+                        f"{input_topic}"
                     )
+                continue
 
+            if latest_result.frame_sequence == last_sequence:
                 if (
-                    last_sequence > 0
-                    and
-                    now - last_frame_at > camera_timeout
-                    and not stopped_for_stale_camera
+                    now - last_result_at > result_timeout
+                    and not stopped_for_stale_result
                 ):
                     publisher.publish(stop_command)
-                    stopped_for_stale_camera = True
+                    stopped_for_stale_result = True
                     node.get_logger().warning(
-                        "Camera stale: published stop command"
+                        "Planning lane stale: published stop command"
                     )
 
                 continue
 
-            frame = node.frame.copy()
-            last_sequence = node.frame_sequence
-            last_frame_at = now
-            stopped_for_stale_camera = False
-
-            result = detector.process(
-                frame,
-                last_sequence
-            )
+            result = latest_result
+            last_sequence = result.frame_sequence
+            stopped_for_stale_result = False
             decision = calculate_control(
                 result,
                 enabled,
@@ -352,7 +354,7 @@ def main(args=None):
                 )
                 last_report_at = now
 
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         # ROS 2 Jazzy may invalidate the context before raising KeyboardInterrupt.

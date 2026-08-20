@@ -6,6 +6,8 @@ from typing import List, Optional
 import cv2
 import numpy as np
 import rclpy
+from amet_msgs.msg import LanePoint as LanePointMessage
+from amet_msgs.msg import PlanningLaneResult
 from rclpy.node import Node
 from rclpy.qos import (
     QoSHistoryPolicy,
@@ -25,6 +27,10 @@ CAMERA_TILT_TOPIC = "/camera/tilt"
 CAMERA_TILT_COMMAND_DEG = -15.0
 CAMERA_SETTLE_SEC = 0.5
 CAMERA_CAPTURE_TIMEOUT_SEC = 15.0
+
+# 판단제어에는 인지 내부의 RANSAC 계수나 중심점 통계를 보내지 않는다.
+# 아래 토픽은 주행에 필요한 최소 경로 정보만 전달한다.
+PLANNING_LANE_TOPIC = "/amet/perception/planning_lane"
 
 CAMERA_QOS = QoSProfile(
     history=QoSHistoryPolicy.KEEP_LAST,
@@ -267,6 +273,46 @@ class LaneResult:
     outgoing: Optional[FittedSegment]
     raw_centroid_count: int
     accepted_centroid_count: int
+
+
+def make_planning_lane_message(result):
+    """Convert an internal LaneResult to the minimal planning ROS contract.
+
+    전달 좌표계:
+      * path[i].x: 차량 전방 거리 [m]
+      * path[i].y: 차량 왼쪽 거리 [m], 오른쪽은 음수
+      * heading_rad: 차량 정면(+x) 기준 현재 진입 선분 각도 [rad]
+
+    valid가 False이면 path와 heading_rad를 사용하면 안 된다.
+    has_corner가 False이면 distance_to_corner_m를 사용하면 안 된다.
+    """
+
+    message = PlanningLaneResult()
+    message.valid = bool(result.valid)
+    message.frame_sequence = int(result.frame_sequence)
+    message.confidence = float(result.confidence)
+
+    # path는 진입 선분부터 코너와 진출 선분까지 약 3cm 간격으로
+    # 이어 붙인 차량 기준 미터 좌표 배열이다.
+    message.path = []
+    for point in result.path:
+        path_point = LanePointMessage()
+        path_point.x = float(point.x)
+        path_point.y = float(point.y)
+        message.path.append(path_point)
+
+    message.heading_rad = float(
+        result.incoming_heading_rad
+        if result.incoming_heading_rad is not None
+        else 0.0
+    )
+    message.has_corner = bool(result.has_corner)
+    message.distance_to_corner_m = float(
+        result.distance_to_corner_m
+        if result.distance_to_corner_m is not None
+        else 0.0
+    )
+    return message
 
 
 class CornerTracker:
@@ -1707,6 +1753,15 @@ def main():
 
     rclpy.init()
     node = SimulatorCameraCapture()
+    planning_lane_topic = node.declare_parameter(
+        "planning_lane_topic",
+        PLANNING_LANE_TOPIC
+    ).value
+    planning_lane_publisher = node.create_publisher(
+        PlanningLaneResult,
+        planning_lane_topic,
+        10
+    )
     deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
     last_sequence = 0
     processed_frames = 0
@@ -1714,7 +1769,8 @@ def main():
 
     node.get_logger().info(
         f"Waiting for {CAMERA_TOPIC}; "
-        f"pitch model={CAMERA_PITCH_DOWN_DEG:.1f} deg"
+        f"pitch model={CAMERA_PITCH_DOWN_DEG:.1f} deg; "
+        f"planning output={planning_lane_topic}"
     )
 
     try:
@@ -1746,6 +1802,9 @@ def main():
             result = detector.process(
                 frame,
                 last_sequence
+            )
+            planning_lane_publisher.publish(
+                make_planning_lane_message(result)
             )
             processed_frames += 1
 
