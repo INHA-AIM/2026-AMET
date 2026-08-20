@@ -219,6 +219,12 @@ PRIMARY_SEED_MAX_X_M = 0.75
 MIN_SECOND_LINE_INLIERS = 3
 MIN_SECOND_LINE_SPAN_M = 0.25
 MAX_CORNER_ENDPOINT_GAP_M = 0.30
+MAX_SECOND_LINE_POINT_GAP_M = 0.30
+MIN_SECOND_POINTS_NEAR_CORNER = 2
+
+# 한 프레임의 우연한 정렬로 경로가 튀지 않도록 코너를 짧게 확인한다.
+CORNER_CONFIRM_FRAMES = 2
+CORNER_TRACK_DISTANCE_M = 0.15
 
 PATH_STEP_M = 0.03
 
@@ -246,6 +252,40 @@ class LineModel:
     def __post_init__(self):
         if self.inliers is None:
             self.inliers = []
+
+
+class CornerTracker:
+    """Confirm a geometrically valid corner across consecutive frames."""
+
+    def __init__(self):
+        self.last_candidate = None
+        self.consecutive_frames = 0
+
+    def update(self, candidate):
+        if candidate is None:
+            self.last_candidate = None
+            self.consecutive_frames = 0
+            return None
+
+        if self.last_candidate is None:
+            self.consecutive_frames = 1
+        else:
+            movement = math.hypot(
+                candidate.x - self.last_candidate.x,
+                candidate.y - self.last_candidate.y
+            )
+
+            if movement <= CORNER_TRACK_DISTANCE_M:
+                self.consecutive_frames += 1
+            else:
+                self.consecutive_frames = 1
+
+        self.last_candidate = candidate
+
+        if self.consecutive_frames < CORNER_CONFIRM_FRAMES:
+            return None
+
+        return candidate
 
 
 # ============================================================
@@ -1104,6 +1144,39 @@ def connected_corner_candidate(
     ):
         return None
 
+    ordered_line2 = sorted(
+        line2_points,
+        key=lambda point: math.hypot(
+            point.x - corner.x,
+            point.y - corner.y
+        )
+    )
+
+    near_corner_count = sum(
+        math.hypot(
+            point.x - corner.x,
+            point.y - corner.y
+        ) <= MAX_CORNER_ENDPOINT_GAP_M
+        for point in ordered_line2
+    )
+
+    # 교차점에 우연히 걸린 점 하나만으로는 연결된 선으로 인정하지 않는다.
+    if near_corner_count < MIN_SECOND_POINTS_NEAR_CORNER:
+        return None
+
+    previous = corner
+
+    for point in ordered_line2:
+        gap = math.hypot(
+            point.x - previous.x,
+            point.y - previous.y
+        )
+
+        if gap > MAX_SECOND_LINE_POINT_GAP_M:
+            return None
+
+        previous = point
+
     return corner
 
 
@@ -1580,7 +1653,13 @@ class SimulatorCameraCapture(Node):
         self.frame_sequence += 1
 
 
-def process_frame(frame, debug_mode, map_x=None, map_y=None):
+def process_frame(
+    frame,
+    debug_mode,
+    map_x=None,
+    map_y=None,
+    corner_tracker=None
+):
     """Run the yellow-centerline pipeline once for one camera frame."""
 
     if (
@@ -1689,12 +1768,20 @@ def process_frame(frame, debug_mode, map_x=None, map_y=None):
     # Corner / line2 connectivity validation
     # --------------------------------------
 
-    corner = connected_corner_candidate(
+    corner_candidate = connected_corner_candidate(
         line1,
         line1_points,
         line2,
         line2_points
     )
+
+    if corner_tracker is None:
+        corner = corner_candidate
+    else:
+        corner = corner_tracker.update(
+            corner_candidate
+        )
+
     has_corner = corner is not None
 
     # 도로 밖 노란 면이 자체적으로 직선을 만들어도 중앙선과 연결되지
@@ -1954,6 +2041,7 @@ def main():
     last_sequence = 0
     processed_frames = 0
     report_started_at = time.monotonic()
+    corner_tracker = CornerTracker()
 
     node.get_logger().info(
         f"Waiting for {CAMERA_TOPIC}; debug={debug_mode}, "
@@ -1990,7 +2078,8 @@ def main():
                 frame,
                 debug_mode,
                 map_x,
-                map_y
+                map_y,
+                corner_tracker
             )
             processed_frames += 1
 
