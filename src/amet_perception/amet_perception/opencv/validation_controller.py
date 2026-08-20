@@ -1,0 +1,353 @@
+"""Low-speed simulator controller for validating the imported lane result.
+
+This module never publishes the official ``/cmd_vel`` topic.  It publishes the
+internal planning command so that ``amet_control`` remains the only safety
+gateway to the simulator/vehicle command topic.
+"""
+
+import math
+import time
+from dataclasses import dataclass
+from typing import Optional
+
+from geometry_msgs.msg import Twist
+import rclpy
+
+if __package__:
+    from .bev import (
+        CAMERA_CAPTURE_TIMEOUT_SEC,
+        CAMERA_TOPIC,
+        LaneResult,
+        MetricPoint,
+        SimulatorCameraCapture,
+        YellowCenterlineDetector,
+    )
+else:
+    from bev import (
+        CAMERA_CAPTURE_TIMEOUT_SEC,
+        CAMERA_TOPIC,
+        LaneResult,
+        MetricPoint,
+        SimulatorCameraCapture,
+        YellowCenterlineDetector,
+    )
+
+
+DEFAULT_OUTPUT_TOPIC = "/amet/planning/cmd_vel"
+
+
+@dataclass(frozen=True)
+class ControlDecision:
+    speed_mps: float
+    yaw_rate_rps: float
+    target: Optional[MetricPoint]
+    reason: str
+
+
+def clamp(value, minimum, maximum):
+    return max(
+        minimum,
+        min(maximum, value)
+    )
+
+
+def select_lookahead_point(path, lookahead_m):
+    """Return the first forward path point outside the look-ahead radius."""
+
+    if not path:
+        return None
+
+    for point in path:
+        distance = math.hypot(
+            point.x,
+            point.y
+        )
+
+        if (
+            point.x > 0.0
+            and distance >= lookahead_m
+        ):
+            return point
+
+    if path[-1].x > 0.0:
+        return path[-1]
+
+    return None
+
+
+def calculate_control(
+    result: LaneResult,
+    enabled,
+    cruise_speed_mps,
+    corner_speed_mps,
+    lookahead_m,
+    corner_slow_distance_m,
+    minimum_confidence,
+    maximum_yaw_rate_rps
+):
+    """Calculate a bounded Pure Pursuit command from one imported LaneResult."""
+
+    if not enabled:
+        return ControlDecision(
+            0.0,
+            0.0,
+            None,
+            "motion disabled"
+        )
+
+    if not result.valid:
+        return ControlDecision(
+            0.0,
+            0.0,
+            None,
+            "invalid lane result"
+        )
+
+    if result.confidence < minimum_confidence:
+        return ControlDecision(
+            0.0,
+            0.0,
+            None,
+            "low confidence"
+        )
+
+    target = select_lookahead_point(
+        result.path,
+        lookahead_m
+    )
+
+    if target is None:
+        return ControlDecision(
+            0.0,
+            0.0,
+            None,
+            "no forward look-ahead point"
+        )
+
+    squared_distance = (
+        target.x * target.x
+        + target.y * target.y
+    )
+
+    if squared_distance < 1e-6:
+        return ControlDecision(
+            0.0,
+            0.0,
+            None,
+            "look-ahead point too close"
+        )
+
+    speed = cruise_speed_mps
+
+    if (
+        result.has_corner
+        and result.distance_to_corner_m is not None
+        and result.distance_to_corner_m
+        <= corner_slow_distance_m
+    ):
+        speed = min(
+            speed,
+            corner_speed_mps
+        )
+
+    # Vehicle-frame Pure Pursuit curvature. +Y is left, so +yaw is left.
+    curvature = (
+        2.0 * target.y
+        / squared_distance
+    )
+    yaw_rate = clamp(
+        speed * curvature,
+        -maximum_yaw_rate_rps,
+        maximum_yaw_rate_rps
+    )
+
+    return ControlDecision(
+        speed,
+        yaw_rate,
+        target,
+        "tracking"
+    )
+
+
+def to_twist(decision):
+    command = Twist()
+    command.linear.x = decision.speed_mps
+    command.angular.z = decision.yaw_rate_rps
+    return command
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = SimulatorCameraCapture(
+        "amet_lane_validation_controller"
+    )
+    detector = YellowCenterlineDetector()
+
+    output_topic = node.declare_parameter(
+        "output_topic",
+        DEFAULT_OUTPUT_TOPIC
+    ).value
+    enabled = bool(
+        node.declare_parameter(
+            "enable_motion",
+            False
+        ).value
+    )
+    cruise_speed = float(
+        node.declare_parameter(
+            "cruise_speed_mps",
+            0.10
+        ).value
+    )
+    corner_speed = float(
+        node.declare_parameter(
+            "corner_speed_mps",
+            0.06
+        ).value
+    )
+    lookahead = float(
+        node.declare_parameter(
+            "lookahead_m",
+            0.35
+        ).value
+    )
+    corner_slow_distance = float(
+        node.declare_parameter(
+            "corner_slow_distance_m",
+            0.65
+        ).value
+    )
+    minimum_confidence = float(
+        node.declare_parameter(
+            "minimum_confidence",
+            0.50
+        ).value
+    )
+    maximum_yaw_rate = float(
+        node.declare_parameter(
+            "maximum_yaw_rate_rps",
+            0.60
+        ).value
+    )
+    camera_timeout = float(
+        node.declare_parameter(
+            "camera_timeout_sec",
+            0.30
+        ).value
+    )
+
+    publisher = node.create_publisher(
+        Twist,
+        output_topic,
+        10
+    )
+    stop_command = Twist()
+    deadline = (
+        time.monotonic()
+        + CAMERA_CAPTURE_TIMEOUT_SEC
+    )
+    last_sequence = 0
+    last_frame_at = time.monotonic()
+    last_report_at = 0.0
+    stopped_for_stale_camera = False
+
+    node.get_logger().warning(
+        "Validation controller is "
+        + ("ENABLED" if enabled else "DISABLED")
+        + f"; output={output_topic}, cruise={cruise_speed:.2f}m/s"
+    )
+
+    if not enabled:
+        node.get_logger().warning(
+            "Zero commands only. Pass --ros-args "
+            "-p enable_motion:=true to move."
+        )
+
+    try:
+        while rclpy.ok():
+            rclpy.spin_once(
+                node,
+                timeout_sec=0.01
+            )
+            now = time.monotonic()
+
+            if node.frame_sequence == last_sequence:
+                if (
+                    last_sequence == 0
+                    and now >= deadline
+                ):
+                    raise RuntimeError(
+                        "No valid JPEG received from "
+                        f"{CAMERA_TOPIC}"
+                    )
+
+                if (
+                    now - last_frame_at > camera_timeout
+                    and not stopped_for_stale_camera
+                ):
+                    publisher.publish(stop_command)
+                    stopped_for_stale_camera = True
+                    node.get_logger().warning(
+                        "Camera stale: published stop command"
+                    )
+
+                continue
+
+            frame = node.frame.copy()
+            last_sequence = node.frame_sequence
+            last_frame_at = now
+            stopped_for_stale_camera = False
+
+            result = detector.process(
+                frame,
+                last_sequence
+            )
+            decision = calculate_control(
+                result,
+                enabled,
+                cruise_speed,
+                corner_speed,
+                lookahead,
+                corner_slow_distance,
+                minimum_confidence,
+                maximum_yaw_rate
+            )
+            publisher.publish(
+                to_twist(decision)
+            )
+
+            if now - last_report_at >= 1.0:
+                target_text = "none"
+
+                if decision.target is not None:
+                    target_text = (
+                        f"({decision.target.x:.2f},"
+                        f"{decision.target.y:.2f})"
+                    )
+
+                node.get_logger().info(
+                    f"seq={result.frame_sequence}, "
+                    f"valid={result.valid}, "
+                    f"confidence={result.confidence:.2f}, "
+                    f"corner={result.has_corner}, "
+                    f"target={target_text}, "
+                    f"v={decision.speed_mps:.2f}, "
+                    f"w={decision.yaw_rate_rps:.2f}, "
+                    f"reason={decision.reason}"
+                )
+                last_report_at = now
+
+    except KeyboardInterrupt:
+        node.get_logger().info("Ctrl+C detected")
+    finally:
+        publisher.publish(stop_command)
+        rclpy.spin_once(
+            node,
+            timeout_sec=0.05
+        )
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

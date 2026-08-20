@@ -1,6 +1,7 @@
 import math
 import time
 from dataclasses import dataclass
+from typing import List, Optional
 
 import cv2
 import numpy as np
@@ -24,9 +25,6 @@ CAMERA_TILT_TOPIC = "/camera/tilt"
 CAMERA_TILT_COMMAND_DEG = -15.0
 CAMERA_SETTLE_SEC = 0.5
 CAMERA_CAPTURE_TIMEOUT_SEC = 15.0
-
-# OFF: 알고리즘만, FULL: 기존 5개 검증 창
-DEBUG_MODE = "FULL"
 
 CAMERA_QOS = QoSProfile(
     history=QoSHistoryPolicy.KEEP_LAST,
@@ -165,29 +163,11 @@ YELLOW_HIGH = np.array(
 # 1 pixel = 5 mm
 # ============================================================
 
-BEV_X_MIN = 0.20
+BEV_X_MIN = 0.15
 BEV_X_MAX = 2.00
 
 BEV_Y_MIN = -0.50
 BEV_Y_MAX = 0.50
-
-BEV_RESOLUTION = 0.005
-
-
-BEV_WIDTH = int(
-    round(
-        (BEV_Y_MAX - BEV_Y_MIN)
-        / BEV_RESOLUTION
-    )
-)
-
-BEV_HEIGHT = int(
-    round(
-        (BEV_X_MAX - BEV_X_MIN)
-        / BEV_RESOLUTION
-    )
-)
-
 
 # ============================================================
 # 5. Connected Component parameters
@@ -252,6 +232,41 @@ class LineModel:
     def __post_init__(self):
         if self.inliers is None:
             self.inliers = []
+
+
+@dataclass(frozen=True)
+class FittedSegment:
+    """Finite, directed metric segment backed by a normalized fitted line."""
+
+    a: float
+    b: float
+    c: float
+    start: MetricPoint
+    end: MetricPoint
+    heading_rad: float
+    inlier_count: int
+    rmse_m: float
+
+
+@dataclass(frozen=True)
+class LaneResult:
+    """ROS-independent perception result returned to planning/control."""
+
+    valid: bool
+    frame_sequence: int
+    path: List[MetricPoint]
+    has_corner: bool
+    corner_index: Optional[int]
+    corner: Optional[MetricPoint]
+    distance_to_corner_m: Optional[float]
+    incoming_heading_rad: Optional[float]
+    outgoing_heading_rad: Optional[float]
+    turn_angle_rad: float
+    confidence: float
+    incoming: Optional[FittedSegment]
+    outgoing: Optional[FittedSegment]
+    raw_centroid_count: int
+    accepted_centroid_count: int
 
 
 class CornerTracker:
@@ -360,50 +375,7 @@ CAMERA_POSITION = np.array(
 
 
 # ============================================================
-# 8. Ground -> image
-# ============================================================
-
-def ground_to_pixel(x, y):
-    """
-    Vehicle metric ground point (X,Y,0)
-        -> camera optical coordinate
-        -> image pixel (u,v)
-    """
-
-    p_base = np.array(
-        [x, y, 0.0],
-        dtype=np.float64
-    )
-
-    delta = (
-        p_base
-        - CAMERA_POSITION
-    )
-
-    # base -> optical
-    p_optical = (
-        R_BASE_FROM_OPTICAL.T
-        @ delta
-    )
-
-    xc = float(p_optical[0])
-    yc = float(p_optical[1])
-    zc = float(p_optical[2])
-
-    if zc <= 1e-6:
-        return None
-
-    xn = xc / zc
-    yn = yc / zc
-
-    u = FX * xn + CX
-    v = FY * yn + CY
-
-    return u, v
-
-
-# ============================================================
-# 9. Image pixel -> metric ground
+# 8. Image pixel -> metric ground
 # ============================================================
 
 def pixel_to_ground(u, v):
@@ -462,69 +434,7 @@ def pixel_to_ground(u, v):
 
 
 # ============================================================
-# 10. Build Metric BEV map
-# ============================================================
-
-def build_ipm_map():
-
-    map_x = np.full(
-        (BEV_HEIGHT, BEV_WIDTH),
-        -1,
-        dtype=np.float32
-    )
-
-    map_y = np.full(
-        (BEV_HEIGHT, BEV_WIDTH),
-        -1,
-        dtype=np.float32
-    )
-
-    for v_bev in range(BEV_HEIGHT):
-
-        x = (
-            BEV_X_MAX
-            - (v_bev + 0.5)
-            * BEV_RESOLUTION
-        )
-
-        for u_bev in range(BEV_WIDTH):
-
-            y = (
-                BEV_Y_MAX
-                - (u_bev + 0.5)
-                * BEV_RESOLUTION
-            )
-
-            pixel = ground_to_pixel(
-                x,
-                y
-            )
-
-            if pixel is None:
-                continue
-
-            u, v = pixel
-
-            if (
-                0 <= u < IMAGE_WIDTH
-                and
-                0 <= v < IMAGE_HEIGHT
-            ):
-                map_x[
-                    v_bev,
-                    u_bev
-                ] = u
-
-                map_y[
-                    v_bev,
-                    u_bev
-                ] = v
-
-    return map_x, map_y
-
-
-# ============================================================
-# 11. HSV yellow mask
+# 9. HSV yellow mask
 # ============================================================
 
 def make_yellow_mask(frame):
@@ -563,38 +473,13 @@ def make_yellow_mask(frame):
 
 
 # ============================================================
-# 12. Metric <-> BEV pixel
-# ============================================================
-
-def metric_to_bev_pixel(point):
-
-    u = (
-        BEV_Y_MAX
-        - point.y
-    ) / BEV_RESOLUTION
-
-    v = (
-        BEV_X_MAX
-        - point.x
-    ) / BEV_RESOLUTION
-
-    return (
-        int(round(u)),
-        int(round(v))
-    )
-
-
-# ============================================================
-# 13. Connected Components
+# 10. Connected Components
 #
 # IMPORTANT:
 # 이제 BEV mask가 아니라 ORIGINAL mask에서 수행.
 # ============================================================
 
-def extract_centroids_from_original(
-    yellow_mask,
-    original_debug
-):
+def extract_centroids_from_original(yellow_mask):
 
     (
         num_labels,
@@ -606,7 +491,6 @@ def extract_centroids_from_original(
         connectivity=8
     )
 
-    # metric 좌표와 원본 image 좌표를 함께 저장
     detections = []
 
     for label in range(
@@ -655,13 +539,7 @@ def extract_centroids_from_original(
         ):
             continue
 
-        detections.append(
-            (
-                metric,
-                u,
-                v
-            )
-        )
+        detections.append(metric)
 
     # ========================================================
     # 차량 가까운 순서로 먼저 정렬
@@ -670,52 +548,10 @@ def extract_centroids_from_original(
     # ========================================================
 
     detections.sort(
-        key=lambda item: item[0].x
+        key=lambda point: point.x
     )
 
-    metric_points = []
-
-    # ========================================================
-    # 정렬한 다음 번호를 그림
-    # → Original과 BEV 번호가 동일해짐
-    # ========================================================
-
-    for i, (
-        metric,
-        u,
-        v
-    ) in enumerate(detections):
-
-        metric_points.append(
-            metric
-        )
-
-        cv2.circle(
-            original_debug,
-            (
-                int(round(u)),
-                int(round(v))
-            ),
-            5,
-            (0, 0, 255),
-            -1
-        )
-
-        cv2.putText(
-            original_debug,
-            str(i),
-            (
-                int(u) + 6,
-                int(v) - 6
-            ),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.45,
-            (0, 0, 255),
-            1,
-            cv2.LINE_AA
-        )
-
-    return metric_points
+    return detections
 
 
 # ============================================================
@@ -1212,6 +1048,106 @@ def point_distance(
     )
 
 
+def normalize_angle(angle):
+    """Normalize radians to [-pi, pi)."""
+
+    return (
+        angle + math.pi
+    ) % (2.0 * math.pi) - math.pi
+
+
+def make_fitted_segment(
+    line,
+    inlier_points,
+    start,
+    end
+):
+    if (
+        not line.valid
+        or not inlier_points
+        or start is None
+        or end is None
+    ):
+        return None
+
+    squared_errors = [
+        point_line_distance(
+            point,
+            line
+        ) ** 2
+        for point in inlier_points
+    ]
+    rmse = math.sqrt(
+        sum(squared_errors)
+        / len(squared_errors)
+    )
+    heading = math.atan2(
+        end.y - start.y,
+        end.x - start.x
+    )
+
+    return FittedSegment(
+        a=line.a,
+        b=line.b,
+        c=line.c,
+        start=MetricPoint(start.x, start.y),
+        end=MetricPoint(end.x, end.y),
+        heading_rad=normalize_angle(heading),
+        inlier_count=len(inlier_points),
+        rmse_m=rmse
+    )
+
+
+def path_distance_to_index(path, index):
+    distance = 0.0
+
+    for i in range(1, index + 1):
+        distance += point_distance(
+            path[i - 1],
+            path[i]
+        )
+
+    return distance
+
+
+def calculate_lane_confidence(
+    raw_count,
+    accepted_count,
+    incoming,
+    outgoing
+):
+    if incoming is None or raw_count <= 0:
+        return 0.0
+
+    inlier_ratio = min(
+        1.0,
+        accepted_count / raw_count
+    )
+    worst_rmse = incoming.rmse_m
+
+    if outgoing is not None:
+        worst_rmse = max(
+            worst_rmse,
+            outgoing.rmse_m
+        )
+
+    error_score = max(
+        0.0,
+        1.0
+        - worst_rmse
+        / RANSAC_DISTANCE_THRESHOLD
+    )
+
+    return min(
+        1.0,
+        max(
+            0.0,
+            0.6 * inlier_ratio
+            + 0.4 * error_score
+        )
+    )
+
+
 def nearest_projected_point(
     points,
     line
@@ -1304,244 +1240,25 @@ def append_segment(
 
         t = i / steps
 
-        path.append(
-            MetricPoint(
-                start.x
-                + t
-                * (end.x - start.x),
-
-                start.y
-                + t
-                * (end.y - start.y)
-            )
-        )
-
-
-# ============================================================
-# 17. Drawing
-# ============================================================
-
-def draw_metric_line(
-    image,
-    line,
-    color
-):
-
-    if not line.valid:
-        return
-
-    pixels = []
-
-    # Sweep X
-    if abs(line.b) > 1e-8:
-
-        for x in np.arange(
-            BEV_X_MIN,
-            BEV_X_MAX,
-            0.005
-        ):
-
-            y = -(
-                line.a * x
-                + line.c
-            ) / line.b
-
-            if (
-                BEV_Y_MIN
-                <= y
-                <= BEV_Y_MAX
-            ):
-
-                pixels.append(
-                    metric_to_bev_pixel(
-                        MetricPoint(
-                            x,
-                            y
-                        )
-                    )
+        if i == steps:
+            path.append(
+                MetricPoint(
+                    end.x,
+                    end.y
                 )
+            )
+        else:
+            path.append(
+                MetricPoint(
+                    start.x
+                    + t
+                    * (end.x - start.x),
 
-    # Near constant-X line
-    else:
-
-        for y in np.arange(
-            BEV_Y_MIN,
-            BEV_Y_MAX,
-            0.005
-        ):
-
-            x = -(
-                line.b * y
-                + line.c
-            ) / line.a
-
-            if (
-                BEV_X_MIN
-                <= x
-                <= BEV_X_MAX
-            ):
-
-                pixels.append(
-                    metric_to_bev_pixel(
-                        MetricPoint(
-                            x,
-                            y
-                        )
-                    )
+                    start.y
+                    + t
+                    * (end.y - start.y)
                 )
-
-    if len(pixels) >= 2:
-
-        cv2.polylines(
-            image,
-            [
-                np.array(
-                    pixels,
-                    dtype=np.int32
-                )
-            ],
-            False,
-            color,
-            2,
-            cv2.LINE_AA
-        )
-
-
-def draw_fitted_segment(
-    image,
-    line,
-    inlier_points,
-    color
-):
-    """
-    RANSAC line을 BEV 전체까지 무한히 연장하지 않고,
-    실제 inlier centroid들이 존재하는 구간에만 그린다.
-    """
-
-    if not line.valid:
-        return
-
-    if len(inlier_points) < 2:
-        return
-
-    direction = line_direction(
-        line
-    )
-
-    projected = []
-
-    for p in inlier_points:
-
-        q = project_point_to_line(
-            p,
-            line
-        )
-
-        t = (
-            q.x * direction[0]
-            + q.y * direction[1]
-        )
-
-        projected.append(
-            (t, q)
-        )
-
-    projected.sort(
-        key=lambda item: item[0]
-    )
-
-    start = projected[0][1]
-    end = projected[-1][1]
-
-    cv2.line(
-        image,
-        metric_to_bev_pixel(start),
-        metric_to_bev_pixel(end),
-        color,
-        2,
-        cv2.LINE_AA
-    )
-
-
-def draw_metric_grid(image):
-    """
-    BEV가 실제 metric 비율로 나오는지 보기 위한 grid.
-    """
-
-    # X every 0.25m
-    x = math.ceil(
-        BEV_X_MIN / 0.25
-    ) * 0.25
-
-    while x <= BEV_X_MAX:
-
-        p1 = metric_to_bev_pixel(
-            MetricPoint(
-                x,
-                BEV_Y_MIN
             )
-        )
-
-        p2 = metric_to_bev_pixel(
-            MetricPoint(
-                x,
-                BEV_Y_MAX
-            )
-        )
-
-        cv2.line(
-            image,
-            p1,
-            p2,
-            (90, 90, 90),
-            1
-        )
-
-        cv2.putText(
-            image,
-            f"{x:.2f}m",
-            (
-                3,
-                p1[1] - 3
-            ),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.3,
-            (255, 255, 255),
-            1
-        )
-
-        x += 0.25
-
-    # Y every 0.25m
-    y = math.ceil(
-        BEV_Y_MIN / 0.25
-    ) * 0.25
-
-    while y <= BEV_Y_MAX:
-
-        p1 = metric_to_bev_pixel(
-            MetricPoint(
-                BEV_X_MIN,
-                y
-            )
-        )
-
-        p2 = metric_to_bev_pixel(
-            MetricPoint(
-                BEV_X_MAX,
-                y
-            )
-        )
-
-        cv2.line(
-            image,
-            p1,
-            p2,
-            (90, 90, 90),
-            1
-        )
-
-        y += 0.25
 
 
 # ============================================================
@@ -1551,9 +1268,9 @@ def draw_metric_grid(image):
 class SimulatorCameraCapture(Node):
     """Set the PhysiCar camera tilt once and keep the latest JPEG frame."""
 
-    def __init__(self):
+    def __init__(self, node_name="amet_bev_sim_capture"):
         super().__init__(
-            "amet_bev_sim_capture"
+            node_name
         )
 
         self.frame = None
@@ -1655,10 +1372,8 @@ class SimulatorCameraCapture(Node):
 
 def process_frame(
     frame,
-    debug_mode,
-    map_x=None,
-    map_y=None,
-    corner_tracker=None
+    corner_tracker=None,
+    frame_sequence=0
 ):
     """Run the yellow-centerline pipeline once for one camera frame."""
 
@@ -1684,48 +1399,11 @@ def process_frame(
         )
     )
 
-    # --------------------------------------
-    # Original-space connected components
-    # --------------------------------------
-
-    original_debug = (
-        frame.copy()
-    )
-
     metric_points = (
         extract_centroids_from_original(
-            yellow_mask,
-            original_debug
+            yellow_mask
         )
     )
-
-    # 컬러 BEV와 mask BEV는 FULL 검증 모드에서만 만든다.
-    if debug_mode == "FULL":
-        if map_x is None or map_y is None:
-            raise ValueError("FULL debug mode requires IPM maps")
-
-        bev_original = cv2.remap(
-            frame,
-            map_x,
-            map_y,
-            interpolation=cv2.INTER_LINEAR,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=(0, 0, 0)
-        )
-        bev_mask = cv2.remap(
-            yellow_mask,
-            map_x,
-            map_y,
-            interpolation=cv2.INTER_NEAREST,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=0
-        )
-    else:
-        bev_original = np.zeros(
-            (BEV_HEIGHT, BEV_WIDTH, 3),
-            dtype=np.uint8
-        )
-        bev_mask = None
 
     # --------------------------------------
     # RANSAC line 1
@@ -1785,7 +1463,7 @@ def process_frame(
     has_corner = corner is not None
 
     # 도로 밖 노란 면이 자체적으로 직선을 만들어도 중앙선과 연결되지
-    # 않았다면 경로와 디버그 fitted line 모두에서 제외한다.
+    # 않았다면 최종 경로에서 제외한다.
     if not has_corner:
         line2 = LineModel()
         line2_points = []
@@ -1795,6 +1473,15 @@ def process_frame(
     # --------------------------------------
 
     path = []
+    corner_index = None
+    incoming_line = LineModel()
+    outgoing_line = LineModel()
+    incoming_points = []
+    outgoing_points = []
+    incoming_start = None
+    incoming_end = None
+    outgoing_start = None
+    outgoing_end = None
 
     if has_corner:
 
@@ -1848,14 +1535,16 @@ def process_frame(
                 line1_points
             )
 
-        start = (
+        incoming_start = (
             nearest_projected_point(
                 incoming_points,
                 incoming_line
             )
         )
 
-        end = (
+        incoming_end = corner
+        outgoing_start = corner
+        outgoing_end = (
             farthest_projected_point(
                 outgoing_points,
                 outgoing_line,
@@ -1865,175 +1554,156 @@ def process_frame(
 
         append_segment(
             path,
-            start,
+            incoming_start,
             corner,
             True
         )
 
+        corner_index = len(path) - 1
+
         append_segment(
             path,
             corner,
-            end,
+            outgoing_end,
             False
         )
 
     elif line1.valid:
 
-        start = (
+        incoming_line = line1
+        incoming_points = line1_points
+        incoming_start = (
             nearest_projected_point(
                 line1_points,
                 line1
             )
         )
 
-        end = (
+        incoming_end = (
             farthest_projected_point(
                 line1_points,
                 line1,
-                start
+                incoming_start
             )
         )
 
         append_segment(
             path,
-            start,
-            end,
+            incoming_start,
+            incoming_end,
             True
         )
 
-    # --------------------------------------
-    # BEV debug
-    # --------------------------------------
-
-    bev_debug = (
-        bev_original.copy()
+    incoming_segment = make_fitted_segment(
+        incoming_line,
+        incoming_points,
+        incoming_start,
+        incoming_end
+    )
+    outgoing_segment = make_fitted_segment(
+        outgoing_line,
+        outgoing_points,
+        outgoing_start,
+        outgoing_end
     )
 
-    draw_metric_grid(
-        bev_debug
+    valid = (
+        incoming_segment is not None
+        and len(path) >= 2
+    )
+    accepted_centroid_count = (
+        len(incoming_points)
+        + len(outgoing_points)
+    )
+    confidence = calculate_lane_confidence(
+        len(metric_points),
+        accepted_centroid_count,
+        incoming_segment,
+        outgoing_segment
     )
 
-    # Original centroids -> BEV points
-    for i, point in enumerate(
-        metric_points
+    if corner_index is None:
+        distance_to_corner = None
+    else:
+        distance_to_corner = path_distance_to_index(
+            path,
+            corner_index
+        )
+
+    if incoming_segment is None:
+        incoming_heading = None
+    else:
+        incoming_heading = incoming_segment.heading_rad
+
+    if (
+        outgoing_segment is None
+        or incoming_heading is None
     ):
-
-        pixel = (
-            metric_to_bev_pixel(
-                point
-            )
+        outgoing_heading = None
+        turn_angle = 0.0
+    else:
+        outgoing_heading = outgoing_segment.heading_rad
+        turn_angle = normalize_angle(
+            outgoing_heading
+            - incoming_heading
         )
 
-        cv2.circle(
-            bev_debug,
-            pixel,
-            5,
-            (0, 0, 255),
-            -1
-        )
-
-        cv2.putText(
-            bev_debug,
-            str(i),
-            (
-                pixel[0] + 5,
-                pixel[1] - 5
-            ),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.35,
-            (0, 0, 255),
-            1
-        )
-
-    # line1: 실제 RANSAC inlier 구간에만 표시
-    draw_fitted_segment(
-        bev_debug,
-        line1,
-        line1_points,
-        (255, 0, 0)
+    lane_result = LaneResult(
+        valid=valid,
+        frame_sequence=frame_sequence,
+        path=[
+            MetricPoint(point.x, point.y)
+            for point in path
+        ],
+        has_corner=has_corner,
+        corner_index=corner_index,
+        corner=(
+            None
+            if corner is None
+            else MetricPoint(corner.x, corner.y)
+        ),
+        distance_to_corner_m=distance_to_corner,
+        incoming_heading_rad=incoming_heading,
+        outgoing_heading_rad=outgoing_heading,
+        turn_angle_rad=turn_angle,
+        confidence=confidence,
+        incoming=incoming_segment,
+        outgoing=outgoing_segment,
+        raw_centroid_count=len(metric_points),
+        accepted_centroid_count=accepted_centroid_count
     )
 
-    # line2: 실제 RANSAC inlier 구간에만 표시
-    draw_fitted_segment(
-        bev_debug,
-        line2,
-        line2_points,
-        (0, 255, 255)
-    )
+    return lane_result
 
-    # corner
-    if has_corner:
 
-        cv2.circle(
-            bev_debug,
-            metric_to_bev_pixel(
-                corner
-            ),
-            8,
-            (255, 0, 255),
-            -1
-        )
+class YellowCenterlineDetector:
+    """Stateful import API for consecutive BGR camera frames."""
 
-    # path
-    for i, point in enumerate(
-        path
+    def __init__(self):
+        self.corner_tracker = CornerTracker()
+        self.frame_sequence = 0
+
+    def process(
+        self,
+        frame,
+        frame_sequence=None
     ):
+        """Return LaneResult for planning/control."""
 
-        current = (
-            metric_to_bev_pixel(
-                point
-            )
+        if frame_sequence is None:
+            self.frame_sequence += 1
+        else:
+            self.frame_sequence = int(frame_sequence)
+
+        return process_frame(
+            frame,
+            self.corner_tracker,
+            self.frame_sequence
         )
-
-        cv2.circle(
-            bev_debug,
-            current,
-            2,
-            (0, 255, 0),
-            -1
-        )
-
-        if i > 0:
-
-            previous = (
-                metric_to_bev_pixel(
-                    path[i - 1]
-                )
-            )
-
-            cv2.line(
-                bev_debug,
-                previous,
-                current,
-                (0, 255, 0),
-                2
-            )
-
-    return {
-        "original_debug": original_debug,
-        "yellow_mask": yellow_mask,
-        "bev_original": bev_original,
-        "bev_mask": bev_mask,
-        "bev_debug": bev_debug,
-        "centroid_count": len(metric_points),
-        "line1_inliers": len(line1_points),
-        "line2_inliers": len(line2_points),
-        "path_count": len(path),
-        "has_corner": has_corner,
-    }
 
 
 def main():
-    debug_mode = DEBUG_MODE.upper()
-    if debug_mode not in {"OFF", "FULL"}:
-        raise ValueError(
-            "DEBUG_MODE must be OFF or FULL"
-        )
-
-    map_x = None
-    map_y = None
-    if debug_mode == "FULL":
-        map_x, map_y = build_ipm_map()
+    detector = YellowCenterlineDetector()
 
     rclpy.init()
     node = SimulatorCameraCapture()
@@ -2041,10 +1711,9 @@ def main():
     last_sequence = 0
     processed_frames = 0
     report_started_at = time.monotonic()
-    corner_tracker = CornerTracker()
 
     node.get_logger().info(
-        f"Waiting for {CAMERA_TOPIC}; debug={debug_mode}, "
+        f"Waiting for {CAMERA_TOPIC}; "
         f"pitch model={CAMERA_PITCH_DOWN_DEG:.1f} deg"
     )
 
@@ -2074,51 +1743,22 @@ def main():
             # 콜백이 받은 가장 최신 프레임을 한 번만 복사해서 처리한다.
             frame = node.frame.copy()
             last_sequence = node.frame_sequence
-            result = process_frame(
+            result = detector.process(
                 frame,
-                debug_mode,
-                map_x,
-                map_y,
-                corner_tracker
+                last_sequence
             )
             processed_frames += 1
-
-            if debug_mode != "OFF":
-                # 프레임 처리 전 시각화 방식과 동일하게 5개 창을 유지한다.
-                cv2.imshow(
-                    "1. Original + Original Centroids",
-                    result["original_debug"]
-                )
-                cv2.imshow(
-                    "2. Yellow Mask",
-                    result["yellow_mask"]
-                )
-                cv2.imshow(
-                    "3. ORIGINAL IMAGE -> METRIC BEV",
-                    result["bev_original"]
-                )
-                cv2.imshow(
-                    "4. Yellow Mask -> Metric BEV",
-                    result["bev_mask"]
-                )
-                cv2.imshow(
-                    "5. Metric BEV + Centroids + RANSAC + Path",
-                    result["bev_debug"]
-                )
-                key = cv2.waitKey(1) & 0xFF
-                if key == ord("q") or key == 27:
-                    break
 
             now = time.monotonic()
             elapsed = now - report_started_at
             if elapsed >= 1.0:
                 node.get_logger().info(
                     f"FPS={processed_frames / elapsed:.1f}, "
-                    f"centroids={result['centroid_count']}, "
-                    f"inliers={result['line1_inliers']}+"
-                    f"{result['line2_inliers']}, "
-                    f"path={result['path_count']}, "
-                    f"corner={result['has_corner']}"
+                    f"centroids={result.accepted_centroid_count}/"
+                    f"{result.raw_centroid_count}, "
+                    f"path={len(result.path)}, "
+                    f"corner={result.has_corner}, "
+                    f"confidence={result.confidence:.2f}"
                 )
                 processed_frames = 0
                 report_started_at = now
@@ -2126,7 +1766,6 @@ def main():
     except KeyboardInterrupt:
         node.get_logger().info("Ctrl+C detected")
     finally:
-        cv2.destroyAllWindows()
         node.destroy_node()
         rclpy.shutdown()
 
