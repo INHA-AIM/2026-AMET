@@ -32,13 +32,10 @@ ROI_X_START = 300
 # HSV Threshold
 # ============================================================
 
-# ------------------------------------------------------------
 # RED 1
-#
 # H : 0 ~ 14
 # S : 170 ~ 255
 # V : 156 ~ 255
-# ------------------------------------------------------------
 
 RED1_LOW = np.array(
     [0, 170, 156],
@@ -51,16 +48,10 @@ RED1_HIGH = np.array(
 )
 
 
-# ------------------------------------------------------------
 # RED 2
-#
-# OpenCV HSV의 Hue는 0~179이고,
-# RED는 0 경계를 걸치므로 반대쪽 범위도 사용
-#
 # H : 170 ~ 179
 # S : 170 ~ 255
 # V : 156 ~ 255
-# ------------------------------------------------------------
 
 RED2_LOW = np.array(
     [170, 170, 156],
@@ -73,13 +64,10 @@ RED2_HIGH = np.array(
 )
 
 
-# ------------------------------------------------------------
 # GREEN
-#
 # H : 51 ~ 70
 # S : 141 ~ 255
 # V : 197 ~ 255
-# ------------------------------------------------------------
 
 GREEN_LOW = np.array(
     [51, 141, 197],
@@ -95,8 +83,8 @@ GREEN_HIGH = np.array(
 # ============================================================
 # Pixel Threshold
 #
-# 아직 임시값.
-# 실제 RED/GREEN pixel 수를 보고 조정하면 됨.
+# 현재는 임시값.
+# 실제 픽셀 수 보고 조정하면 됨.
 # ============================================================
 
 RED_PIXEL_THRESHOLD = 50
@@ -106,7 +94,7 @@ GREEN_PIXEL_THRESHOLD = 50
 # ============================================================
 # GREEN Confirm
 #
-# GREEN이 3프레임 연속 검출되면 출발
+# GREEN 3프레임 연속 검출 시 출발
 # ============================================================
 
 GREEN_CONFIRM_FRAMES = 3
@@ -122,14 +110,6 @@ class TrafficLightDetector(Node):
 
         super().__init__("traffic_light_detector")
 
-
-        # ====================================================
-        # State
-        # ====================================================
-
-        # RED가 한 번이라도 정상적으로 확인되었는지
-        self.red_seen = False
-
         # GREEN 연속 검출 횟수
         self.green_count = 0
 
@@ -139,16 +119,16 @@ class TrafficLightDetector(Node):
         # 첫 GREEN 검출 시각
         self.first_green_time = None
 
-        # FLAG가 True가 되는 데 걸린 시간
+        # 첫 GREEN -> FLAG True까지 걸린 시간
         self.flag_delay = None
 
-        # FLAG가 True가 되는 순간 로그를 한 번만 출력하기 위한 변수
+        # delay를 한 번만 출력하기 위한 변수
         self.delay_printed = False
 
 
-        # ====================================================
+        # ----------------------------------------------------
         # Camera Subscriber
-        # ====================================================
+        # ----------------------------------------------------
 
         self.camera_sub = self.create_subscription(
             CompressedImage,
@@ -158,14 +138,12 @@ class TrafficLightDetector(Node):
         )
 
 
-        # ====================================================
-        # Green Flag Publisher
+        # ----------------------------------------------------
+        # GREEN Flag Publisher
         #
-        # 판단/제어팀에서 subscribe
-        #
-        # False : 아직 출발 X
+        # False : 출발 전
         # True  : 출발 가능
-        # ====================================================
+        # ----------------------------------------------------
 
         self.green_pub = self.create_publisher(
             Bool,
@@ -183,7 +161,7 @@ class TrafficLightDetector(Node):
         # ====================================================
         # GREEN 확정 이후
         #
-        # 신호등 HSV 연산은 더 이상 하지 않는다.
+        # HSV 연산은 더 이상 수행하지 않고
         # True flag만 계속 publish
         # ====================================================
 
@@ -230,7 +208,7 @@ class TrafficLightDetector(Node):
         # ROI
         #
         # x = 0 ~ 299 제거
-        # x = 300 ~ 끝만 사용
+        # x = 300 ~ 끝 사용
         # ====================================================
 
         roi = frame[
@@ -313,74 +291,51 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # State Machine
+        # GREEN Confirm
         #
-        # RED 확인
-        #    ↓
-        # GREEN 연속 3 frame
-        #    ↓
-        # FLAG = True
+        # RED를 먼저 볼 필요 없음.
+        #
+        # 처음부터 GREEN이어도
+        # 3프레임 연속이면 FLAG=True
         # ====================================================
 
-        if not self.red_seen:
+        if state == "GREEN":
 
-            # ------------------------------------------------
-            # RED를 먼저 확인
-            # ------------------------------------------------
+            # 첫 GREEN frame
+            if self.green_count == 0:
 
-            if state == "RED":
+                self.first_green_time = (
+                    time.perf_counter()
+                )
 
-                self.red_seen = True
+            self.green_count += 1
 
 
         else:
 
-            # ------------------------------------------------
-            # RED 확인 후 GREEN 대기
-            # ------------------------------------------------
+            # GREEN 연속성이 끊기면 초기화
+            self.green_count = 0
 
-            if state == "GREEN":
-
-                # 첫 GREEN frame의 시각 저장
-                if self.green_count == 0:
-
-                    self.first_green_time = (
-                        time.perf_counter()
-                    )
-
-                self.green_count += 1
+            self.first_green_time = None
 
 
-            else:
+        # ====================================================
+        # GREEN 연속 N frame 확인
+        # ====================================================
 
-                # GREEN이 연속으로 검출되지 않으면 초기화
-                self.green_count = 0
-                self.first_green_time = None
+        if (
+            self.green_count
+            >= GREEN_CONFIRM_FRAMES
+        ):
 
+            self.green_flag = True
 
-            # ------------------------------------------------
-            # GREEN 연속 N frame 확인
-            # ------------------------------------------------
+            if self.first_green_time is not None:
 
-            if (
-                self.green_count
-                >= GREEN_CONFIRM_FRAMES
-            ):
-
-                self.green_flag = True
-
-
-                # --------------------------------------------
-                # 첫 GREEN 검출부터
-                # FLAG=True까지 걸린 시간 측정
-                # --------------------------------------------
-
-                if self.first_green_time is not None:
-
-                    self.flag_delay = (
-                        time.perf_counter()
-                        - self.first_green_time
-                    )
+                self.flag_delay = (
+                    time.perf_counter()
+                    - self.first_green_time
+                )
 
 
         # ====================================================
@@ -399,7 +354,7 @@ class TrafficLightDetector(Node):
         # ====================================================
         # Console Output
         #
-        # 필요한 값만 출력
+        # 각 색 픽셀 수 + flag만 출력
         # ====================================================
 
         print(
@@ -413,7 +368,7 @@ class TrafficLightDetector(Node):
 
 
         # ====================================================
-        # FLAG True가 되는 순간 Delay 출력
+        # FLAG True 순간 delay 출력
         # ====================================================
 
         if (
@@ -452,10 +407,7 @@ class TrafficLightDetector(Node):
         )
 
 
-        # ----------------------------------------------------
-        # 현재 검출 상태 표시
-        # ----------------------------------------------------
-
+        # 상태별 표시 색
         if state == "RED":
 
             state_color = (0, 0, 255)
@@ -495,17 +447,13 @@ class TrafficLightDetector(Node):
 
 def main(args=None):
 
-    rclpy.init(
-        args=args
-    )
+    rclpy.init(args=args)
 
     node = TrafficLightDetector()
 
     try:
 
-        rclpy.spin(
-            node
-        )
+        rclpy.spin(node)
 
     except KeyboardInterrupt:
 
