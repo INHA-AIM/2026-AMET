@@ -1,3 +1,13 @@
+sim_truth_publisher:
+  ros__parameters:
+    # 시뮬 전용. 실차에는 /sim/api 가 없으므로 config/vehicle 에는 두지 않는다.
+    sim_api_base: http://localhost/sim/api
+    vehicle_rate_hz: 20.0
+    objects_rate_hz: 5.0
+    request_timeout_sec: 0.5
+    frame_id: map
+    warn_period_sec: 5.0
+
 camera_pose_hold:
   ros__parameters:
     # 사람이 읽는 단위: 아래로 숙인 각도 / 오른쪽으로 돌린 각도

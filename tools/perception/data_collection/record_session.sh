@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# 자동 라벨 생성을 위한 수집 세션. 카메라 + 카메라 각도 + 차량/물체 정답을 한 bag 에 묶는다.
+#
+#   source /opt/ros/jazzy/setup.bash && source install/setup.bash
+#   ./tools/perception/data_collection/record_session.sh
+#
+# 사전에 두 노드가 떠 있어야 한다.
+#   ros2 run amet_perception camera_pose_hold      --ros-args --params-file config/sim/system.yaml
+#   ros2 run amet_perception sim_truth_publisher   --ros-args --params-file config/sim/system.yaml
+#
+# 환경변수
+#   AMET_SESSION_ROOT   세션 저장 루트 (기본 ~/amet_sessions)
+#   SCENARIO            시나리오 메모 (예: "콘 6개 예선배치, 시계방향 1랩")
+#   NOTES               자유 메모
+#   SKIP_LOCK_CHECK=1   카메라 자세 확인 건너뛰기 (권장하지 않음)
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+ROOT="${AMET_SESSION_ROOT:-$HOME/amet_sessions}"
+STAMP="$(date +%Y%m%d_%H%M%S)"
+SESSION="${ROOT}/${STAMP}"
+
+# 카메라 프레임과 그때의 카메라 각도·차량 pose·물체 pose 가 같은 시계로 묶여야
+# 투영으로 라벨을 만들 수 있다. /clock 은 시뮬 시간 재생에 필요하다.
+TOPICS=(
+  /camera/image_raw/compressed
+  /joint_states
+  /odom
+  /scan_filtered
+  /imu
+  /clock
+  /speed
+  /steering
+  /camera_pose_hold/locked
+  /sim_truth_publisher/vehicle_pose
+  /sim_truth_publisher/objects
+  /sim_truth_publisher/world
+)
+
+# 이게 없으면 라벨을 만들 수 없다. 없으면 녹화 자체를 거부한다.
+REQUIRED=(
+  /camera/image_raw/compressed
+  /joint_states
+  /sim_truth_publisher/vehicle_pose
+  /sim_truth_publisher/objects
+)
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+TOPIC_LIST="$(ros2 topic list 2>/dev/null || true)"
+[[ -n "$TOPIC_LIST" ]] || die "ros2 topic list 실패. ROS_DOMAIN_ID 와 source 를 확인."
+
+missing=()
+for t in "${REQUIRED[@]}"; do
+  grep -qx "$t" <<<"$TOPIC_LIST" || missing+=("$t")
+done
+if (( ${#missing[@]} )); then
+  printf 'ERROR: 필수 토픽이 없다:\n' >&2
+  printf '  %s\n' "${missing[@]}" >&2
+  echo "camera_pose_hold / sim_truth_publisher 가 떠 있는지 확인." >&2
+  exit 1
+fi
+
+# 카메라 각도가 틀어진 채 모으면 라벨이 전부 어긋난다. 각도 정합을 확인하고 시작한다.
+if [[ "${SKIP_LOCK_CHECK:-0}" != "1" ]]; then
+  echo "카메라 자세 정합 확인 중..."
+  LOCKED="$(timeout 10 ros2 topic echo /camera_pose_hold/locked std_msgs/msg/Bool \
+              --once --field data 2>/dev/null | tr -d '[:space:]' || true)"
+  case "$LOCKED" in
+    True|true) echo "  정합 확인." ;;
+    False|false) die "카메라 자세가 목표에서 벗어나 있다. camera_pose_hold 로그를 확인." ;;
+    *) die "/camera_pose_hold/locked 를 읽지 못했다 (받은 값: '${LOCKED}')." ;;
+  esac
+fi
+
+mkdir -p "$SESSION"
+
+git_sha="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+git_dirty="$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | head -c1)"
+[[ -n "$git_dirty" ]] && git_sha="${git_sha}-dirty"
+
+# 어떤 월드인지 bag 밖에서도 바로 보이게 남긴다. 연습 월드와 대회 월드를 섞으면
+# 트랙 길이·도로폭·콘 크기가 달라서 라벨이 무의미해진다.
+world_json="$(timeout 5 ros2 topic echo /sim_truth_publisher/world std_msgs/msg/String \
+                --once --field data 2>/dev/null | tr -d '\n' || echo '')"
+
+tilt_deg="$(timeout 5 ros2 param get /camera_pose_hold tilt_down_deg 2>/dev/null \
+             | grep -o '[-0-9.]*$' || echo unknown)"
+
+cat > "$SESSION/meta.json" <<EOF
+{
+  "stamp": "${STAMP}",
+  "git_sha": "${git_sha}",
+  "hostname": "$(hostname)",
+  "world": ${world_json:-null},
+  "camera_tilt_down_deg": "${tilt_deg}",
+  "scenario": "${SCENARIO:-}",
+  "notes": "${NOTES:-}"
+}
+EOF
+
+printf '%s\n' "${TOPICS[@]}" > "$SESSION/topics.txt"
+
+echo
+echo "SESSION : $SESSION"
+echo "world   : ${world_json:-(조회 실패)}"
+echo "tilt    : ${tilt_deg} deg 아래"
+echo "topics  : ${#TOPICS[@]}개"
+echo
+echo "재생   : ros2 bag play ${SESSION}/bag --clock"
+echo "종료   : Ctrl+C"
+echo
+
+# 목록에 없는 토픽은 조용히 빠진다. 있는 것만 기록한다.
+present=()
+for t in "${TOPICS[@]}"; do
+  if grep -qx "$t" <<<"$TOPIC_LIST"; then
+    present+=("$t")
+  else
+    echo "  건너뜀 (미발행): $t"
+  fi
+done
+
+exec ros2 bag record -o "$SESSION/bag" "${present[@]}"

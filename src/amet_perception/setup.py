@@ -21,6 +21,7 @@ setup(
         "console_scripts": [
             "perception_node = amet_perception.perception_node:main",
             "camera_pose_hold = amet_perception.camera_pose_hold:main",
+            "sim_truth_publisher = amet_perception.sim_truth_publisher:main",
         ],
     },
 )

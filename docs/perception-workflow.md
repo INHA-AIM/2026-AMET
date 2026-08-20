@@ -162,13 +162,43 @@ flapping 을 막았다.
 
 순수 로직은 `amet_perception/camera_geometry.py` 에 있고 ROS 없이 테스트된다.
 
+## 수집 세션 (S2)
+
+자동 라벨을 만들려면 사진 한 장마다 **그때의** 카메라 각도·차량 pose·물체 pose 가 필요하다.
+`collect_frames.py` 는 사진만 남기므로 bag 으로 묶는다.
+
+콘·차량 pose 는 `/sim/api/*` HTTP 로만 나와 bag 에 안 들어간다. `sim_truth_publisher` 가
+폴링해서 토픽으로 재발행하면 카메라·`/joint_states` 와 같은 시계에 기록된다.
+
+```bash
+# 터미널 1
+ros2 run amet_perception camera_pose_hold --ros-args --params-file config/sim/system.yaml
+# 터미널 2
+ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+# 터미널 3
+SCENARIO="콘 6개 예선배치, 시계방향 1랩" ./tools/perception/data_collection/record_session.sh
+```
+
+`record_session.sh` 가 하는 일:
+
+- 필수 토픽이 없으면 **녹화 거부**
+- `/camera_pose_hold/locked` 가 true 가 아니면 **녹화 거부** — 각도가 틀어진 채 모은 데이터는
+  라벨이 전부 어긋난다
+- 세션마다 `meta.json` 자동 기록 (git SHA, **world_id**, 카메라 각도, 시나리오)
+- `topics.txt` 로 기록 토픽 목록 보존
+
+재생은 `ros2 bag play <세션>/bag --clock`. **투영 코드를 고쳐도 재수집 없이 라벨만 다시 만든다.**
+
+`sim_truth_publisher` 는 **시뮬 전용**이다. 실차에는 `/sim/api` 가 없어 `config/vehicle/system.yaml`
+에 넣지 않았다.
+
 ## 인지 1차 개발 단계
 
 | 단계 | 내용 | 산출물 | 상태 |
 |---|---|---|---|
 | S0 | 월드 정답 기하 확보 | `config/world/<world_id>/` | **완료** |
 | S1 | 카메라 자세 고정·검증 | `camera_pose_hold`, `camera_geometry` | **완료** |
-| S2 | 자세·pose 동기 수집 | `tools/perception/data_collection/` 확장 | 다음 |
+| S2 | 자세·pose 동기 수집 | `sim_truth_publisher`, `record_session.sh` | **완료** |
 | S3 | 투영 기반 자동 라벨 생성 | `tools/perception/dataset/` | |
 | S4 | 오버레이 육안 검증 (경계 오차 ≤ 5 px) | 검증 리포트 | |
 | S5 | 후보 학습·비교 | `tools/perception/training/<candidate>/` | |
