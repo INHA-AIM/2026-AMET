@@ -219,6 +219,14 @@ CORNER_MIN_ANGLE_DEG = 65.0
 # 차량 가까운 점으로 주행 중인 중앙선을 먼저 고정한다.
 PRIMARY_SEED_MAX_X_M = 0.75
 
+# 가장 가까운 관측점과 비슷한 전방 거리에 있는 점만 시작점으로 삼는다.
+# 이후 점들은 아래 최대 간격 안에서 실제로 이어져 있어야 한다.
+PRIMARY_START_X_WINDOW_M = 0.12
+PRIMARY_MAX_POINT_GAP_M = 0.35
+PRIMARY_MIN_POINT_ADVANCE_M = 0.02
+PRIMARY_MIN_SPAN_M = 0.12
+PRIMARY_MAX_HEADING_DEG = 55.0
+
 # 두 번째 선은 실제 코너로 이어지는 충분한 관측이 있을 때만 사용한다.
 MIN_SECOND_LINE_INLIERS = 3
 MIN_SECOND_LINE_SPAN_M = 0.25
@@ -951,60 +959,151 @@ def get_inlier_points(
     ]
 
 
-def remove_inliers(
-    points,
-    line
-):
+def build_primary_chain(points, start, second):
+    """Follow one straight, gap-limited centroid chain from a near point."""
 
-    if not line.valid:
-        return list(points)
+    dx = second.x - start.x
+    dy = second.y - start.y
+    gap = math.hypot(dx, dy)
 
-    return [
-        p
-        for p in points
-        if point_line_distance(
-            p,
-            line
+    if (
+        dx < PRIMARY_MIN_POINT_ADVANCE_M
+        or gap > PRIMARY_MAX_POINT_GAP_M
+    ):
+        return []
+
+    heading_deg = abs(
+        math.degrees(
+            math.atan2(dy, dx)
         )
-        >= RANSAC_DISTANCE_THRESHOLD
+    )
+    if heading_deg > PRIMARY_MAX_HEADING_DEG:
+        return []
+
+    candidate = line_from_two_points(
+        start,
+        second
+    )
+    if not candidate.valid:
+        return []
+
+    direction_x = dx / gap
+    direction_y = dy / gap
+    ordered = []
+
+    for point in points:
+        along = (
+            (point.x - start.x) * direction_x
+            + (point.y - start.y) * direction_y
+        )
+        if along < -RANSAC_DISTANCE_THRESHOLD:
+            continue
+        if (
+            point_line_distance(point, candidate)
+            >= RANSAC_DISTANCE_THRESHOLD
+        ):
+            continue
+        ordered.append((along, point))
+
+    ordered.sort(key=lambda item: item[0])
+    chain = [start]
+    last = start
+    last_along = 0.0
+
+    for along, point in ordered:
+        if point is start:
+            continue
+        if along <= last_along + 1e-6:
+            continue
+
+        point_gap = point_distance(last, point)
+        if point_gap > PRIMARY_MAX_POINT_GAP_M:
+            # 같은 무한 직선 위라도 중간 관측이 끊겼으면 도로 밖 물체로
+            # 이어 붙이지 않는다.
+            break
+
+        chain.append(point)
+        last = point
+        last_along = along
+
+    return chain
+
+
+def select_continuous_primary_points(points):
+    """Select the best line-shaped chain anchored at the nearest detections."""
+
+    if len(points) < MIN_LINE_INLIERS:
+        return []
+
+    nearest_x = min(point.x for point in points)
+    start_x_max = min(
+        PRIMARY_SEED_MAX_X_M,
+        nearest_x + PRIMARY_START_X_WINDOW_M
+    )
+    start_points = [
+        point
+        for point in points
+        if point.x <= start_x_max
     ]
+
+    # 차량 가까이에 실제 노란 점이 없으면 멀리 있는 차량이나 시설물만으로
+    # 주행선을 새로 만들지 않는다.
+    if not start_points:
+        return []
+
+    best_chain = []
+    best_score = None
+
+    for start in start_points:
+        for second in points:
+            if second is start:
+                continue
+
+            chain = build_primary_chain(
+                points,
+                start,
+                second
+            )
+            if len(chain) < MIN_LINE_INLIERS:
+                continue
+
+            span = point_set_span(chain)
+            if span < PRIMARY_MIN_SPAN_M:
+                continue
+
+            # 우선 더 많은 연속점을 사용하고, 같으면 더 긴 관측과 더 가까운
+            # 시작점을 선택한다.
+            score = (
+                len(chain),
+                span,
+                -start.x
+            )
+            if best_score is None or score > best_score:
+                best_score = score
+                best_chain = chain
+
+    return best_chain
 
 
 def fit_primary_line(points):
-    """Fit the main centerline from near-field points, then extend it."""
+    """Fit line1 only from a near-anchored, spatially continuous chain."""
 
-    seed_points = [
-        point
-        for point in points
-        if point.x <= PRIMARY_SEED_MAX_X_M
-    ]
-
-    # 중앙선이 먼 거리에서 처음 보이는 경우에는 기존 방식으로 되돌아간다.
-    if len(seed_points) < MIN_LINE_INLIERS:
-        return fit_line_ransac(points)
-
-    seed_line = fit_line_ransac(
-        seed_points
+    primary_points = select_continuous_primary_points(
+        points
     )
+    if len(primary_points) < MIN_LINE_INLIERS:
+        return LineModel(), []
 
-    if not seed_line.valid:
-        return fit_line_ransac(points)
+    line = refine_line(
+        primary_points,
+        list(range(len(primary_points)))
+    )
+    if not line.valid:
+        return LineModel(), []
 
-    expanded_indices = [
-        index
-        for index, point in enumerate(points)
-        if point_line_distance(
-            point,
-            seed_line
-        ) < RANSAC_DISTANCE_THRESHOLD
-    ]
-
-    if len(expanded_indices) < MIN_LINE_INLIERS:
-        return seed_line
-
-    return refine_line(
-        points,
-        expanded_indices
+    return line, get_inlier_points(
+        primary_points,
+        line
     )
 
 
@@ -1594,26 +1693,22 @@ def process_frame(
     )
 
     # --------------------------------------
-    # RANSAC line 1
+    # Near-anchored continuous line 1
     # --------------------------------------
 
-    line1 = fit_primary_line(
+    line1, line1_points = fit_primary_line(
         metric_points
     )
 
-    line1_points = (
-        get_inlier_points(
-            metric_points,
-            line1
-        )
-    )
-
-    remaining = (
-        remove_inliers(
-            metric_points,
-            line1
-        )
-    )
+    selected_primary_ids = {
+        id(point)
+        for point in line1_points
+    }
+    remaining = [
+        point
+        for point in metric_points
+        if id(point) not in selected_primary_ids
+    ]
 
     # --------------------------------------
     # RANSAC line 2
