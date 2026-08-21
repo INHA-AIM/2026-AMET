@@ -1,4 +1,5 @@
 import math
+import sys
 import time
 from dataclasses import dataclass
 from typing import List, Optional
@@ -136,7 +137,7 @@ CAMERA_Z = 0.138362
 # ============================================================
 
 YELLOW_LOW = np.array(
-    [0, 126, 98],
+    [0, 76, 90],
     dtype=np.uint8
 )
 
@@ -182,8 +183,8 @@ BEV_Y_MIN = -0.50
 BEV_Y_MAX = 0.50
 
 # 컬러 BEV는 디버그 화면이 켜졌을 때만 생성한다.
-# 실제 인지 계산은 계속 centroid만 metric 좌표로 변환하므로,
-# show_path_bev=False이면 cv2.remap 연산이 전혀 실행되지 않는다.
+# visualization_mode=off이면 remap, imshow, waitKey를 모두 실행하지
+# 않으므로 실제 인지 계산 속도를 측정할 수 있다.
 BEV_RESOLUTION = 0.005
 BEV_WIDTH = int(
     round(
@@ -198,6 +199,8 @@ BEV_HEIGHT = int(
     )
 )
 PATH_BEV_WINDOW = "AMET Color BEV + Path"
+VISUALIZATION_MODE_OFF = "off"
+VISUALIZATION_MODE_BEV = "bev"
 
 # ============================================================
 # 5. Connected Component parameters
@@ -245,6 +248,16 @@ MIN_SECOND_POINTS_NEAR_CORNER = 2
 SECOND_SEARCH_BEHIND_LINE1_M = 0.05
 SECOND_SEARCH_AHEAD_LINE1_M = 0.50
 SECOND_MASK_ROW_MARGIN_PX = 3
+
+# 먼 점선은 원본 영상에서 1~5 pixel까지 작아져 connected
+# component가 잔디 마스크와 합쳐질 수 있다. 그래서 먼 거리에서는
+# 각 영상 행의 짧은 HSV 구간도 centroid 후보로 복원한다.
+DISTANT_MAX_ROW_RUN_WIDTH_PX = 16
+DISTANT_POINT_MERGE_DISTANCE_M = 0.018
+
+# 커브 시작의 작은 dash는 카메라/IPM 오차로 교차점을 약간
+# 지나 line2 반대쪽에 사영될 수 있다. 이 오차만 코너 연결에 포함한다.
+SECOND_CHAIN_CORNER_TOLERANCE_M = 0.10
 
 # 한 프레임의 우연한 정렬로 경로가 튀지 않도록 코너를 짧게 확인한다.
 CORNER_CONFIRM_FRAMES = 2
@@ -635,6 +648,45 @@ def pixel_to_ground(u, v):
     )
 
 
+_GROUND_X_BY_IMAGE_ROW = None
+_GROUND_CENTER_Y_BY_IMAGE_ROW = None
+_GROUND_Y_SLOPE_BY_IMAGE_ROW = None
+
+
+def get_ground_row_lookup():
+    """Cache the fixed-camera ground transform used by distant row runs."""
+
+    global _GROUND_X_BY_IMAGE_ROW
+    global _GROUND_CENTER_Y_BY_IMAGE_ROW
+    global _GROUND_Y_SLOPE_BY_IMAGE_ROW
+
+    if _GROUND_X_BY_IMAGE_ROW is not None:
+        return (
+            _GROUND_X_BY_IMAGE_ROW,
+            _GROUND_CENTER_Y_BY_IMAGE_ROW,
+            _GROUND_Y_SLOPE_BY_IMAGE_ROW
+        )
+
+    ground_x = np.full(IMAGE_HEIGHT, np.nan, dtype=np.float64)
+    center_y = np.full(IMAGE_HEIGHT, np.nan, dtype=np.float64)
+    y_slope = np.full(IMAGE_HEIGHT, np.nan, dtype=np.float64)
+
+    for image_v in range(IMAGE_HEIGHT):
+        center = pixel_to_ground(CX, image_v)
+        one_pixel_right = pixel_to_ground(CX + 1.0, image_v)
+        if center is None or one_pixel_right is None:
+            continue
+
+        ground_x[image_v] = center.x
+        center_y[image_v] = center.y
+        y_slope[image_v] = one_pixel_right.y - center.y
+
+    _GROUND_X_BY_IMAGE_ROW = ground_x
+    _GROUND_CENTER_Y_BY_IMAGE_ROW = center_y
+    _GROUND_Y_SLOPE_BY_IMAGE_ROW = y_slope
+    return ground_x, center_y, y_slope
+
+
 # ============================================================
 # 9. HSV yellow mask
 # ============================================================
@@ -822,6 +874,77 @@ def extract_centroids_from_original(
     )
 
     return detections
+
+
+def extract_distant_row_run_centroids(
+    yellow_mask,
+    metric_x_min,
+    metric_x_max
+):
+    """Recover tiny distant dashes without joining them to a grass blob."""
+
+    row_start, row_end = metric_x_range_to_image_rows(
+        metric_x_min,
+        metric_x_max
+    )
+    mask_band = yellow_mask[row_start:row_end]
+
+    # 가로 방향 변화점을 모든 행에서 한 번에 계산한다. 세로로
+    # 맞닿은 잔디 마스크와 무관하게 각 행의 짧은 구간만 남는다.
+    padded_band = np.pad(
+        (mask_band != 0).astype(np.int8),
+        ((0, 0), (1, 1))
+    )
+    horizontal_edges = np.diff(padded_band, axis=1)
+    start_rows, run_starts = np.nonzero(horizontal_edges == 1)
+    end_rows, run_ends = np.nonzero(horizontal_edges == -1)
+    run_widths = run_ends - run_starts
+    short_runs = (
+        (start_rows == end_rows)
+        & (run_widths <= DISTANT_MAX_ROW_RUN_WIDTH_PX)
+    )
+
+    image_v = row_start + start_rows[short_runs]
+    image_u = 0.5 * (
+        run_starts[short_runs]
+        + run_ends[short_runs]
+        - 1
+    )
+    ground_x, center_y, y_slope = get_ground_row_lookup()
+    metric_x = ground_x[image_v]
+    metric_y = (
+        center_y[image_v]
+        + (image_u - CX) * y_slope[image_v]
+    )
+    valid_metric = (
+        np.isfinite(metric_x)
+        & (metric_x >= metric_x_min)
+        & (metric_x <= metric_x_max)
+        & (metric_y >= BEV_Y_MIN)
+        & (metric_y <= BEV_Y_MAX)
+    )
+    detections = [
+        MetricPoint(float(x), float(y))
+        for x, y in zip(
+            metric_x[valid_metric],
+            metric_y[valid_metric]
+        )
+    ]
+
+    # 하나의 dash가 여러 영상 행에서 반복 검출되면 중복을 제거한다.
+    merged = []
+    for point in sorted(detections, key=lambda item: item.x):
+        if any(
+            (
+                (point.x - existing.x) ** 2
+                + (point.y - existing.y) ** 2
+            ) < DISTANT_POINT_MERGE_DISTANCE_M ** 2
+            for existing in merged
+        ):
+            continue
+        merged.append(point)
+
+    return merged
 
 
 # ============================================================
@@ -1109,6 +1232,55 @@ def fit_primary_line(points):
     )
 
 
+def extend_primary_line_with_distant_points(
+    line,
+    line_points,
+    distant_points
+):
+    """Extend line1 only through relaxed-HSV points lying on the same line."""
+
+    if not line.valid or not line_points:
+        return line, line_points
+
+    extended_points = list(line_points)
+    last_point = max(
+        line_points,
+        key=lambda point: point.x
+    )
+
+    for point in sorted(distant_points, key=lambda item: item.x):
+        if point.x <= last_point.x + 1e-3:
+            continue
+        if (
+            point_line_distance(point, line)
+            >= RANSAC_DISTANCE_THRESHOLD
+        ):
+            continue
+        if (
+            point_distance(last_point, point)
+            > PRIMARY_MAX_POINT_GAP_M
+        ):
+            continue
+
+        extended_points.append(point)
+        last_point = point
+
+    if len(extended_points) == len(line_points):
+        return line, line_points
+
+    refined = refine_line(
+        extended_points,
+        list(range(len(extended_points)))
+    )
+    if not refined.valid:
+        return line, line_points
+
+    return refined, get_inlier_points(
+        extended_points,
+        refined
+    )
+
+
 # ============================================================
 # 15. Corner
 # ============================================================
@@ -1326,7 +1498,7 @@ def collect_second_line_chain(
             (point.x - corner.x) * direction[0]
             + (point.y - corner.y) * direction[1]
         )
-        if along < -RANSAC_DISTANCE_THRESHOLD:
+        if along < -SECOND_CHAIN_CORNER_TOLERANCE_M:
             continue
 
         ordered.append((along, point))
@@ -1924,10 +2096,20 @@ def process_frame(
             DISTANT_YELLOW_HIGH
         )
         distant_metric_points = (
-            extract_centroids_from_original(
+            extract_distant_row_run_centroids(
                 distant_yellow_mask,
                 distant_x_min,
                 distant_x_max
+            )
+        )
+
+        # 엄격 HSV에서 line1이 끊긴 뒤에도, 같은 직선 위의 작은
+        # dash는 line1 끝으로 먼저 이어 주어 코너와의 거리를 보존한다.
+        line1, line1_points = (
+            extend_primary_line_with_distant_points(
+                line1,
+                line1_points,
+                distant_metric_points
             )
         )
     else:
@@ -2173,9 +2355,28 @@ class YellowCenterlineDetector:
         )
 
 
+def consume_cli_visualization_mode():
+    """Consume an optional ``off``/``bev`` positional argument before ROS."""
+
+    if len(sys.argv) < 2:
+        return VISUALIZATION_MODE_BEV
+
+    requested_mode = sys.argv[1].strip().lower()
+    if requested_mode not in (
+        VISUALIZATION_MODE_OFF,
+        VISUALIZATION_MODE_BEV
+    ):
+        # --ros-args 등 ROS 2 인자는 수정하지 않는다.
+        return VISUALIZATION_MODE_BEV
+
+    del sys.argv[1]
+    return requested_mode
+
+
 def main():
     detector = YellowCenterlineDetector()
 
+    cli_visualization_mode = consume_cli_visualization_mode()
     rclpy.init()
     node = SimulatorCameraCapture()
     planning_lane_topic = node.declare_parameter(
@@ -2187,11 +2388,33 @@ def main():
         planning_lane_topic,
         10
     )
-    show_path_bev = bool(
+    visualization_mode = str(
+        node.declare_parameter(
+            "visualization_mode",
+            cli_visualization_mode
+        ).value
+    ).strip().lower()
+
+    # 기존 실행 명령과의 호환성을 유지한다.
+    legacy_show_path_bev = bool(
         node.declare_parameter(
             "show_path_bev",
             True
         ).value
+    )
+    if not legacy_show_path_bev:
+        visualization_mode = VISUALIZATION_MODE_OFF
+
+    if visualization_mode not in (
+        VISUALIZATION_MODE_OFF,
+        VISUALIZATION_MODE_BEV
+    ):
+        raise RuntimeError(
+            "visualization_mode must be 'off' or 'bev'"
+        )
+
+    show_path_bev = (
+        visualization_mode == VISUALIZATION_MODE_BEV
     )
     color_bev_map_x = None
     color_bev_map_y = None
@@ -2211,13 +2434,23 @@ def main():
     last_sequence = 0
     processed_frames = 0
     report_started_at = time.monotonic()
+    report_started_sequence = 0
+    processing_time_total_sec = 0.0
+    processing_time_max_sec = 0.0
+    visualization_time_total_sec = 0.0
 
     node.get_logger().info(
         f"Waiting for {CAMERA_TOPIC}; "
         f"pitch model={CAMERA_PITCH_DOWN_DEG:.1f} deg; "
         f"planning output={planning_lane_topic}; "
-        f"color BEV={'ON' if show_path_bev else 'OFF'}"
+        f"visualization={visualization_mode.upper()}"
     )
+
+    if not show_path_bev:
+        node.get_logger().info(
+            "Timing mode: visualization calculations are disabled "
+            "(no remap/imshow/waitKey)"
+        )
 
     try:
         while rclpy.ok():
@@ -2245,15 +2478,26 @@ def main():
             # 콜백이 받은 가장 최신 프레임을 한 번만 복사해서 처리한다.
             frame = node.frame.copy()
             last_sequence = node.frame_sequence
+            processing_started_at = time.perf_counter()
             result = detector.process(
                 frame,
                 last_sequence
+            )
+            processing_time_sec = (
+                time.perf_counter()
+                - processing_started_at
+            )
+            processing_time_total_sec += processing_time_sec
+            processing_time_max_sec = max(
+                processing_time_max_sec,
+                processing_time_sec
             )
             planning_lane_publisher.publish(
                 make_planning_lane_message(result)
             )
 
             if show_path_bev:
+                visualization_started_at = time.perf_counter()
                 color_bev = render_color_bev_path(
                     frame,
                     result,
@@ -2265,6 +2509,10 @@ def main():
                     color_bev
                 )
                 key = cv2.waitKey(1) & 0xFF
+                visualization_time_total_sec += (
+                    time.perf_counter()
+                    - visualization_started_at
+                )
                 if key == ord("q") or key == 27:
                     break
 
@@ -2273,8 +2521,58 @@ def main():
             now = time.monotonic()
             elapsed = now - report_started_at
             if elapsed >= 1.0:
+                received_frames = max(
+                    0,
+                    last_sequence - report_started_sequence
+                )
+                dropped_frames = max(
+                    0,
+                    received_frames - processed_frames
+                )
+                camera_fps = received_frames / elapsed
+                output_fps = processed_frames / elapsed
+                average_processing_ms = (
+                    1000.0
+                    * processing_time_total_sec
+                    / processed_frames
+                )
+                maximum_processing_ms = (
+                    1000.0 * processing_time_max_sec
+                )
+                processing_capacity_fps = (
+                    1000.0 / average_processing_ms
+                    if average_processing_ms > 0.0
+                    else 0.0
+                )
+
                 node.get_logger().info(
-                    f"FPS={processed_frames / elapsed:.1f}, "
+                    "Rates | "
+                    f"camera={camera_fps:.1f} FPS, "
+                    f"output={output_fps:.1f} FPS, "
+                    f"dropped={dropped_frames}"
+                )
+
+                if show_path_bev:
+                    average_visualization_ms = (
+                        1000.0
+                        * visualization_time_total_sec
+                        / processed_frames
+                    )
+                    visualization_text = (
+                        f"{average_visualization_ms:.2f} ms avg"
+                    )
+                else:
+                    visualization_text = "OFF"
+
+                node.get_logger().info(
+                    "Timing | "
+                    f"perception={average_processing_ms:.2f} ms avg/"
+                    f"{maximum_processing_ms:.2f} ms max, "
+                    f"capacity={processing_capacity_fps:.1f} FPS, "
+                    f"visualization={visualization_text}"
+                )
+                node.get_logger().info(
+                    "Result | "
                     f"centroids={result.accepted_centroid_count}/"
                     f"{result.raw_centroid_count}, "
                     f"path={len(result.path)}, "
@@ -2283,6 +2581,10 @@ def main():
                 )
                 processed_frames = 0
                 report_started_at = now
+                report_started_sequence = last_sequence
+                processing_time_total_sec = 0.0
+                processing_time_max_sec = 0.0
+                visualization_time_total_sec = 0.0
 
     except KeyboardInterrupt:
         node.get_logger().info("Ctrl+C detected")
