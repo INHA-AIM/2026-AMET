@@ -332,6 +332,36 @@ python3 tools/perception/dataset/filter_labels.py --name cones_v1
 `should_keep()` 이고 단위 테스트 18개가 붙어 있다. **실차로 넘어가면 `FX` 를 261.559 로
 바꿔야 한다** — 같은 픽셀 크기가 실차에서는 더 먼 거리를 뜻한다.
 
+## 4.6 조도 다양성은 시뮬에서 못 얻는다 (증강으로 얻는다)
+
+웹 UI 의 Brightness 슬라이더(`/sim/api/brightness`)로 조도를 바꿔 수집해도 **bag 에는 아무
+차이가 없다.** 2026-08-21 실측 — 슬라이더를 0.2 → 2.0 으로 옮기며 ROS 카메라 프레임의 평균
+밝기를 재면 전부 147.48 (편차 0.00) 이다. 그렇게 모은 5 세션도 평균 111~115 로 사실상 동일했다.
+
+이유는 주최측 코드에 적혀 있다.
+
+> The gz sensor render scene ignores runtime light changes (verified: even deleting the sun
+> leaves the camera image untouched) ... the web viewer scales its lights, and the webserver
+> scales the camera frames  — `sim_api.py`
+
+즉 슬라이더는 **표현 계층**이다. 웹 뷰어와 웹서버가 내보내는 JPEG 에만
+`ImageEnhance.Brightness(img).enhance(f)` 로 곱해지고, ROS 토픽은 원본 그대로다. 우리 인지
+노드는 ROS 토픽을 보므로 평가 중에도 슬라이더는 무관하다.
+
+**그래서 조도 대응은 학습 증강으로 한다.** 플랫폼이 하는 것도 픽셀 곱이라 수학적으로 같다.
+
+* ultralytics 는 기본으로 HSV value 증강(`hsv_v=0.4`)을 쓴다 — 밝기 흔들기가 이미 들어간다.
+  세게 주려면 `hsv_v` 를 올리거나 `augment` 설정을 조정한다.
+* 굳이 파일로 만들고 싶으면 같은 연산을 오프라인에서 적용하면 된다(라벨은 그대로 쓴다).
+
+  ```python
+  from PIL import Image, ImageEnhance
+  ImageEnhance.Brightness(Image.open(src).convert("RGB")).enhance(0.5).save(dst)
+  ```
+
+실차(08-25~)에서는 조도가 진짜로 변하고 **AWB 도 켜져 있어** 색이 시간가변이다. 증강을
+넉넉히 주는 편이 안전하다.
+
 ## 5. 용어 한 줄 정리
 
 | 용어 | 뜻 |
