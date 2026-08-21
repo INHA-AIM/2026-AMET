@@ -137,17 +137,19 @@ PROBE_DIR="$(mktemp -d)"
 TMPBAG="$PROBE_DIR/probe"
 RECLOG="$PROBE_DIR/record.log"
 
-# 레코더가 아예 시작하지 못하는 경우가 관측됐다(로그 한 줄 없이 죽고 bag 디렉터리도
-# 안 생긴다 — 참가자 생성 실패로 보이며 재시도하면 붙는다). 그래서
-#   (1) 출력을 버리지 않고 로그로 남겨 실패 원인을 볼 수 있게 하고
-#   (2) 한 번 재시도한다.
+# stdin 을 끊는 </dev/null 이 핵심이다. ros2 bag record 는 stdin 이 터미널이면
+# 키보드 제어(SPACE 일시정지)를 켜려고 터미널 설정을 만지는데, timeout 은 자식을
+# 별도(백그라운드) 프로세스 그룹에 두기 때문에 거기서 멈춘다 — 로그 한 줄 없이 12초를
+# 보내고 bag 디렉터리도 안 생긴다. 2026-08-21 에 이걸로 U3 가 두 번 실패했다.
+# (timeout --foreground 도 같은 효과지만, 키보드 제어는 어차피 필요 없다.)
+# 출력도 버리지 않고 로그로 남겨 실패 원인을 볼 수 있게 하고, 한 번 재시도한다.
 rec_rc=0
 for attempt in 1 2; do
   echo "  10초간 임시 수집 중... (시도 $attempt/2)"
   timeout 12 ros2 bag record -o "$TMPBAG" \
     /camera/image_raw/compressed /joint_states \
     /sim_truth_publisher/vehicle_pose /sim_truth_publisher/objects \
-    >"$RECLOG" 2>&1
+    >"$RECLOG" 2>&1 </dev/null
   rec_rc=$?   # 124 = timeout 이 12초 뒤 끊은 것. 정상이다
   [[ -d "$TMPBAG" ]] && break
   echo "  레코더가 bag 을 만들지 못했다 (종료코드 $rec_rc)"
