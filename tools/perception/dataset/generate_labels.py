@@ -1,0 +1,305 @@
+"""bag 하나를 읽어 YOLO 학습용 이미지+라벨을 생성한다 (S3: 투영 기반 자동 라벨링).
+
+    python3 tools/perception/dataset/generate_labels.py <세션 또는 bag 디렉터리>
+
+무엇을 하나
+-----------
+프레임마다 그 순간에 가장 가까운 차량 pose(``/sim_truth_publisher/vehicle_pose``),
+카메라 각도(``/joint_states``), 물체 위치(``/sim_truth_publisher/objects``)를 찾아
+``camera_projection`` 으로 3D bbox 를 이미지에 투영하고 YOLO 형식 라벨을 만든다.
+
+라벨을 만들 수 있는 상태인지는 이미 ``check_bag.py`` 가 검증한다 — 이 스크립트는 그
+전제(시계 정합) 위에서 동작하고, 프레임 단위로도 매칭 간격이 큰 경우 개별적으로
+건너뛴다(``--max-gap-ms``).
+
+출력
+----
+``<bag 상위 디렉터리>/dataset/`` (``--output`` 으로 변경 가능) 아래에:
+
+* ``images/<세션>_<프레임번호>.jpg`` — 원본 압축 바이트 그대로 (재인코딩 없음)
+* ``labels/<세션>_<프레임번호>.txt`` — YOLO 형식 (``class x_center y_center width height``,
+  0~1 정규화). 물체가 안 보이는 프레임은 빈 파일.
+* ``classes.txt`` — 클래스 id -> 이름
+
+정확도에 영향을 주는 알려진 가정 (S4 오버레이 육안 검증 대상)
+------------------------------------------------------------
+* pan 은 항상 0 으로 가정한다 (``camera_projection`` 참고, ``pan_joint_sign`` 미확정).
+* 물체 pose 의 ``z`` 를 물체 중심으로 가정한다 (콘은 실측 확인, 다른 물체는 다를 수 있음).
+* ``/sim_truth_publisher/objects`` 는 ``std_msgs/String`` 이라 header 가 없다. 그 프레임을
+  매칭할 때는 메시지 자체의 stamp 대신 **bag 기록 시각**을 쓴다 — 녹화 파이프라인의
+  지연만큼 오차가 생길 수 있다(보통 수 ms 이하로 무시할 만하지만 확인된 바는 없다).
+"""
+
+import argparse
+import bisect
+import json
+import math
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "data_collection"))
+
+import camera_projection as cp  # noqa: E402
+import dataset_manifest  # noqa: E402
+
+CAMERA_TOPIC = "/camera/image_raw/compressed"
+POSE_TOPIC = "/sim_truth_publisher/vehicle_pose"
+OBJECTS_TOPIC = "/sim_truth_publisher/objects"
+JOINT_TOPIC = "/joint_states"
+TILT_JOINT_NAME = "camera_tilt_joint"
+PAN_JOINT_NAME = "camera_pan_joint"
+
+REQUIRED_TOPICS = (CAMERA_TOPIC, POSE_TOPIC, OBJECTS_TOPIC, JOINT_TOPIC)
+
+# sim_truth object "type" -> YOLO class id/이름. "wall"은 검출 대상이 아니라 제외한다.
+CLASS_MAP = {
+    "object": (0, "cone"),
+    "light": (1, "traffic_light"),
+}
+
+DEFAULT_MAX_GAP_MS = 100.0
+
+
+def read_bag_messages(bag_path):
+    """bag 을 순차로 읽어 필요한 토픽의 메시지를 모은다.
+
+    Returns:
+        dict: ``camera`` -> [(stamp_ns, CompressedImage), ...]
+              ``joint`` -> [(stamp_ns, JointState), ...]
+              ``pose`` -> [(stamp_ns, PoseStamped), ...]
+              ``objects`` -> [(bag_stamp_ns, list[dict]), ...]  (stamp 는 bag 기록 시각)
+    """
+    import rosbag2_py
+    from rclpy.serialization import deserialize_message
+    from rosidl_runtime_py.utilities import get_message
+
+    reader = rosbag2_py.SequentialReader()
+    reader.open(
+        rosbag2_py.StorageOptions(uri=str(bag_path), storage_id=""),
+        rosbag2_py.ConverterOptions("", ""),
+    )
+    types = {t.name: t.type for t in reader.get_all_topics_and_types()}
+    missing = [t for t in REQUIRED_TOPICS if t not in types]
+    if missing:
+        raise SystemExit(
+            "필수 토픽이 bag 에 없다: " + ", ".join(missing) +
+            "\ncheck_bag.py 로 먼저 검증하세요."
+        )
+
+    out = {"camera": [], "joint": [], "pose": [], "objects": []}
+    while reader.has_next():
+        topic, data, bag_stamp_ns = reader.read_next()
+        if topic == CAMERA_TOPIC:
+            msg = deserialize_message(data, get_message(types[topic]))
+            stamp = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
+            out["camera"].append((stamp, msg))
+        elif topic == JOINT_TOPIC:
+            msg = deserialize_message(data, get_message(types[topic]))
+            stamp = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
+            out["joint"].append((stamp, msg))
+        elif topic == POSE_TOPIC:
+            msg = deserialize_message(data, get_message(types[topic]))
+            stamp = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
+            out["pose"].append((stamp, msg))
+        elif topic == OBJECTS_TOPIC:
+            msg = deserialize_message(data, get_message(types[topic]))
+            try:
+                payload = json.loads(msg.data)
+                objects = payload.get("objects", [])
+            except (json.JSONDecodeError, AttributeError):
+                objects = []
+            out["objects"].append((bag_stamp_ns, objects))
+
+    for key in out:
+        out[key].sort(key=lambda item: item[0])
+    return out
+
+
+def find_nearest(sorted_items, stamp_ns):
+    """``sorted_items`` (stamp 오름차순 정렬된 (stamp, value) 목록)에서 ``stamp_ns`` 에
+    가장 가까운 항목과 그 간격(ms)을 돌려준다. 비어있으면 ``(None, None)``."""
+    if not sorted_items:
+        return None, None
+    stamps = [item[0] for item in sorted_items]
+    i = bisect.bisect_left(stamps, stamp_ns)
+    candidates = [j for j in (i - 1, i) if 0 <= j < len(stamps)]
+    best_j = min(candidates, key=lambda j: abs(stamps[j] - stamp_ns))
+    gap_ms = abs(stamps[best_j] - stamp_ns) / 1e6
+    return sorted_items[best_j][1], gap_ms
+
+
+def extract_tilt_rad(joint_msg):
+    if TILT_JOINT_NAME not in joint_msg.name:
+        return None
+    return joint_msg.position[joint_msg.name.index(TILT_JOINT_NAME)]
+
+
+def extract_pan_rad(joint_msg):
+    if PAN_JOINT_NAME not in joint_msg.name:
+        return 0.0
+    return joint_msg.position[joint_msg.name.index(PAN_JOINT_NAME)]
+
+
+def quaternion_to_yaw(qz, qw):
+    """roll/pitch=0 (이 레포 전역 평지 가정) 인 쿼터니언에서 yaw 를 뽑는다."""
+    return 2.0 * math.atan2(qz, qw)
+
+
+def guess_extension(msg_format):
+    fmt = (msg_format or "").lower()
+    return "png" if "png" in fmt else "jpg"
+
+
+def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad):
+    bag_path = Path(bag_path)
+    session_name = bag_path.parent.name if bag_path.name == "bag" else bag_path.name
+
+    print(f"bag 읽는 중: {bag_path}")
+    data = read_bag_messages(bag_path)
+    print(
+        f"  camera={len(data['camera'])} joint={len(data['joint'])} "
+        f"pose={len(data['pose'])} objects={len(data['objects'])}"
+    )
+
+    images_dir = output_dir / "images"
+    labels_dir = output_dir / "labels"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    labels_dir.mkdir(parents=True, exist_ok=True)
+
+    class_counts = {name: 0 for _, name in CLASS_MAP.values()}
+    frame_count = 0
+    skipped_gap = 0
+    skipped_decode = 0
+    pan_warned = False
+
+    for stamp_ns, cam_msg in data["camera"]:
+        joint_msg, joint_gap = find_nearest(data["joint"], stamp_ns)
+        pose_msg, pose_gap = find_nearest(data["pose"], stamp_ns)
+        objects, objects_gap = find_nearest(data["objects"], stamp_ns)
+
+        if joint_msg is None or pose_msg is None or objects is None:
+            skipped_gap += 1
+            continue
+        if max(joint_gap, pose_gap, objects_gap) > max_gap_ms:
+            skipped_gap += 1
+            continue
+
+        tilt_rad = extract_tilt_rad(joint_msg)
+        if tilt_rad is None:
+            skipped_gap += 1
+            continue
+        pan_rad = extract_pan_rad(joint_msg)
+        if abs(pan_rad) > pan_warn_tolerance_rad and not pan_warned:
+            pan_warned = True
+            print(
+                f"  경고: pan 이 {pan_rad:.3f}rad 로 0 이 아니다. "
+                "이 스크립트는 pan 회전을 모델링하지 않아 라벨이 부정확할 수 있다.",
+                file=sys.stderr,
+            )
+
+        pitch_down_rad = cp.tilt_joint_to_pitch_down_rad(tilt_rad)
+        vehicle_pose = (
+            pose_msg.pose.position.x,
+            pose_msg.pose.position.y,
+            pose_msg.pose.position.z,
+            quaternion_to_yaw(pose_msg.pose.orientation.z, pose_msg.pose.orientation.w),
+        )
+
+        # 원본 바이트 검증 + 실제 해상도 확인 (재인코딩은 하지 않는다 — collect_frames.py 와 동일 원칙).
+        arr = np.frombuffer(bytes(cam_msg.data), dtype=np.uint8)
+        decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if decoded is None:
+            skipped_decode += 1
+            continue
+        height, width = decoded.shape[:2]
+
+        labels = []
+        for obj in objects:
+            class_info = CLASS_MAP.get(obj.get("type"))
+            if class_info is None:
+                continue
+            class_id, class_name = class_info
+            pose = obj.get("pose")
+            size = obj.get("size")
+            if pose is None or size is None:
+                continue
+
+            bbox = cp.project_object_bbox(pose, size, vehicle_pose, pitch_down_rad)
+            if bbox is None:
+                continue
+            bbox = cp.clip_bbox_to_image(bbox, image_width=width, image_height=height)
+            if bbox is None:
+                continue
+
+            x, y, w, h = cp.bbox_to_yolo(bbox, image_width=width, image_height=height)
+            labels.append(f"{class_id} {x:.6f} {y:.6f} {w:.6f} {h:.6f}")
+            class_counts[class_name] += 1
+
+        frame_count += 1
+        stem = f"{session_name}_{frame_count:06d}"
+        ext = guess_extension(getattr(cam_msg, "format", ""))
+        (images_dir / f"{stem}.{ext}").write_bytes(bytes(cam_msg.data))
+        (labels_dir / f"{stem}.txt").write_text(
+            "\n".join(labels) + ("\n" if labels else ""), encoding="utf-8"
+        )
+
+    class_names_sorted = [name for _, name in sorted(CLASS_MAP.values())]
+    (output_dir / "classes.txt").write_text("\n".join(class_names_sorted) + "\n", encoding="utf-8")
+
+    print(f"\n생성된 프레임: {frame_count}")
+    print(f"건너뜀 (시계 매칭 간격 > {max_gap_ms:.0f}ms 또는 필수 데이터 없음): {skipped_gap}")
+    if skipped_decode:
+        print(f"건너뜀 (이미지 디코딩 실패): {skipped_decode}")
+    for name, count in class_counts.items():
+        print(f"  {name}: {count}개 박스")
+    print(f"\n저장 위치: {output_dir}")
+
+    dataset_manifest.append_entry({
+        "id": f"labels-{session_name}",
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "collector": dataset_manifest.get_collector(),
+        "git_commit": dataset_manifest.get_git_commit(),
+        "source": "S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)",
+        "source_bag": str(bag_path),
+        "artifact_path": str(output_dir),
+        "frame_count": frame_count,
+        "skipped_frame_count": skipped_gap + skipped_decode,
+        "max_gap_ms": max_gap_ms,
+        "class_counts": class_counts,
+        "scenario": "TODO: 시나리오/맵 정보를 채워주세요",
+        "environment": "TODO: 환경 조건을 채워주세요",
+    })
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bag", help="세션 디렉터리(내부에 bag/ 포함) 또는 bag 디렉터리 자체")
+    parser.add_argument("--output", help="출력 디렉터리 (기본: bag 상위 디렉터리/dataset)")
+    parser.add_argument(
+        "--max-gap-ms", type=float, default=DEFAULT_MAX_GAP_MS,
+        help=f"이 값(ms)을 넘는 매칭 간격이 있으면 프레임을 건너뜀 (기본 {DEFAULT_MAX_GAP_MS})",
+    )
+    parser.add_argument(
+        "--pan-warn-tolerance-deg", type=float, default=1.0,
+        help="이 값(deg)을 넘는 pan 이 관측되면 경고 (기본 1.0)",
+    )
+    args = parser.parse_args()
+
+    bag_path = Path(args.bag).expanduser()
+    if (bag_path / "bag").exists():
+        bag_path = bag_path / "bag"
+    if not bag_path.exists():
+        raise SystemExit(f"bag 경로를 찾을 수 없다: {bag_path}")
+
+    output_dir = Path(args.output).expanduser() if args.output else bag_path.parent / "dataset"
+
+    generate(bag_path, output_dir, args.max_gap_ms, math.radians(args.pan_warn_tolerance_deg))
+
+
+if __name__ == "__main__":
+    main()

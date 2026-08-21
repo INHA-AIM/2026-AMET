@@ -139,6 +139,23 @@ python3 tools/perception/data_collection/check_bag.py <세션>/bag
 > 형식과 20 Hz HTTP 폴링 유지 여부 등 **실측으로만 확인되는 가정**이 남아 있습니다.
 > runbook 의 §4 에 확인 명령과 보고 양식이 있습니다.
 
+### 투영 기반 자동 라벨 생성 (S3)
+
+`check_bag.py` 를 통과한 bag 하나를 YOLO 학습용 `images/`+`labels/` 로 변환한다. 프레임마다
+가장 가까운 시각의 차량 pose·카메라 각도·물체 pose 를 찾아 물체의 3D 바운딩박스를 이미지에
+투영해서 라벨을 계산한다 — 사람이 손으로 박스를 그리지 않는다.
+
+```bash
+python3 tools/perception/dataset/generate_labels.py <세션 디렉터리>
+```
+
+기본적으로 `<세션>/dataset/images/`, `<세션>/dataset/labels/`, `classes.txt` 를 만든다.
+매칭 간격이 `--max-gap-ms`(기본 100ms)를 넘는 프레임은 라벨 위치 오차가 커서 건너뛴다.
+
+**알려진 가정 (아직 눈으로 검증 안 됨, S4 대상)**: pan 은 항상 0 으로 가정, 물체 pose 의
+`z` 를 물체 중심으로 가정(콘은 실측 확인, 다른 물체는 다를 수 있음). 투영 좌표계 변환
+자체는 `tools/perception/dataset/test_camera_projection.py` 로 유닛 테스트돼 있다.
+
 ## 팀 개발 절차
 
 인지 파트의 역할 분담, 데이터 관리, 라벨링, 디렉터리 구성 및 모델 비교 기준은
