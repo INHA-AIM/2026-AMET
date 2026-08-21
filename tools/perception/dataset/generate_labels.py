@@ -25,9 +25,12 @@
 ------------------------------------------------------------
 * pan 은 항상 0 으로 가정한다 (``camera_projection`` 참고, ``pan_joint_sign`` 미확정).
 * 물체 pose 의 ``z`` 를 물체 중심으로 가정한다 (콘은 실측 확인, 다른 물체는 다를 수 있음).
-* ``/sim_truth_publisher/objects`` 는 ``std_msgs/String`` 이라 header 가 없다. 그 프레임을
-  매칭할 때는 메시지 자체의 stamp 대신 **bag 기록 시각**을 쓴다 — 녹화 파이프라인의
-  지연만큼 오차가 생길 수 있다(보통 수 ms 이하로 무시할 만하지만 확인된 바는 없다).
+* 시간 매칭은 네 토픽 모두 **bag 이 메시지를 수신한 시각**(rosbag2 recorder 의 시계)을
+  쓴다. ``header.stamp``(시뮬 시간)는 안 쓴다 — ``/sim_truth_publisher/objects``
+  (``std_msgs/String``)는 애초에 header 가 없어서 쓸 수 없고, 다른 토픽까지 섞어서
+  일부는 header.stamp, 일부는 recorder 시각을 쓰면 서로 다른 시계를 비교하게 돼
+  매칭이 통째로 깨진다(실제로 겪은 버그). recorder 시각은 네 토픽 모두 같은 프로세스가
+  같은 시계로 기록하므로 서로 비교 가능하다.
 """
 
 import argparse
@@ -68,11 +71,21 @@ DEFAULT_MAX_GAP_MS = 100.0
 def read_bag_messages(bag_path):
     """bag 을 순차로 읽어 필요한 토픽의 메시지를 모은다.
 
+    시간 매칭에는 메시지 자체의 ``header.stamp`` 대신 **bag 이 기록한 수신 시각**
+    (``reader.read_next()`` 의 세 번째 반환값)을 모든 토픽에 동일하게 쓴다.
+
+    ``/sim_truth_publisher/objects`` 는 ``std_msgs/String`` 이라 header 가 없어서
+    애초에 ``header.stamp`` 를 쓸 수 없었는데, 처음 구현에서는 이 토픽만 bag 기록
+    시각을, 나머지는 ``header.stamp``(시뮬 시간)를 써서 **서로 다른 시계**를
+    비교하는 버그가 있었다 — 그러면 objects 매칭 간격이 항상 크게 나와 모든
+    프레임이 걸러진다(실제로 발견됨). 네 토픽 모두 같은 레코더 프로세스가 같은
+    시계로 수신 시각을 기록하므로, 이 값으로 통일하면 서로 비교 가능하다.
+
     Returns:
-        dict: ``camera`` -> [(stamp_ns, CompressedImage), ...]
-              ``joint`` -> [(stamp_ns, JointState), ...]
-              ``pose`` -> [(stamp_ns, PoseStamped), ...]
-              ``objects`` -> [(bag_stamp_ns, list[dict]), ...]  (stamp 는 bag 기록 시각)
+        dict: ``camera`` -> [(bag_stamp_ns, CompressedImage), ...]
+              ``joint`` -> [(bag_stamp_ns, JointState), ...]
+              ``pose`` -> [(bag_stamp_ns, PoseStamped), ...]
+              ``objects`` -> [(bag_stamp_ns, list[dict]), ...]
     """
     import rosbag2_py
     from rclpy.serialization import deserialize_message
@@ -96,16 +109,13 @@ def read_bag_messages(bag_path):
         topic, data, bag_stamp_ns = reader.read_next()
         if topic == CAMERA_TOPIC:
             msg = deserialize_message(data, get_message(types[topic]))
-            stamp = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
-            out["camera"].append((stamp, msg))
+            out["camera"].append((bag_stamp_ns, msg))
         elif topic == JOINT_TOPIC:
             msg = deserialize_message(data, get_message(types[topic]))
-            stamp = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
-            out["joint"].append((stamp, msg))
+            out["joint"].append((bag_stamp_ns, msg))
         elif topic == POSE_TOPIC:
             msg = deserialize_message(data, get_message(types[topic]))
-            stamp = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
-            out["pose"].append((stamp, msg))
+            out["pose"].append((bag_stamp_ns, msg))
         elif topic == OBJECTS_TOPIC:
             msg = deserialize_message(data, get_message(types[topic]))
             try:
