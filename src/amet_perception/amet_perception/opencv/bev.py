@@ -249,16 +249,6 @@ SECOND_SEARCH_BEHIND_LINE1_M = 0.05
 SECOND_SEARCH_AHEAD_LINE1_M = 0.50
 SECOND_MASK_ROW_MARGIN_PX = 3
 
-# 먼 점선은 원본 영상에서 1~5 pixel까지 작아져 connected
-# component가 잔디 마스크와 합쳐질 수 있다. 그래서 먼 거리에서는
-# 각 영상 행의 짧은 HSV 구간도 centroid 후보로 복원한다.
-DISTANT_MAX_ROW_RUN_WIDTH_PX = 16
-DISTANT_POINT_MERGE_DISTANCE_M = 0.018
-
-# 커브 시작의 작은 dash는 카메라/IPM 오차로 교차점을 약간
-# 지나 line2 반대쪽에 사영될 수 있다. 이 오차만 코너 연결에 포함한다.
-SECOND_CHAIN_CORNER_TOLERANCE_M = 0.10
-
 # 한 프레임의 우연한 정렬로 경로가 튀지 않도록 코너를 짧게 확인한다.
 CORNER_CONFIRM_FRAMES = 2
 CORNER_TRACK_DISTANCE_M = 0.15
@@ -648,45 +638,6 @@ def pixel_to_ground(u, v):
     )
 
 
-_GROUND_X_BY_IMAGE_ROW = None
-_GROUND_CENTER_Y_BY_IMAGE_ROW = None
-_GROUND_Y_SLOPE_BY_IMAGE_ROW = None
-
-
-def get_ground_row_lookup():
-    """Cache the fixed-camera ground transform used by distant row runs."""
-
-    global _GROUND_X_BY_IMAGE_ROW
-    global _GROUND_CENTER_Y_BY_IMAGE_ROW
-    global _GROUND_Y_SLOPE_BY_IMAGE_ROW
-
-    if _GROUND_X_BY_IMAGE_ROW is not None:
-        return (
-            _GROUND_X_BY_IMAGE_ROW,
-            _GROUND_CENTER_Y_BY_IMAGE_ROW,
-            _GROUND_Y_SLOPE_BY_IMAGE_ROW
-        )
-
-    ground_x = np.full(IMAGE_HEIGHT, np.nan, dtype=np.float64)
-    center_y = np.full(IMAGE_HEIGHT, np.nan, dtype=np.float64)
-    y_slope = np.full(IMAGE_HEIGHT, np.nan, dtype=np.float64)
-
-    for image_v in range(IMAGE_HEIGHT):
-        center = pixel_to_ground(CX, image_v)
-        one_pixel_right = pixel_to_ground(CX + 1.0, image_v)
-        if center is None or one_pixel_right is None:
-            continue
-
-        ground_x[image_v] = center.x
-        center_y[image_v] = center.y
-        y_slope[image_v] = one_pixel_right.y - center.y
-
-    _GROUND_X_BY_IMAGE_ROW = ground_x
-    _GROUND_CENTER_Y_BY_IMAGE_ROW = center_y
-    _GROUND_Y_SLOPE_BY_IMAGE_ROW = y_slope
-    return ground_x, center_y, y_slope
-
-
 # ============================================================
 # 9. HSV yellow mask
 # ============================================================
@@ -874,77 +825,6 @@ def extract_centroids_from_original(
     )
 
     return detections
-
-
-def extract_distant_row_run_centroids(
-    yellow_mask,
-    metric_x_min,
-    metric_x_max
-):
-    """Recover tiny distant dashes without joining them to a grass blob."""
-
-    row_start, row_end = metric_x_range_to_image_rows(
-        metric_x_min,
-        metric_x_max
-    )
-    mask_band = yellow_mask[row_start:row_end]
-
-    # 가로 방향 변화점을 모든 행에서 한 번에 계산한다. 세로로
-    # 맞닿은 잔디 마스크와 무관하게 각 행의 짧은 구간만 남는다.
-    padded_band = np.pad(
-        (mask_band != 0).astype(np.int8),
-        ((0, 0), (1, 1))
-    )
-    horizontal_edges = np.diff(padded_band, axis=1)
-    start_rows, run_starts = np.nonzero(horizontal_edges == 1)
-    end_rows, run_ends = np.nonzero(horizontal_edges == -1)
-    run_widths = run_ends - run_starts
-    short_runs = (
-        (start_rows == end_rows)
-        & (run_widths <= DISTANT_MAX_ROW_RUN_WIDTH_PX)
-    )
-
-    image_v = row_start + start_rows[short_runs]
-    image_u = 0.5 * (
-        run_starts[short_runs]
-        + run_ends[short_runs]
-        - 1
-    )
-    ground_x, center_y, y_slope = get_ground_row_lookup()
-    metric_x = ground_x[image_v]
-    metric_y = (
-        center_y[image_v]
-        + (image_u - CX) * y_slope[image_v]
-    )
-    valid_metric = (
-        np.isfinite(metric_x)
-        & (metric_x >= metric_x_min)
-        & (metric_x <= metric_x_max)
-        & (metric_y >= BEV_Y_MIN)
-        & (metric_y <= BEV_Y_MAX)
-    )
-    detections = [
-        MetricPoint(float(x), float(y))
-        for x, y in zip(
-            metric_x[valid_metric],
-            metric_y[valid_metric]
-        )
-    ]
-
-    # 하나의 dash가 여러 영상 행에서 반복 검출되면 중복을 제거한다.
-    merged = []
-    for point in sorted(detections, key=lambda item: item.x):
-        if any(
-            (
-                (point.x - existing.x) ** 2
-                + (point.y - existing.y) ** 2
-            ) < DISTANT_POINT_MERGE_DISTANCE_M ** 2
-            for existing in merged
-        ):
-            continue
-        merged.append(point)
-
-    return merged
 
 
 # ============================================================
@@ -1232,55 +1112,6 @@ def fit_primary_line(points):
     )
 
 
-def extend_primary_line_with_distant_points(
-    line,
-    line_points,
-    distant_points
-):
-    """Extend line1 only through relaxed-HSV points lying on the same line."""
-
-    if not line.valid or not line_points:
-        return line, line_points
-
-    extended_points = list(line_points)
-    last_point = max(
-        line_points,
-        key=lambda point: point.x
-    )
-
-    for point in sorted(distant_points, key=lambda item: item.x):
-        if point.x <= last_point.x + 1e-3:
-            continue
-        if (
-            point_line_distance(point, line)
-            >= RANSAC_DISTANCE_THRESHOLD
-        ):
-            continue
-        if (
-            point_distance(last_point, point)
-            > PRIMARY_MAX_POINT_GAP_M
-        ):
-            continue
-
-        extended_points.append(point)
-        last_point = point
-
-    if len(extended_points) == len(line_points):
-        return line, line_points
-
-    refined = refine_line(
-        extended_points,
-        list(range(len(extended_points)))
-    )
-    if not refined.valid:
-        return line, line_points
-
-    return refined, get_inlier_points(
-        extended_points,
-        refined
-    )
-
-
 # ============================================================
 # 15. Corner
 # ============================================================
@@ -1498,7 +1329,7 @@ def collect_second_line_chain(
             (point.x - corner.x) * direction[0]
             + (point.y - corner.y) * direction[1]
         )
-        if along < -SECOND_CHAIN_CORNER_TOLERANCE_M:
+        if along < -RANSAC_DISTANCE_THRESHOLD:
             continue
 
         ordered.append((along, point))
@@ -2096,20 +1927,10 @@ def process_frame(
             DISTANT_YELLOW_HIGH
         )
         distant_metric_points = (
-            extract_distant_row_run_centroids(
+            extract_centroids_from_original(
                 distant_yellow_mask,
                 distant_x_min,
                 distant_x_max
-            )
-        )
-
-        # 엄격 HSV에서 line1이 끊긴 뒤에도, 같은 직선 위의 작은
-        # dash는 line1 끝으로 먼저 이어 주어 코너와의 거리를 보존한다.
-        line1, line1_points = (
-            extend_primary_line_with_distant_points(
-                line1,
-                line1_points,
-                distant_metric_points
             )
         )
     else:
