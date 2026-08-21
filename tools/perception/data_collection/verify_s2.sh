@@ -133,22 +133,46 @@ fi
 # ── U3: 시계 정합 (짧은 bag) ─────────────────────────────────
 section "U3  시계 정합 (10초 수집 후 검사)"
 
-TMPBAG="$(mktemp -d)/probe"
-echo "  10초간 임시 수집 중..."
-timeout 12 ros2 bag record -o "$TMPBAG" \
-  /camera/image_raw/compressed /joint_states \
-  /sim_truth_publisher/vehicle_pose /sim_truth_publisher/objects \
-  >/dev/null 2>&1 || true
+PROBE_DIR="$(mktemp -d)"
+TMPBAG="$PROBE_DIR/probe"
+RECLOG="$PROBE_DIR/record.log"
+
+# 레코더가 아예 시작하지 못하는 경우가 관측됐다(로그 한 줄 없이 죽고 bag 디렉터리도
+# 안 생긴다 — 참가자 생성 실패로 보이며 재시도하면 붙는다). 그래서
+#   (1) 출력을 버리지 않고 로그로 남겨 실패 원인을 볼 수 있게 하고
+#   (2) 한 번 재시도한다.
+rec_rc=0
+for attempt in 1 2; do
+  echo "  10초간 임시 수집 중... (시도 $attempt/2)"
+  timeout 12 ros2 bag record -o "$TMPBAG" \
+    /camera/image_raw/compressed /joint_states \
+    /sim_truth_publisher/vehicle_pose /sim_truth_publisher/objects \
+    >"$RECLOG" 2>&1
+  rec_rc=$?   # 124 = timeout 이 12초 뒤 끊은 것. 정상이다
+  [[ -d "$TMPBAG" ]] && break
+  echo "  레코더가 bag 을 만들지 못했다 (종료코드 $rec_rc)"
+done
 
 if [[ -d "$TMPBAG" ]]; then
   echo
   python3 "$REPO_ROOT/tools/perception/data_collection/check_bag.py" "$TMPBAG" 2>&1 | sed 's/^/    /'
   rc=${PIPESTATUS[0]}
   if [[ "$rc" == "0" ]]; then ok "시계 정합 및 매칭 간격 통과"; else bad "check_bag.py 실패 (위 내용 참고)"; fi
-  rm -rf "$(dirname "$TMPBAG")"
 else
-  bad "임시 bag 생성 실패"
+  bad "임시 bag 생성 실패 (ros2 bag record 종료코드 $rec_rc) — 아래 원문 참고"
+  echo "  --- ros2 bag record 출력 (마지막 15줄) ---"
+  if [[ -s "$RECLOG" ]]; then
+    tail -15 "$RECLOG" | sed 's/^/    /'
+  else
+    echo "    (출력 없음 — 레코더가 로그 한 줄도 남기지 못했다)"
+  fi
+  echo "  메시지를 하나도 못 받으면 ros2bag 이 빈 디렉터리를 스스로 지운다."
+  echo "  손으로 다시 돌려보려면:"
+  echo "    ros2 bag record -o /tmp/probe /camera/image_raw/compressed /joint_states \\"
+  echo "      /sim_truth_publisher/vehicle_pose /sim_truth_publisher/objects"
+  echo "    python3 tools/perception/data_collection/check_bag.py /tmp/probe"
 fi
+rm -rf "$PROBE_DIR"
 
 # ── 요약 ─────────────────────────────────────────────────────
 section "요약"
