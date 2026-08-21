@@ -111,7 +111,8 @@ datasets:
   class_counts:
     cone: 1565
     traffic_light: 346
-  scenario: 콘 6개 예선배치, 시계방향 1랩
+  scenario: 콘 6개 예선배치, 반시계(CCW) 1랩, 사람이 웹 UI 로 수동 주행. 원본 meta.json 의 '시계방향' 표기는 오기
+    — 궤적 실측 결과 5세션 모두 반시계이고 route.json waypoint 순서와 같다
   environment: '시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.2. 조명 단일 조건 — 세션명의
     brightness 태그는 무효다. /sim/api/brightness 는 웹 뷰어·웹서버 이미지에만 곱해지고 ROS 카메라 토픽에는 적용되지
     않는다 (2026-08-21 실측: 0.2~2.0 전부 평균밝기 147.48 동일)'
@@ -128,7 +129,8 @@ datasets:
   class_counts:
     cone: 1510
     traffic_light: 243
-  scenario: 콘 6개 예선배치, 시계방향 1랩
+  scenario: 콘 6개 예선배치, 반시계(CCW) 1랩, 사람이 웹 UI 로 수동 주행. 원본 meta.json 의 '시계방향' 표기는 오기
+    — 궤적 실측 결과 5세션 모두 반시계이고 route.json waypoint 순서와 같다
   environment: '시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.0. 조명 단일 조건 — 세션명의
     brightness 태그는 무효다. /sim/api/brightness 는 웹 뷰어·웹서버 이미지에만 곱해지고 ROS 카메라 토픽에는 적용되지
     않는다 (2026-08-21 실측: 0.2~2.0 전부 평균밝기 147.48 동일)'
@@ -145,7 +147,8 @@ datasets:
   class_counts:
     cone: 1315
     traffic_light: 368
-  scenario: 콘 6개 예선배치, 시계방향 1랩
+  scenario: 콘 6개 예선배치, 반시계(CCW) 1랩, 사람이 웹 UI 로 수동 주행. 원본 meta.json 의 '시계방향' 표기는 오기
+    — 궤적 실측 결과 5세션 모두 반시계이고 route.json waypoint 순서와 같다
   environment: '시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.6. 조명 단일 조건 — 세션명의
     brightness 태그는 무효다. /sim/api/brightness 는 웹 뷰어·웹서버 이미지에만 곱해지고 ROS 카메라 토픽에는 적용되지
     않는다 (2026-08-21 실측: 0.2~2.0 전부 평균밝기 147.48 동일)'
@@ -162,7 +165,8 @@ datasets:
   class_counts:
     cone: 1254
     traffic_light: 304
-  scenario: 콘 6개 예선배치, 시계방향 1랩
+  scenario: 콘 6개 예선배치, 반시계(CCW) 1랩, 사람이 웹 UI 로 수동 주행. 원본 meta.json 의 '시계방향' 표기는 오기
+    — 궤적 실측 결과 5세션 모두 반시계이고 route.json waypoint 순서와 같다
   environment: '시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.5. 조명 단일 조건 — 세션명의
     brightness 태그는 무효다. /sim/api/brightness 는 웹 뷰어·웹서버 이미지에만 곱해지고 ROS 카메라 토픽에는 적용되지
     않는다 (2026-08-21 실측: 0.2~2.0 전부 평균밝기 147.48 동일)'
@@ -179,7 +183,8 @@ datasets:
   class_counts:
     cone: 985
     traffic_light: 259
-  scenario: 콘 6개 예선배치, 시계방향 1랩
+  scenario: 콘 6개 예선배치, 반시계(CCW) 1랩, 사람이 웹 UI 로 수동 주행. 원본 meta.json 의 '시계방향' 표기는 오기
+    — 궤적 실측 결과 5세션 모두 반시계이고 route.json waypoint 순서와 같다
   environment: '시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_2.0. 조명 단일 조건 — 세션명의
     brightness 태그는 무효다. /sim/api/brightness 는 웹 뷰어·웹서버 이미지에만 곱해지고 ROS 카메라 토픽에는 적용되지
     않는다 (2026-08-21 실측: 0.2~2.0 전부 평균밝기 147.48 동일)'
@@ -197,7 +202,7 @@ datasets:
   class_counts:
     cone: 5832
     traffic_light: 967
-  scenario: 여러 세션 통합 학습 세트
+  scenario: 여러 세션 통합 학습 세트 (반시계 5랩, 센터라인 388/388 waypoint 커버, 콘 6개+신호등 전부 등장)
   environment: '필터: cone 6m, traffic_light 5m. 조명 단일 조건 — 세션명의 brightness 태그는 무효다.
     /sim/api/brightness 는 웹 뷰어·웹서버 이미지에만 곱해지고 ROS 카메라 토픽에는 적용되지 않는다 (2026-08-21 실측:
     0.2~2.0 전부 평균밝기 147.48 동일)'
