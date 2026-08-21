@@ -5,27 +5,42 @@
 
 ## 지금 할 일
 
-**S2 실증 완료(2026-08-21) — S3 라벨까지 나왔다.** 시뮬에서 U1~U4 전부 통과했고
-(실측값은 [`docs/perception-s2-runbook.md`](docs/perception-s2-runbook.md) §4·§5),
-5 세션(각 1랩, 27~28 m)을 녹화해 자동 라벨과 학습 세트를 만들어 뒀다. 세션명에 붙은
-`brightness_*` 태그는 **무효다** — 시뮬 조명은 ROS 카메라에 영향을 주지 않는다(위 카메라 절).
-5 세션 모두 같은 조도이고, 조도 다양성은 학습 증강으로 얻는다.
+**S2 실증·S3 라벨·베이스라인 학습까지 끝났다(2026-08-22).** 검출 모델이 조도 스윕을
+통과했고 NCNN export 게이트도 열렸다. 남은 것은 **Pi 실측**과 **데이터 보강**이다.
 
-| 무엇 | 어디 |
-|---|---|
-| 녹화 원본 + 세션별 라벨 | `data/sessions/20260821_*/` (5개, 493 MB) |
-| 필터링된 학습 세트 | `data/training/cones_v1/` (4164장, cone 5832 + light 967) |
-| 로컬로 내보낼 압축 | `data/exports/` |
+| 무엇 | 어디 | 상태 |
+|---|---|---|
+| 녹화 원본 + 세션별 라벨 | `data/sessions/20260821_*/` (5개) | 완료 |
+| 학습 세트 | `data/training/cones_v1/` (4164장, train 3253 / val 911) | 완료 |
+| 조도 스윕 val | `data/training/cones_v1/bsweep/` (911장 × 5배율) | 완료 |
+| **배포 후보 모델** | `data/exports/cones_v1_aug_hsv_ncnn_model/` | **완료** |
 
-다음은 **S4 오버레이 육안 검증**([`overlay_labels.py`](tools/perception/dataset/overlay_labels.py))
-과 **로컬 PC 학습**이다. 코드스페이스 사용량 때문에 학습은 로컬에서 한다 — 데이터를 꺼내는
-방법은 [`data/README.md`](data/README.md), 학습 절차·증강 설정은
-[`docs/perception-training-runbook.md`](docs/perception-training-runbook.md).
+학습 결과 — `yolo26n`, imgsz 320, 100 epochs, 각 13분 (RTX 4060 Ti):
+
+| 배율 | baseline (`hsv_v=0.4`) | **aug_hsv (`hsv_v=0.8`)** |
+|---:|---:|---:|
+| 0.2 | 0.586 | **0.656** |
+| 1.0 | 0.677 | 0.662 |
+| 2.0 | 0.671 | 0.662 |
+| 평탄도 | 0.85 | **0.99** |
+
+증강이 표준 조도에서 1.5%p 를 내주고 어두운 쪽에서 7.0%p 를 얻는다. 도전 1회에 대회장
+조도를 모르므로 **`aug_hsv` 를 선택했다.** 절차와 근거는
+[`docs/perception-training-runbook.md`](docs/perception-training-runbook.md) §3·§8.
+
+**다음 (우선순위 순)**
+
+1. **데이터 보강** — 우선순위와 이유는 runbook §4.1. 특히 지금 데이터에 **없는** 것 둘:
+   - 출발선 정지 자세의 신호등(red/green) — PRESTART 가 그 자세인데 false GO 가 10초다
+   - 좌·우로 치우친 라인 — 이탈선 밖 프레임이 전체 2% 뿐이라 밀렸을 때 시야가 없다
+2. **Pi 실측** — 프레임 예산 66.7 ms 안에 드는지. x86 CPU 4스레드에서 end-to-end
+   median 8.7 ms 였지만 ARM 값이 아니다 (08-25)
+3. **S4 오버레이 육안 검증** ([`overlay_labels.py`](tools/perception/dataset/overlay_labels.py))
 
 수집을 다시 할 때는 노드 둘을 띄우고:
 
 ```bash
-./tools/perception/data_collection/verify_s2.sh    # U1~U4 자동 점검 (통과 13 · 확인필요 1)
+./tools/perception/data_collection/verify_s2.sh    # U1~U4 자동 점검
 ```
 
 ## 다시 유도하면 안 되는 사실
@@ -94,6 +109,9 @@
   노트북에서 끝내고 산출 디렉터리를 파일로 반입한다. 배경은
   [`docs/perception-primer.md`](docs/perception-primer.md).
 - 기본 `PhysiCar-ROS` 와 하드웨어를 **임의 변경하면 실격**이다. topic/API 로만 붙는다.
+- **NCNN 디렉터리 이름은 `*_ncnn_model` 로 끝나야 한다.** ultralytics 가 내용이 아니라
+  이름 접미사로 포맷을 판별한다(`autobackend.py:113`). 이름을 바꾸면 로드가 실패하는데,
+  대회장에서는 `pnnx` 가 없어 재export 가 불가능하다. 로드 시 `task="detect"` 도 명시한다.
 
 ## 빌드와 테스트
 

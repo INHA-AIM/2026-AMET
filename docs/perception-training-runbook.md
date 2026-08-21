@@ -181,17 +181,37 @@ for b in 0.2 0.5 1.0 1.5 2.0; do
 done
 ```
 
-| 배율 | mAP50 (증강 없음) | mAP50 (`hsv_v=0.8`) |
-|---|---|---|
-| 0.2 | | |
-| 0.5 | | |
-| 1.0 | | |
-| 1.5 | | |
-| 2.0 | | |
+도구가 있다 — val 변형 생성과 평가를 한 번에 한다.
 
-기대: 증강 없이 학습하면 1.0 근처만 높고 양 끝에서 떨어진다. `hsv_v=0.8` 로 학습하면 곡선이
-평평해져야 한다. **평평해지지 않으면 증강 설정이 실제로 안 걸린 것**이니
-`runs/detect/train/args.yaml` 에서 값을 확인한다.
+```bash
+python3 tools/perception/dataset/brightness_sweep.py \
+    --model runs/baseline/weights/best.pt --label baseline \
+    --model runs/aug_hsv/weights/best.pt  --label aug_hsv
+```
+
+val 만 배율별로 복제한다(train 은 on-the-fly 증강으로 처리). 밝기는 기하 불변이라 라벨은
+하드링크로 재사용해 용량이 늘지 않는다. 연산은 플랫폼과 같은 `ImageEnhance.Brightness` 다.
+
+### 실측 결과 — 2026-08-22 (RTX 4060 Ti, yolo26n, imgsz 320, 100 epochs, 각 13분)
+
+| 배율 | mAP50 baseline (`hsv_v=0.4`) | mAP50 aug_hsv (`hsv_v=0.8`) |
+|---:|---:|---:|
+| 0.2 | 0.586 | **0.656** |
+| 0.5 | 0.673 | 0.661 |
+| 1.0 | 0.677 | 0.662 |
+| 1.5 | 0.686 | 0.659 |
+| 2.0 | 0.671 | 0.662 |
+| **평탄도 (min/max)** | 0.85 | **0.99** |
+
+**예상대로 나왔다.** baseline 은 어두운 쪽(0.2)에서 자기 최고치 대비 15% 무너지고, aug_hsv 는
+전 구간 0.656~0.662 로 평평하다.
+
+거래 조건이 명확하다 — **증강은 표준 조도에서 1.5%p(0.677 → 0.662)를 내주고, 어두운 쪽에서
+7.0%p(0.586 → 0.656)를 얻는다.** 도전이 1회이고 대회장 조도를 모르는 상황에서는 최악을
+끌어올리는 쪽이 맞다. **`aug_hsv` 를 배포 후보로 선택한다.**
+
+곡선이 평평해지지 않으면 증강이 실제로 안 걸린 것이니 `runs/<name>/args.yaml` 을 확인한다
+(이번에는 `hsv_v: 0.8`, `hsv_h: 0.03` 이 들어간 것을 확인했다).
 
 ## 4. sim2real 격차의 나머지 항목
 
@@ -307,13 +327,15 @@ red/green 으로 토글하며 각 10초씩 녹화하면 300 프레임이 나온�
 - [ ] tar 를 로컬로 내려 `data/` 에 풀기
 - [x] train/val 분할 — `split_dataset.py` 커밋, 랩 단위 홀드아웃으로 확정 (§5)
 - [x] `amet.yaml` 생성 (`split_dataset.py` 가 같이 만든다)
-- [ ] 베이스라인 학습(증강 기본값) → 조도 스윕 평가(§3) → 표 채우기
-- [ ] `hsv_v=0.8` 학습 → 같은 스윕으로 비교
-- [ ] NCNN export 게이트 통과 확인 (primer §3·§4 ①)
+- [x] 베이스라인 학습(증강 기본값) → 조도 스윕 평가(§3) → 표 채움
+- [x] `hsv_v=0.8` 학습 → 같은 스윕으로 비교 → **aug_hsv 선택**
+- [x] NCNN export 게이트 통과 (§8)
 
 **2단계 — 판단**
 
-- [ ] 조도 스윕에서 곡선이 평평한가, 프레임 예산 66.7 ms 안에 들어오는가
+- [x] 조도 스윕에서 곡선이 평평한가 → **평탄도 0.99, 통과**
+- [ ] 프레임 예산 66.7 ms 안에 들어오는가 → **Pi 실측 대기(08-25)**. x86 CPU 4스레드에서
+      end-to-end median 8.7 ms 이지만 ARM 값이 아니다
 - [ ] 쓸만하면 3단계, 아니면 OpenCV 경로(장원태 담당)에 무게를 옮긴다
 
 **3단계 — 보강 학습 (쓸만하다고 판단된 뒤)**
@@ -326,3 +348,42 @@ red/green 으로 토글하며 각 10초씩 녹화하면 300 프레임이 나온�
 - [ ] **val 세트는 1단계에서 고정한 것을 그대로 쓴다** — 분할이 바뀌면 좋아진 게 데이터
       때문인지 분할 때문인지 구분할 수 없다
 - [ ] 실차 프레임을 확보하면 그게 최우선 보강분이다 (08-25)
+
+
+## 8. NCNN export 게이트 — 통과 (2026-08-22)
+
+사전학습 `yolo26n.pt` 와 학습 산출물 양쪽에서 확인했다.
+
+```bash
+yolo export model=runs/aug_hsv/weights/best.pt format=ncnn imgsz=320
+```
+
+| 확인 | 결과 |
+|---|---|
+| `pnnx` 설치 | ✅ NCNN 1.0.20260526 / PNNX 20260526 (핀 고정 버전) |
+| 산출물 | `model.ncnn.param` 26 KB + `model.ncnn.bin` 9.5 MB + `metadata.yaml` |
+| 소요 | 2.4 초 |
+| FLOPs @320×320 | 1.334 G |
+| 클래스명 보존 | ✅ `{0: cone, 1: traffic_light}` |
+| **오프라인 반입 예행** | ✅ `tar` 로 묶어 다른 경로에서 풀고 추론 성공 |
+
+배포본: `data/exports/cones_v1_aug_hsv_ncnn_model/` (checksum 은 `models/manifest.yaml`).
+
+### 두 가지 함정
+
+**1. 디렉터리 이름이 `*_ncnn_model` 로 끝나야 한다.** ultralytics 는 파일 내용이 아니라
+**이름 접미사**로 포맷을 판별한다(`autobackend.py:113` — `| NCNN | *_ncnn_model/ |`).
+보기 좋으라고 `cones_v1_aug_hsv_ncnn` 으로 바꿨더니 이렇게 죽었다.
+
+```
+TypeError: model='...cones_v1_aug_hsv_ncnn' is not a supported model format
+```
+
+**2. `task` 를 명시한다.** 디렉터리에서 로드하면 task 를 추론하지 못하고 경고와 함께
+`detect` 로 가정한다. 우리는 맞지만 런타임 코드에서는 명시하는 편이 안전하다.
+
+```python
+YOLO("data/exports/cones_v1_aug_hsv_ncnn_model", task="detect")
+```
+
+대회장에서 이걸 발견하면 손 쓸 방법이 없다 — `pnnx` 가 차량에 없어 재export 가 불가능하다.

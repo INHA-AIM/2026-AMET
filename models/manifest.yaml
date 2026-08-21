@@ -1,2 +1,74 @@
 schema_version: 1
-artifacts: []
+artifacts:
+- id: detect-cones_v1-baseline
+  created_at: '2026-08-22T08:31:21'
+  git_commit: 6b08598bf86b
+  task: detect
+  classes:
+  - cone
+  - traffic_light
+  architecture: yolo26n
+  base_weights: yolo26n.pt (COCO pretrained)
+  dataset: training-cones_v1 (train 3253 / val 911, holdout session 20260821_123430_brightness_0.6)
+  imgsz: 320
+  epochs: 100
+  batch: 64
+  seed: 0
+  augmentation:
+    hsv_h: 0.015
+    hsv_s: 0.7
+    hsv_v: 0.4
+    fliplr: 0.5
+    mosaic: 1.0
+  metrics:
+    val_mAP50_best_epoch: 0.6991
+    best_epoch: 72
+    brightness_sweep_mAP50:
+      '0.2': 0.5861
+      '0.5': 0.6733
+      '1.0': 0.677
+      '1.5': 0.6858
+      '2.0': 0.6708
+    flatness_min_over_max: 0.855
+  artifact_path: null
+  notes: 시뮬 단일 조도 학습. 실차 프레임 미포함 — 08-25 이후 재학습 필요.
+- id: detect-cones_v1-aug_hsv
+  created_at: '2026-08-22T08:31:21'
+  git_commit: 6b08598bf86b
+  task: detect
+  classes:
+  - cone
+  - traffic_light
+  architecture: yolo26n
+  base_weights: yolo26n.pt (COCO pretrained)
+  dataset: training-cones_v1 (train 3253 / val 911, holdout session 20260821_123430_brightness_0.6)
+  imgsz: 320
+  epochs: 100
+  batch: 64
+  seed: 0
+  augmentation:
+    hsv_h: 0.03
+    hsv_s: 0.7
+    hsv_v: 0.8
+    fliplr: 0.5
+    mosaic: 1.0
+  metrics:
+    val_mAP50_best_epoch: 0.6878
+    best_epoch: 71
+    brightness_sweep_mAP50:
+      '0.2': 0.6565
+      '0.5': 0.6609
+      '1.0': 0.6621
+      '1.5': 0.6585
+      '2.0': 0.6621
+    flatness_min_over_max: 0.991
+  artifact_path: data/exports/cones_v1_aug_hsv_ncnn_model
+  notes: 시뮬 단일 조도 학습. 실차 프레임 미포함 — 08-25 이후 재학습 필요.
+  checksums:
+    metadata.yaml: b5989a2b969b6ab8b7deeaa4c38554b880e4f719504aa89cd6515c5724ec7d5a
+    model.ncnn.bin: 06d6cb61dec9f9eac4e5264142ee47ec993fcff69cd2fc49384987e04ebc55d7
+    model.ncnn.param: 81976bc10f0c0ff0c93ffca5a68868dd3731121677f943f652a0a8611480e8ed
+    model_ncnn.py: 274937ec21d40dd61902aaa637a0e8c6ff16da93196f1d7be79f5595289f051e
+  deploy_note: 디렉터리 이름이 '*_ncnn_model' 로 끝나야 ultralytics 가 NCNN 으로 인식한다. 로드 시 task='detect'
+    를 명시한다.
+  selected: true
