@@ -98,3 +98,48 @@ datasets:
   missed_ticks: 38
   scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
   environment: 'TODO: 환경 조건을 채워주세요'
+- id: labels-20260821_123251_brightness_0.2
+  created_at: '2026-08-21T12:56:42'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: 16a1f8ddddcfec9634ad7d84f0a35a8ea3e01cbe
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: /home/physicar/amet_sessions/20260821_123251_brightness_0.2/bag
+  artifact_path: /home/physicar/amet_sessions/20260821_123251_brightness_0.2/dataset
+  frame_count: 0
+  skipped_frame_count: 988
+  max_gap_ms: 100.0
+  class_counts:
+    cone: 0
+    traffic_light: 0
+  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
+  environment: 'TODO: 환경 조건을 채워주세요'
+- id: labels-20260821_123702_brightness_1.0
+  created_at: '2026-08-21T12:57:22'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: 16a1f8ddddcfec9634ad7d84f0a35a8ea3e01cbe
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: /home/physicar/amet_sessions/20260821_123702_brightness_1.0/bag
+  artifact_path: /home/physicar/amet_sessions/20260821_123702_brightness_1.0/dataset
+  frame_count: 0
+  skipped_frame_count: 830
+  max_gap_ms: 100.0
+  class_counts:
+    cone: 0
+    traffic_light: 0
+  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
+  environment: 'TODO: 환경 조건을 채워주세요'
+- id: labels-20260821_123702_brightness_1.0
+  created_at: '2026-08-21T13:05:21'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: 13c52bd4eba03660eaeb348550c44ca4a128ca65
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: /home/physicar/amet_sessions/20260821_123702_brightness_1.0/bag
+  artifact_path: /home/physicar/amet_sessions/20260821_123702_brightness_1.0/dataset
+  frame_count: 820
+  skipped_frame_count: 10
+  max_gap_ms: 100.0
+  class_counts:
+    cone: 1510
+    traffic_light: 243
+  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
+  environment: 'TODO: 환경 조건을 채워주세요'
