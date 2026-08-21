@@ -152,6 +152,19 @@ YELLOW_HIGH = np.array(
     dtype=np.uint8
 )
 
+# 먼 점선은 원근 축소와 보간 때문에 노란색이 어두운 올리브색으로 변한다.
+# 이 범위는 line1 검출에는 사용하지 않고, line1과 연결되는 line2 후보를
+# 찾을 때만 제한적으로 사용한다.
+DISTANT_YELLOW_LOW = np.array(
+    [0, 45, 55],
+    dtype=np.uint8
+)
+
+DISTANT_YELLOW_HIGH = np.array(
+    [52, 255, 255],
+    dtype=np.uint8
+)
+
 
 # ============================================================
 # 4. Metric BEV
@@ -235,6 +248,11 @@ MIN_SECOND_LINE_SPAN_M = 0.25
 MAX_CORNER_ENDPOINT_GAP_M = 0.30
 MAX_SECOND_LINE_POINT_GAP_M = 0.30
 MIN_SECOND_POINTS_NEAR_CORNER = 2
+
+# 완화 HSV에서 나온 점은 line1의 마지막 관측점 주변만 검사한다.
+# 넓은 잔디 영역에서 생긴 먼 후보가 line2 경쟁에 들어오는 것을 줄인다.
+SECOND_SEARCH_BEHIND_LINE1_M = 0.05
+SECOND_SEARCH_AHEAD_LINE1_M = 0.50
 
 # 한 프레임의 우연한 정렬로 경로가 튀지 않도록 코너를 짧게 확인한다.
 CORNER_CONFIRM_FRAMES = 2
@@ -635,9 +653,10 @@ def pixel_to_ground(u, v):
 # 9. HSV yellow mask
 # ============================================================
 
-def make_yellow_mask(frame):
+def make_yellow_masks(frame):
+    """Return strict line1 and relaxed distant-line masks from one HSV image."""
 
-    full_mask = np.zeros(
+    strict_mask = np.zeros(
         (
             IMAGE_HEIGHT,
             IMAGE_WIDTH
@@ -656,18 +675,36 @@ def make_yellow_mask(frame):
         cv2.COLOR_BGR2HSV
     )
 
-    roi_mask = cv2.inRange(
+    strict_roi_mask = cv2.inRange(
         hsv,
         YELLOW_LOW,
         YELLOW_HIGH
     )
+    distant_roi_mask = cv2.inRange(
+        hsv,
+        DISTANT_YELLOW_LOW,
+        DISTANT_YELLOW_HIGH
+    )
 
-    full_mask[
+    strict_mask[
         ROI_Y_START:,
         :
-    ] = roi_mask
+    ] = strict_roi_mask
 
-    return full_mask
+    distant_mask = np.zeros_like(strict_mask)
+    distant_mask[
+        ROI_Y_START:,
+        :
+    ] = distant_roi_mask
+
+    return strict_mask, distant_mask
+
+
+def make_yellow_mask(frame):
+    """Return the strict mask used to establish the primary line."""
+
+    strict_mask, _ = make_yellow_masks(frame)
+    return strict_mask
 
 
 # ============================================================
@@ -1305,6 +1342,192 @@ def connected_corner_candidate(
     return corner
 
 
+def collect_second_line_chain(
+    points,
+    line,
+    corner,
+    direction
+):
+    """Collect one outward, gap-limited side of a line from its corner."""
+
+    ordered = []
+
+    for point in points:
+        if (
+            point_line_distance(point, line)
+            >= RANSAC_DISTANCE_THRESHOLD
+        ):
+            continue
+
+        along = (
+            (point.x - corner.x) * direction[0]
+            + (point.y - corner.y) * direction[1]
+        )
+        if along < -RANSAC_DISTANCE_THRESHOLD:
+            continue
+
+        ordered.append((along, point))
+
+    ordered.sort(key=lambda item: item[0])
+    chain = []
+    previous = corner
+
+    for _, point in ordered:
+        gap = point_distance(previous, point)
+        if gap > MAX_SECOND_LINE_POINT_GAP_M:
+            # 교차점에서 시작한 연속 관측이 여기서 끊겼으므로, 같은 무한
+            # 직선 위의 더 먼 잔디나 물체는 이어 붙이지 않는다.
+            break
+
+        chain.append(point)
+        previous = point
+
+    return chain
+
+
+def fit_connected_second_line(
+    points,
+    line1,
+    line1_points
+):
+    """Choose line2 from connected chains, not from the largest global fit."""
+
+    if not line1.valid or not line1_points:
+        return LineModel(), [], None
+
+    line1_end_x = max(
+        point.x
+        for point in line1_points
+    )
+    search_x_min = (
+        line1_end_x
+        - SECOND_SEARCH_BEHIND_LINE1_M
+    )
+    search_x_max = min(
+        BEV_X_MAX,
+        line1_end_x
+        + SECOND_SEARCH_AHEAD_LINE1_M
+    )
+    search_points = [
+        point
+        for point in points
+        if (
+            search_x_min <= point.x <= search_x_max
+            and point_line_distance(point, line1)
+            >= RANSAC_DISTANCE_THRESHOLD
+        )
+    ]
+
+    if len(search_points) < MIN_SECOND_LINE_INLIERS:
+        return LineModel(), [], None
+
+    best_line = LineModel()
+    best_points = []
+    best_corner = None
+    best_score = None
+
+    for i in range(len(search_points)):
+        for j in range(i + 1, len(search_points)):
+            candidate = line_from_two_points(
+                search_points[i],
+                search_points[j]
+            )
+            if not candidate.valid:
+                continue
+            if (
+                line_angle_deg(line1, candidate)
+                < CORNER_MIN_ANGLE_DEG
+            ):
+                continue
+
+            corner = line_intersection(
+                line1,
+                candidate
+            )
+            if corner is None:
+                continue
+            if not (
+                BEV_X_MIN <= corner.x <= BEV_X_MAX
+                and BEV_Y_MIN <= corner.y <= BEV_Y_MAX
+            ):
+                continue
+
+            line1_gap = nearest_point_distance(
+                corner,
+                line1_points
+            )
+            if line1_gap > MAX_CORNER_ENDPOINT_GAP_M:
+                continue
+
+            base_direction = line_direction(candidate)
+
+            # 교차점에서 나가는 두 방향을 따로 검사한다. 반대편에 있는
+            # 잔디 점이 정상 진출 선분 사이에 끼어드는 것을 막는다.
+            for direction_sign in (1.0, -1.0):
+                direction = (
+                    base_direction
+                    * direction_sign
+                )
+                chain = collect_second_line_chain(
+                    search_points,
+                    candidate,
+                    corner,
+                    direction
+                )
+                if len(chain) < MIN_SECOND_LINE_INLIERS:
+                    continue
+                if point_set_span(chain) < MIN_SECOND_LINE_SPAN_M:
+                    continue
+
+                refined = refine_line(
+                    chain,
+                    list(range(len(chain)))
+                )
+                if not refined.valid:
+                    continue
+
+                refined_corner = line_intersection(
+                    line1,
+                    refined
+                )
+                if refined_corner is None:
+                    continue
+
+                refined_chain = collect_second_line_chain(
+                    search_points,
+                    refined,
+                    refined_corner,
+                    direction
+                )
+                accepted_corner = connected_corner_candidate(
+                    line1,
+                    line1_points,
+                    refined,
+                    refined_chain
+                )
+                if accepted_corner is None:
+                    continue
+
+                line2_gap = nearest_point_distance(
+                    accepted_corner,
+                    refined_chain
+                )
+                span = point_set_span(refined_chain)
+                score = (
+                    len(refined_chain),
+                    span,
+                    -(line1_gap + line2_gap)
+                )
+
+                if best_score is None or score > best_score:
+                    best_score = score
+                    best_line = refined
+                    best_points = refined_chain
+                    best_corner = accepted_corner
+
+    return best_line, best_points, best_corner
+
+
 # ============================================================
 # 16. Line projection/path
 # ============================================================
@@ -1682,15 +1905,21 @@ def process_frame(
     # Yellow mask
     # --------------------------------------
 
-    yellow_mask = (
-        make_yellow_mask(
-            frame
-        )
+    (
+        yellow_mask,
+        distant_yellow_mask
+    ) = make_yellow_masks(
+        frame
     )
 
     metric_points = (
         extract_centroids_from_original(
             yellow_mask
+        )
+    )
+    distant_metric_points = (
+        extract_centroids_from_original(
+            distant_yellow_mask
         )
     )
 
@@ -1702,40 +1931,18 @@ def process_frame(
         metric_points
     )
 
-    selected_primary_ids = {
-        id(point)
-        for point in line1_points
-    }
-    remaining = [
-        point
-        for point in metric_points
-        if id(point) not in selected_primary_ids
-    ]
-
     # --------------------------------------
-    # RANSAC line 2
+    # Relaxed-HSV, line1-connected line 2
     # --------------------------------------
 
-    line2 = fit_line_ransac(
-        remaining
-    )
-
-    line2_points = (
-        get_inlier_points(
-            remaining,
-            line2
-        )
-    )
-
-    # --------------------------------------
-    # Corner / line2 connectivity validation
-    # --------------------------------------
-
-    corner_candidate = connected_corner_candidate(
-        line1,
-        line1_points,
+    (
         line2,
-        line2_points
+        line2_points,
+        corner_candidate
+    ) = fit_connected_second_line(
+        distant_metric_points,
+        line1,
+        line1_points
     )
 
     if corner_tracker is None:
