@@ -225,7 +225,9 @@ PRIMARY_START_X_WINDOW_M = 0.12
 PRIMARY_MAX_POINT_GAP_M = 0.35
 PRIMARY_MIN_POINT_ADVANCE_M = 0.02
 PRIMARY_MIN_SPAN_M = 0.12
-PRIMARY_MAX_HEADING_DEG = 55.0
+# ㄱ자 도로의 코너 접근 중에는 화면의 정상 점선도 차량 전방 기준
+# 약 70도까지 기울 수 있다. 완전한 횡방향(90도)만 막는다.
+PRIMARY_MAX_HEADING_DEG = 85.0
 
 # 두 번째 선은 실제 코너로 이어지는 충분한 관측이 있을 때만 사용한다.
 MIN_SECOND_LINE_INLIERS = 3
