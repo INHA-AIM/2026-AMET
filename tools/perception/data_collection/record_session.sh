@@ -12,12 +12,14 @@
 #   AMET_SESSION_ROOT   세션 저장 루트 (기본 ~/amet_sessions)
 #   SCENARIO            시나리오 메모 (예: "콘 6개 예선배치, 시계방향 1랩")
 #   NOTES               자유 메모
+#   TAG                 세션 폴더명에 덧붙일 짧은 태그 (예: brightness_1.0)
 #   SKIP_LOCK_CHECK=1   카메라 자세 확인 건너뛰기 (권장하지 않음)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 ROOT="${AMET_SESSION_ROOT:-$HOME/amet_sessions}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
+STAMP="${STAMP}${TAG:+_${TAG}}"
 SESSION="${ROOT}/${STAMP}"
 
 # 카메라 프레임과 그때의 카메라 각도·차량 pose·물체 pose 가 같은 시계로 묶여야
