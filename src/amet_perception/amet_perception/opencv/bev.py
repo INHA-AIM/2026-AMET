@@ -59,7 +59,6 @@ ROI_Y_START = 120
 # ------------------------------------------------------------
 
 HFOV_RAD = 1.7453
-HFOV_DEG = math.degrees(HFOV_RAD)
 
 FX = IMAGE_WIDTH / (
     2.0 * math.tan(HFOV_RAD / 2.0)
@@ -70,12 +69,6 @@ FY = FX
 
 CX = IMAGE_WIDTH / 2.0
 CY = IMAGE_HEIGHT / 2.0
-
-VFOV_RAD = 2.0 * math.atan(
-    (IMAGE_HEIGHT / 2.0) / FY
-)
-
-VFOV_DEG = math.degrees(VFOV_RAD)
 
 
 # ============================================================
@@ -216,10 +209,8 @@ MAX_COMPONENT_AREA = 20000
 
 
 # ============================================================
-# 6. RANSAC
+# 6. Line fitting and connectivity
 # ============================================================
-
-RANSAC_ITERATIONS = 300
 
 # centroid -> line 최대 거리
 # 3 cm
@@ -253,6 +244,7 @@ MIN_SECOND_POINTS_NEAR_CORNER = 2
 # 넓은 잔디 영역에서 생긴 먼 후보가 line2 경쟁에 들어오는 것을 줄인다.
 SECOND_SEARCH_BEHIND_LINE1_M = 0.05
 SECOND_SEARCH_AHEAD_LINE1_M = 0.50
+SECOND_MASK_ROW_MARGIN_PX = 3
 
 # 한 프레임의 우연한 정렬로 경로가 튀지 않도록 코너를 짧게 확인한다.
 CORNER_CONFIRM_FRAMES = 2
@@ -308,15 +300,9 @@ class LaneResult:
     frame_sequence: int
     path: List[MetricPoint]
     has_corner: bool
-    corner_index: Optional[int]
-    corner: Optional[MetricPoint]
     distance_to_corner_m: Optional[float]
     incoming_heading_rad: Optional[float]
-    outgoing_heading_rad: Optional[float]
-    turn_angle_rad: float
     confidence: float
-    incoming: Optional[FittedSegment]
-    outgoing: Optional[FittedSegment]
     raw_centroid_count: int
     accepted_centroid_count: int
 
@@ -653,58 +639,38 @@ def pixel_to_ground(u, v):
 # 9. HSV yellow mask
 # ============================================================
 
-def make_yellow_masks(frame):
-    """Return strict line1 and relaxed distant-line masks from one HSV image."""
+def make_hsv_roi(frame):
+    """Convert the camera ROI once; individual masks are created lazily."""
 
-    strict_mask = np.zeros(
+    roi = frame[
+        ROI_Y_START:IMAGE_HEIGHT,
+        :
+    ]
+    return cv2.cvtColor(
+        roi,
+        cv2.COLOR_BGR2HSV
+    )
+
+
+def make_roi_color_mask(hsv_roi, lower, upper):
+    """Place one HSV threshold result back in full camera coordinates."""
+
+    full_mask = np.zeros(
         (
             IMAGE_HEIGHT,
             IMAGE_WIDTH
         ),
         dtype=np.uint8
     )
-
-    # HSV 연산은 y=120 이후만
-    roi = frame[
-        ROI_Y_START:IMAGE_HEIGHT,
-        :
-    ]
-
-    hsv = cv2.cvtColor(
-        roi,
-        cv2.COLOR_BGR2HSV
-    )
-
-    strict_roi_mask = cv2.inRange(
-        hsv,
-        YELLOW_LOW,
-        YELLOW_HIGH
-    )
-    distant_roi_mask = cv2.inRange(
-        hsv,
-        DISTANT_YELLOW_LOW,
-        DISTANT_YELLOW_HIGH
-    )
-
-    strict_mask[
+    full_mask[
         ROI_Y_START:,
         :
-    ] = strict_roi_mask
-
-    distant_mask = np.zeros_like(strict_mask)
-    distant_mask[
-        ROI_Y_START:,
-        :
-    ] = distant_roi_mask
-
-    return strict_mask, distant_mask
-
-
-def make_yellow_mask(frame):
-    """Return the strict mask used to establish the primary line."""
-
-    strict_mask, _ = make_yellow_masks(frame)
-    return strict_mask
+    ] = cv2.inRange(
+        hsv_roi,
+        lower,
+        upper
+    )
+    return full_mask
 
 
 # ============================================================
@@ -714,7 +680,64 @@ def make_yellow_mask(frame):
 # 이제 BEV mask가 아니라 ORIGINAL mask에서 수행.
 # ============================================================
 
-def extract_centroids_from_original(yellow_mask):
+def metric_x_range_to_image_rows(
+    metric_x_min,
+    metric_x_max
+):
+    """Return the small image-row band covering one ground-distance range."""
+
+    projected_rows = []
+
+    for x in (metric_x_min, metric_x_max):
+        for y in (BEV_Y_MIN, BEV_Y_MAX):
+            pixel = ground_to_pixel(x, y)
+            if pixel is not None:
+                projected_rows.append(pixel[1])
+
+    if not projected_rows:
+        return ROI_Y_START, IMAGE_HEIGHT
+
+    row_start = max(
+        ROI_Y_START,
+        int(math.floor(min(projected_rows)))
+        - SECOND_MASK_ROW_MARGIN_PX
+    )
+    row_end = min(
+        IMAGE_HEIGHT,
+        int(math.ceil(max(projected_rows)))
+        + SECOND_MASK_ROW_MARGIN_PX
+        + 1
+    )
+    return row_start, row_end
+
+
+def extract_centroids_from_original(
+    yellow_mask,
+    metric_x_min=None,
+    metric_x_max=None
+):
+
+    row_start = ROI_Y_START
+    row_end = IMAGE_HEIGHT
+
+    if (
+        metric_x_min is not None
+        and metric_x_max is not None
+    ):
+        row_start, row_end = (
+            metric_x_range_to_image_rows(
+                metric_x_min,
+                metric_x_max
+            )
+        )
+
+    if row_start >= row_end:
+        return []
+
+    mask_band = yellow_mask[
+        row_start:row_end,
+        :
+    ]
 
     (
         num_labels,
@@ -722,7 +745,7 @@ def extract_centroids_from_original(yellow_mask):
         stats,
         centroids
     ) = cv2.connectedComponentsWithStats(
-        yellow_mask,
+        mask_band,
         connectivity=8
     )
 
@@ -745,7 +768,8 @@ def extract_centroids_from_original(yellow_mask):
         ):
             continue
 
-        u, v = centroids[label]
+        u, local_v = centroids[label]
+        v = local_v + row_start
 
         # HSV ROI 밖 제외
         if v < ROI_Y_START:
@@ -764,6 +788,17 @@ def extract_centroids_from_original(yellow_mask):
             BEV_X_MIN
             <= metric.x
             <= BEV_X_MAX
+        ):
+            continue
+
+        if (
+            metric_x_min is not None
+            and metric.x < metric_x_min
+        ):
+            continue
+        if (
+            metric_x_max is not None
+            and metric.x > metric_x_max
         ):
             continue
 
@@ -904,78 +939,6 @@ def refine_line(
             inlier_indices
         ),
         valid=True
-    )
-
-
-def fit_line_ransac(
-    points
-):
-
-    if len(points) < 2:
-        return LineModel()
-
-    rng = np.random.default_rng(
-        42
-    )
-
-    best_inliers = []
-
-    for _ in range(
-        RANSAC_ITERATIONS
-    ):
-
-        i, j = rng.choice(
-            len(points),
-            2,
-            replace=False
-        )
-
-        candidate = (
-            line_from_two_points(
-                points[i],
-                points[j]
-            )
-        )
-
-        if not candidate.valid:
-            continue
-
-        inliers = []
-
-        for k, point in enumerate(
-            points
-        ):
-
-            distance = (
-                point_line_distance(
-                    point,
-                    candidate
-                )
-            )
-
-            if (
-                distance
-                < RANSAC_DISTANCE_THRESHOLD
-            ):
-                inliers.append(k)
-
-        if (
-            len(inliers)
-            > len(best_inliers)
-        ):
-            best_inliers = (
-                inliers
-            )
-
-    if (
-        len(best_inliers)
-        < MIN_LINE_INLIERS
-    ):
-        return LineModel()
-
-    return refine_line(
-        points,
-        best_inliers
     )
 
 
@@ -1425,6 +1388,7 @@ def fit_connected_second_line(
     best_points = []
     best_corner = None
     best_score = None
+    tested_chains = set()
 
     for i in range(len(search_points)):
         for j in range(i + 1, len(search_points)):
@@ -1476,7 +1440,16 @@ def fit_connected_second_line(
                 )
                 if len(chain) < MIN_SECOND_LINE_INLIERS:
                     continue
-                if point_set_span(chain) < MIN_SECOND_LINE_SPAN_M:
+
+                chain_key = tuple(
+                    sorted(id(point) for point in chain)
+                )
+                if chain_key in tested_chains:
+                    continue
+                tested_chains.add(chain_key)
+
+                chain_span = point_set_span(chain)
+                if chain_span < MIN_SECOND_LINE_SPAN_M:
                     continue
 
                 refined = refine_line(
@@ -1512,11 +1485,15 @@ def fit_connected_second_line(
                     accepted_corner,
                     refined_chain
                 )
+                accepted_line1_gap = nearest_point_distance(
+                    accepted_corner,
+                    line1_points
+                )
                 span = point_set_span(refined_chain)
                 score = (
                     len(refined_chain),
                     span,
-                    -(line1_gap + line2_gap)
+                    -(accepted_line1_gap + line2_gap)
                 )
 
                 if best_score is None or score > best_score:
@@ -1905,21 +1882,16 @@ def process_frame(
     # Yellow mask
     # --------------------------------------
 
-    (
-        yellow_mask,
-        distant_yellow_mask
-    ) = make_yellow_masks(
-        frame
+    hsv_roi = make_hsv_roi(frame)
+    yellow_mask = make_roi_color_mask(
+        hsv_roi,
+        YELLOW_LOW,
+        YELLOW_HIGH
     )
 
     metric_points = (
         extract_centroids_from_original(
             yellow_mask
-        )
-    )
-    distant_metric_points = (
-        extract_centroids_from_original(
-            distant_yellow_mask
         )
     )
 
@@ -1930,6 +1902,36 @@ def process_frame(
     line1, line1_points = fit_primary_line(
         metric_points
     )
+
+    if line1.valid and line1_points:
+        line1_end_x = max(
+            point.x
+            for point in line1_points
+        )
+        distant_x_min = max(
+            BEV_X_MIN,
+            line1_end_x
+            - SECOND_SEARCH_BEHIND_LINE1_M
+        )
+        distant_x_max = min(
+            BEV_X_MAX,
+            line1_end_x
+            + SECOND_SEARCH_AHEAD_LINE1_M
+        )
+        distant_yellow_mask = make_roi_color_mask(
+            hsv_roi,
+            DISTANT_YELLOW_LOW,
+            DISTANT_YELLOW_HIGH
+        )
+        distant_metric_points = (
+            extract_centroids_from_original(
+                distant_yellow_mask,
+                distant_x_min,
+                distant_x_max
+            )
+        )
+    else:
+        distant_metric_points = []
 
     # --------------------------------------
     # Relaxed-HSV, line1-connected line 2
@@ -2127,19 +2129,6 @@ def process_frame(
     else:
         incoming_heading = incoming_segment.heading_rad
 
-    if (
-        outgoing_segment is None
-        or incoming_heading is None
-    ):
-        outgoing_heading = None
-        turn_angle = 0.0
-    else:
-        outgoing_heading = outgoing_segment.heading_rad
-        turn_angle = normalize_angle(
-            outgoing_heading
-            - incoming_heading
-        )
-
     lane_result = LaneResult(
         valid=valid,
         frame_sequence=frame_sequence,
@@ -2148,19 +2137,9 @@ def process_frame(
             for point in path
         ],
         has_corner=has_corner,
-        corner_index=corner_index,
-        corner=(
-            None
-            if corner is None
-            else MetricPoint(corner.x, corner.y)
-        ),
         distance_to_corner_m=distance_to_corner,
         incoming_heading_rad=incoming_heading,
-        outgoing_heading_rad=outgoing_heading,
-        turn_angle_rad=turn_angle,
         confidence=confidence,
-        incoming=incoming_segment,
-        outgoing=outgoing_segment,
         raw_centroid_count=len(metric_points),
         accepted_centroid_count=accepted_centroid_count
     )
