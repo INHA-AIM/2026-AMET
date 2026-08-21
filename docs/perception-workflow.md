@@ -52,6 +52,9 @@ test_data/perception/           # 작고 재배포 가능한 회귀 테스트 fi
 `data/README.md` 가 하위 폴더의 역할과 내보내는 방법을 설명한다. `test_data/` 는 데이터
 저장소가 아니라 **커밋되는 회귀 테스트 fixture** 라는 점만 구분한다.
 
+학습 단계(분할·증강·평가)는 [perception-training-runbook.md](./perception-training-runbook.md)
+가 담당한다. 학습은 로컬 PC 에서 하고, 진입점은 `tools/perception/training/<candidate>/` 에 둔다.
+
 `generate_labels.py` / `collect_*.py` 는 실행할 때마다 `datasets/manifest.yaml` 에 한 줄을
 추가한다. 추적 파일이므로 **실행 직후 커밋**한다 — 안 하면 다음 사람의 `git pull --rebase`
 가 막힌다. 동시 수집 충돌은 `.gitattributes` 의 `merge=union` 이 흡수한다.

@@ -18,8 +18,9 @@
 | 로컬로 내보낼 압축 | `data/exports/` |
 
 다음은 **S4 오버레이 육안 검증**([`overlay_labels.py`](tools/perception/dataset/overlay_labels.py))
-과 **로컬 PC 학습**이다. 코드스페이스 사용량 때문에 학습은 로컬에서 한다 —
-꺼내는 방법은 [`data/README.md`](data/README.md).
+과 **로컬 PC 학습**이다. 코드스페이스 사용량 때문에 학습은 로컬에서 한다 — 데이터를 꺼내는
+방법은 [`data/README.md`](data/README.md), 학습 절차·증강 설정은
+[`docs/perception-training-runbook.md`](docs/perception-training-runbook.md).
 
 수집을 다시 할 때는 노드 둘을 띄우고:
 
@@ -132,6 +133,7 @@ PYTHONPATH=tools/perception/dataset python3 -m unittest discover -s tools/percep
 |---|---|
 | [`docs/perception-s2-runbook.md`](docs/perception-s2-runbook.md) | **시뮬에서 수집을 처음 돌릴 때** |
 | [`docs/perception-primer.md`](docs/perception-primer.md) | 학습 모델·export 가 처음일 때 |
+| [`docs/perception-training-runbook.md`](docs/perception-training-runbook.md) | **로컬에서 학습을 돌릴 때 (조도 증강·분할·평가)** |
 | [`docs/perception-workflow.md`](docs/perception-workflow.md) | 역할·토픽·디렉터리 규칙 |
 | [`docs/interfaces.md`](docs/interfaces.md) | 메시지 계약 |
 | [`config/world/README.md`](config/world/README.md) | 월드 정답 기하 |

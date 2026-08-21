@@ -60,7 +60,8 @@ AMET_SESSION_ROOT=/mnt/big/sessions ./tools/perception/data_collection/record_se
 ## 로컬 PC 로 꺼내기
 
 이 컨테이너에서 학습까지 돌리기엔 사용량이 부족하다. 학습에 필요한 것은 이미지와 라벨뿐이니
-`bag` 은 빼고 묶는다.
+`bag` 은 빼고 묶는다. 받은 뒤의 절차(분할·조도 증강·평가)는
+[../docs/perception-training-runbook.md](../docs/perception-training-runbook.md).
 
 ```bash
 cd data/sessions

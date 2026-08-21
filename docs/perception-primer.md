@@ -362,6 +362,9 @@ python3 tools/perception/dataset/filter_labels.py --name cones_v1
 실차(08-25~)에서는 조도가 진짜로 변하고 **AWB 도 켜져 있어** 색이 시간가변이다. 증강을
 넉넉히 주는 편이 안전하다.
 
+구체적인 권장값(`hsv_v=0.8` 등)과 근거, 플랫폼 연산과의 등가성 실측, 조도 스윕 평가 절차는
+[perception-training-runbook.md](./perception-training-runbook.md) §1~§3 에 있다.
+
 ## 5. 용어 한 줄 정리
 
 | 용어 | 뜻 |
