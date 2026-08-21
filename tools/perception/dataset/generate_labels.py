@@ -165,6 +165,33 @@ def guess_extension(msg_format):
     return "png" if "png" in fmt else "jpg"
 
 
+def session_context(bag_path):
+    """세션 ``meta.json`` 에서 매니페스트용 scenario/environment 를 만든다.
+
+    record_session.sh 가 이미 시나리오·월드·카메라 각도를 기록해 두므로 사람이 TODO 를
+    다시 채우지 않아도 된다. meta.json 이 없으면(직접 만든 bag) TODO 를 남긴다.
+    """
+    scenario = "TODO: 시나리오/맵 정보를 채워주세요"
+    environment = "TODO: 환경 조건을 채워주세요"
+    try:
+        meta = json.loads((bag_path.parent / "meta.json").read_text(encoding="utf-8"))
+    except Exception:
+        return scenario, environment
+
+    if meta.get("scenario"):
+        scenario = meta["scenario"]
+
+    parts = [f"시뮬 {(meta.get('world') or {}).get('display', '월드 미기록')}"]
+    if meta.get("camera_tilt_down_deg") is not None:
+        parts.append(f"카메라 tilt {meta['camera_tilt_down_deg']:g}deg 아래")
+    tag = bag_path.parent.name.split("_", 2)[2:]   # <날짜>_<시각>_<태그>
+    if tag:
+        parts.append(f"태그 {tag[0]}")
+    if meta.get("notes"):
+        parts.append(meta["notes"])
+    return scenario, ", ".join(parts)
+
+
 def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad):
     bag_path = Path(bag_path)
     session_name = bag_path.parent.name if bag_path.name == "bag" else bag_path.name
@@ -269,20 +296,22 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad):
         print(f"  {name}: {count}개 박스")
     print(f"\n저장 위치: {output_dir}")
 
+    scenario, environment = session_context(bag_path)
     dataset_manifest.append_entry({
         "id": f"labels-{session_name}",
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "collector": dataset_manifest.get_collector(),
         "git_commit": dataset_manifest.get_git_commit(),
         "source": "S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)",
-        "source_bag": str(bag_path),
-        "artifact_path": str(output_dir),
+        # 경로는 레포 상대경로로 — 절대경로면 사람마다 달라 목록이 쓸모없어진다
+        "source_bag": dataset_manifest.rel_path(bag_path),
+        "artifact_path": dataset_manifest.rel_path(output_dir),
         "frame_count": frame_count,
         "skipped_frame_count": skipped_gap + skipped_decode,
         "max_gap_ms": max_gap_ms,
         "class_counts": class_counts,
-        "scenario": "TODO: 시나리오/맵 정보를 채워주세요",
-        "environment": "TODO: 환경 조건을 채워주세요",
+        "scenario": scenario,
+        "environment": environment,
     })
 
 

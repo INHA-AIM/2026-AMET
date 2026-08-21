@@ -8,7 +8,7 @@ datasets:
   topic: /camera/image_raw/compressed
   msg_type: sensor_msgs/msg/CompressedImage
   qos: sensor_data
-  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/collected_video_20260820_081504.mp4
+  artifact_path: data/captures/collected_video_20260820_081504.mp4
   target_fps: 15
   actual_fps: 14.84
   frame_count: 73
@@ -24,7 +24,7 @@ datasets:
   topic: /camera/image_raw/compressed
   msg_type: sensor_msgs/msg/CompressedImage
   qos: sensor_data
-  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/collected_video_20260820_082405.mp4
+  artifact_path: data/captures/collected_video_20260820_082405.mp4
   target_fps: 15
   actual_fps: 14.7
   frame_count: 127
@@ -40,7 +40,7 @@ datasets:
   topic: /camera/image_raw/compressed
   msg_type: sensor_msgs/msg/CompressedImage
   qos: sensor_data
-  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/collected_video_20260820_082913.mp4
+  artifact_path: data/captures/collected_video_20260820_082913.mp4
   target_fps: 15
   actual_fps: 14.54
   frame_count: 1092
@@ -56,7 +56,7 @@ datasets:
   topic: /camera/image_raw/compressed
   msg_type: sensor_msgs/msg/CompressedImage
   qos: sensor_data
-  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/collected_video_20260820_084104.mp4
+  artifact_path: data/captures/collected_video_20260820_084104.mp4
   target_fps: 15
   actual_fps: 14.4
   frame_count: 68
@@ -72,7 +72,7 @@ datasets:
   topic: /camera/image_raw/compressed
   msg_type: sensor_msgs/msg/CompressedImage
   qos: sensor_data
-  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/frames/collected_frames_20260820_084109
+  artifact_path: data/captures/frames/collected_frames_20260820_084109
   image_format: jpg
   target_fps: 15
   actual_fps: 13.97
@@ -89,7 +89,7 @@ datasets:
   topic: /camera/image_raw/compressed
   msg_type: sensor_msgs/msg/CompressedImage
   qos: sensor_data
-  artifact_path: /home/physicar/physicar_ws/2026-AMET/collected_data/frames/collected_frames_20260820_084125
+  artifact_path: data/captures/frames/collected_frames_20260820_084125
   image_format: jpg
   target_fps: 15
   actual_fps: 14.46
@@ -99,47 +99,93 @@ datasets:
   scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
   environment: 'TODO: 환경 조건을 채워주세요'
 - id: labels-20260821_123251_brightness_0.2
-  created_at: '2026-08-21T12:56:42'
+  created_at: '2026-08-21T13:43:58'
   collector: wonjung58 <wonjung3955@gmail.com>
-  git_commit: 16a1f8ddddcfec9634ad7d84f0a35a8ea3e01cbe
+  git_commit: c2e5d54b971799acb2b23f8ef5324837dc65a464
   source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
-  source_bag: /home/physicar/amet_sessions/20260821_123251_brightness_0.2/bag
-  artifact_path: /home/physicar/amet_sessions/20260821_123251_brightness_0.2/dataset
-  frame_count: 0
-  skipped_frame_count: 988
+  source_bag: data/sessions/20260821_123251_brightness_0.2/bag
+  artifact_path: data/sessions/20260821_123251_brightness_0.2/dataset
+  frame_count: 982
+  skipped_frame_count: 6
   max_gap_ms: 100.0
   class_counts:
-    cone: 0
-    traffic_light: 0
-  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
-  environment: 'TODO: 환경 조건을 채워주세요'
+    cone: 1565
+    traffic_light: 346
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.2
 - id: labels-20260821_123702_brightness_1.0
-  created_at: '2026-08-21T12:57:22'
+  created_at: '2026-08-21T13:44:05'
   collector: wonjung58 <wonjung3955@gmail.com>
-  git_commit: 16a1f8ddddcfec9634ad7d84f0a35a8ea3e01cbe
+  git_commit: c2e5d54b971799acb2b23f8ef5324837dc65a464
   source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
-  source_bag: /home/physicar/amet_sessions/20260821_123702_brightness_1.0/bag
-  artifact_path: /home/physicar/amet_sessions/20260821_123702_brightness_1.0/dataset
-  frame_count: 0
-  skipped_frame_count: 830
-  max_gap_ms: 100.0
-  class_counts:
-    cone: 0
-    traffic_light: 0
-  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
-  environment: 'TODO: 환경 조건을 채워주세요'
-- id: labels-20260821_123702_brightness_1.0
-  created_at: '2026-08-21T13:05:21'
-  collector: wonjung58 <wonjung3955@gmail.com>
-  git_commit: 13c52bd4eba03660eaeb348550c44ca4a128ca65
-  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
-  source_bag: /home/physicar/amet_sessions/20260821_123702_brightness_1.0/bag
-  artifact_path: /home/physicar/amet_sessions/20260821_123702_brightness_1.0/dataset
+  source_bag: data/sessions/20260821_123702_brightness_1.0/bag
+  artifact_path: data/sessions/20260821_123702_brightness_1.0/dataset
   frame_count: 820
   skipped_frame_count: 10
   max_gap_ms: 100.0
   class_counts:
     cone: 1510
     traffic_light: 243
-  scenario: 'TODO: 시나리오/맵 정보를 채워주세요'
-  environment: 'TODO: 환경 조건을 채워주세요'
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.0
+- id: labels-20260821_123430_brightness_0.6
+  created_at: '2026-08-21T13:44:02'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: c2e5d54b971799acb2b23f8ef5324837dc65a464
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123430_brightness_0.6/bag
+  artifact_path: data/sessions/20260821_123430_brightness_0.6/dataset
+  frame_count: 911
+  skipped_frame_count: 4
+  max_gap_ms: 100.0
+  class_counts:
+    cone: 1315
+    traffic_light: 368
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.6
+- id: labels-20260821_123828_brightness_1.5
+  created_at: '2026-08-21T13:44:07'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: c2e5d54b971799acb2b23f8ef5324837dc65a464
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123828_brightness_1.5/bag
+  artifact_path: data/sessions/20260821_123828_brightness_1.5/dataset
+  frame_count: 825
+  skipped_frame_count: 8
+  max_gap_ms: 100.0
+  class_counts:
+    cone: 1254
+    traffic_light: 304
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.5
+- id: labels-20260821_124002_brightness_2.0
+  created_at: '2026-08-21T13:44:10'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: c2e5d54b971799acb2b23f8ef5324837dc65a464
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_124002_brightness_2.0/bag
+  artifact_path: data/sessions/20260821_124002_brightness_2.0/dataset
+  frame_count: 626
+  skipped_frame_count: 1
+  max_gap_ms: 100.0
+  class_counts:
+    cone: 985
+    traffic_light: 259
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_2.0
+- id: training-cones_v1
+  created_at: '2026-08-21T15:25:08'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: ba54cede43cfc8a587808431dc8b4eabaaf796fa
+  source: S3 라벨 필터링 (tools/perception/dataset/filter_labels.py)
+  source_bag: data/sessions/20260821_123251_brightness_0.2/dataset, data/sessions/20260821_123430_brightness_0.6/dataset,
+    data/sessions/20260821_123702_brightness_1.0/dataset, data/sessions/20260821_123828_brightness_1.5/dataset,
+    data/sessions/20260821_124002_brightness_2.0/dataset
+  artifact_path: data/training/cones_v1
+  frame_count: 4164
+  skipped_frame_count: 0
+  class_counts:
+    cone: 5832
+    traffic_light: 967
+  scenario: 여러 세션 통합 학습 세트
+  environment: '필터: cone 6m, traffic_light 5m'

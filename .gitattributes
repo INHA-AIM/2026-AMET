@@ -9,3 +9,8 @@
 *.png binary
 *.jpg binary
 *.jpeg binary
+
+# 매니페스트는 "목록에 한 줄 추가" 뿐이라 두 사람이 각자 수집하면 같은 자리에서 충돌한다.
+# union 병합이면 양쪽 항목을 모두 살린다 (중복이 생기면 id 로 정리).
+datasets/manifest.yaml merge=union
+models/manifest.yaml   merge=union

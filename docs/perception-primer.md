@@ -290,6 +290,48 @@ RTX 4060 Ti 에서 2000 장이면 20분 정도다.
 
 ---
 
+## 4.5 학습 전에 라벨을 걸러야 한다 (먼 거리 박스)
+
+투영 자동 라벨은 **눈에 보이든 안 보이든 기하학적으로 화면 안이면** 박스를 만든다. 그래서
+트랙 반대편 콘까지 1~2 px 박스로 라벨이 붙는다. 2026-08-21 수집분(5 세션 4164 프레임,
+8149 박스) 실측:
+
+| 클래스 | 개수 | 폭 median | 높이 median | 최소 |
+|---|---|---|---|---|
+| cone | 6629 | 18.9 px | 27.3 px | 0.4 px |
+| traffic_light | 1520 | 7.5 px | 10.8 px | 1.6 px |
+
+1~3 px 박스는 사람도 못 맞힌다. 그런 걸 정답이라고 주면 모델은 "배경 무늬 = 콘"을 배우고
+오검출이 늘어난다. 그래서 학습 세트를 만들 때 걸러낸다.
+
+**기준은 픽셀이 아니라 거리로 잡는다.** 핀홀 모델 `h_px = fx × 실제높이 / 거리` 로 환산하면
+같은 픽셀 크기가 클래스마다 다른 거리를 뜻한다 — 신호등은 실물이 0.08 × 0.1415 m,
+콘은 0.18 × 0.18 × 0.38 m 다(`config/world/<world_id>/objects.json`). 콘 기준 8 px 을
+신호등에 그대로 쓰면 **신호등 절반이 날아간다.** 시뮬(`camera_projection.FX` = 201.4) 기준:
+
+| 거리 | cone 높이 | traffic_light 높이 |
+|---|---|---|
+| 3 m | 25.5 px | 9.5 px |
+| 5 m | 15.3 px | 5.7 px |
+| 6 m | 12.7 px | 4.7 px |
+| 8 m | 9.6 px | 3.6 px |
+
+기본값은 **콘 6 m, 신호등 5 m** 다. 이 기준으로 8149 박스 중 83.4% 가 남고, far 8.0% ·
+tiny 6.5% · clipped(화면 경계에서 잘림) 2.2% 가 빠진다. 박스가 다 빠진 프레임(16.5%)은
+빈 라벨로 남긴다 — YOLO 의 정상적인 negative sample 이고 오검출을 줄인다.
+
+```bash
+# 기준을 바꿔 보며 통계만 확인
+python3 tools/perception/dataset/filter_labels.py --dry-run --cone-max-distance 8
+
+# 학습 세트 생성 → data/training/cones_v1/ (이미지는 하드링크, 용량 추가 없음)
+python3 tools/perception/dataset/filter_labels.py --name cones_v1
+```
+
+판정 로직은 [`filter_labels.py`](../tools/perception/dataset/filter_labels.py) 의 순수 함수
+`should_keep()` 이고 단위 테스트 18개가 붙어 있다. **실차로 넘어가면 `FX` 를 261.559 로
+바꿔야 한다** — 같은 픽셀 크기가 실차에서는 더 먼 거리를 뜻한다.
+
 ## 5. 용어 한 줄 정리
 
 | 용어 | 뜻 |

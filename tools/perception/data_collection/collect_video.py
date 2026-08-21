@@ -17,9 +17,9 @@ FPS = 15
 INIT_WAIT_SEC = 1.0    # 첫 프레임 대기 1회당 타임아웃 (초)
 MAX_INIT_RETRIES = 5   # 첫 프레임 수신 실패 시 재시도 횟수
 
-# 컨테이너/로봇 쪽에는 팀 공유 폴더(Z:\...)가 마운트돼 있지 않아 로컬(레포 내부)에
-# 저장한다. 수집 후에는 Z: 드라이브가 마운트된 PC에서 직접 옮겨야 한다.
-OUTPUT_DIR = str(dataset_manifest.REPO_ROOT / "collected_data")
+# 컨테이너/로봇 쪽에는 팀 공유 폴더(Z:\...)가 마운트돼 있지 않아 레포 안 data/ 에
+# 저장한다(.gitignore 제외 대상, 규칙은 data/README.md). 수집 후 로컬 PC 로 옮긴다.
+OUTPUT_DIR = str(dataset_manifest.CAPTURES_DIR)
 
 
 def decode_compressed_image(msg):

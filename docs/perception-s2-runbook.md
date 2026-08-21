@@ -86,7 +86,7 @@ SCENARIO="실증 테스트, 정지 상태" ./tools/perception/data_collection/re
 ### 3.3 녹화 (터미널 3)
 
 ```
-SESSION : /home/physicar/amet_sessions/20260820_...
+SESSION : <레포>/data/sessions/20260821_123251_brightness_0.2
 world   : {'world_id': '71e69ee9...', ...}
 tilt    : 15.0 deg 아래
 topics  : 12개
@@ -99,7 +99,7 @@ topics  : 12개
 Ctrl+C 로 녹화를 끝낸 뒤:
 
 ```bash
-SESSION=$(ls -td ~/amet_sessions/*/ | head -1)
+SESSION=$(ls -td data/sessions/*/ | head -1)   # 저장 위치 규칙: data/README.md
 cat "$SESSION/meta.json"
 ros2 bag info "$SESSION/bag"
 ```

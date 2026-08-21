@@ -5,16 +5,24 @@
 
 ## 지금 할 일
 
-**S2 수집 파이프라인 실증.** 절차와 확인 항목은 [`docs/perception-s2-runbook.md`](docs/perception-s2-runbook.md)
-에 있다. 이 파이프라인은 ROS 2·시뮬레이터가 없는 환경에서 작성돼서 **실측으로만 확인되는
-가정 U1~U4** 가 남아 있다. runbook §4 의 확인 명령을 실행하고 §5 양식으로 결과를 남긴다.
+**S2 실증 완료(2026-08-21) — S3 라벨까지 나왔다.** 시뮬에서 U1~U4 전부 통과했고
+(실측값은 [`docs/perception-s2-runbook.md`](docs/perception-s2-runbook.md) §4·§5),
+밝기 0.2~2.0 으로 5 세션(각 1랩, 27~28 m)을 녹화해 자동 라벨과 학습 세트를 만들어 뒀다.
 
-가장 중요한 건 **U3 시계 정합**이다. 카메라 프레임과 차량 pose 가 다른 시계로 stamp 되면
-둘을 짝지을 수 없어 자동 라벨이 통째로 무의미해진다. 여기서 실패하면 S3(자동 라벨 생성)를
-시작하면 안 된다.
+| 무엇 | 어디 |
+|---|---|
+| 녹화 원본 + 세션별 라벨 | `data/sessions/20260821_*/` (5개, 493 MB) |
+| 필터링된 학습 세트 | `data/training/cones_v1/` (4164장, cone 5832 + light 967) |
+| 로컬로 내보낼 압축 | `data/exports/` |
+
+다음은 **S4 오버레이 육안 검증**([`overlay_labels.py`](tools/perception/dataset/overlay_labels.py))
+과 **로컬 PC 학습**이다. 코드스페이스 사용량 때문에 학습은 로컬에서 한다 —
+꺼내는 방법은 [`data/README.md`](data/README.md).
+
+수집을 다시 할 때는 노드 둘을 띄우고:
 
 ```bash
-./tools/perception/data_collection/verify_s2.sh    # U1~U4 자동 점검
+./tools/perception/data_collection/verify_s2.sh    # U1~U4 자동 점검 (통과 13 · 확인필요 1)
 ```
 
 ## 다시 유도하면 안 되는 사실
@@ -88,6 +96,7 @@ ROS 없이 도는 순수 로직 테스트:
 ```bash
 PYTHONPATH=src/amet_perception python3 -m unittest discover -s src/amet_perception/test -p 'test_*.py'
 python3 -m unittest discover -s tools/perception/data_collection -p 'test_*.py'
+PYTHONPATH=tools/perception/dataset python3 -m unittest discover -s tools/perception/dataset -p 'test_*.py'
 ```
 
 새 로직은 이 관례를 따른다 — **순수 함수를 별도 모듈로 분리하고 ROS 없이 테스트**한다
@@ -101,8 +110,12 @@ python3 -m unittest discover -s tools/perception/data_collection -p 'test_*.py'
 - 역할: 장원정 — 데이터 수집, 장원태 — OpenCV 차로 인지, 안승현 — 학습 기반 인지·데이터 가공.
 - `src/amet_perception/amet_perception/opencv/` 는 차로 인지 담당 영역이다.
 - 커밋 전 위 테스트를 돌린다. `main` 에 직접 커밋하는 팀 관례를 따른다.
-- 데이터셋·모델 산출물은 Git 에 넣지 않는다(`.gitignore` 참고). `datasets/manifest.yaml`,
-  `models/manifest.yaml` 에 메타데이터만 남긴다.
+- **데이터 실체는 `data/` 한 곳에만 둔다** — `sessions/`(녹화+라벨), `captures/`(영상),
+  `training/`(학습 세트), `exports/`(내보낼 압축). Git 에는 넣지 않고
+  `datasets/manifest.yaml`·`models/manifest.yaml` 에 목록만 남긴다. 규칙은
+  [`data/README.md`](data/README.md).
+- 라벨/수집 도구는 실행할 때마다 `datasets/manifest.yaml` 을 고친다. **추적 파일이라 바로
+  커밋**해야 다음 사람의 `git pull --rebase` 가 막히지 않는다.
 
 ## 문서
 
@@ -113,3 +126,4 @@ python3 -m unittest discover -s tools/perception/data_collection -p 'test_*.py'
 | [`docs/perception-workflow.md`](docs/perception-workflow.md) | 역할·토픽·디렉터리 규칙 |
 | [`docs/interfaces.md`](docs/interfaces.md) | 메시지 계약 |
 | [`config/world/README.md`](config/world/README.md) | 월드 정답 기하 |
+| [`data/README.md`](data/README.md) | **데이터를 어디에 저장하고 어떻게 꺼내나** |

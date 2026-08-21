@@ -35,10 +35,26 @@ tools/perception/
   benchmark/                    # 공통 정확도·지연시간 평가
 
 config/perception/              # backend별 파라미터
-datasets/manifest.yaml          # 데이터 버전과 외부 artifact 메타데이터
+
+data/                           # 데이터 실체는 전부 여기 (Git 제외, 규칙: data/README.md)
+  sessions/<날짜_시각_태그>/     #   녹화 bag + meta.json + 그 세션의 자동 라벨 dataset/
+  captures/                     #   collect_video.py / collect_frames.py 산출
+  training/<이름>/               #   여러 세션을 합치고 필터링한 학습 세트
+  exports/                      #   로컬 PC 로 내보낼 압축 파일
+
+datasets/manifest.yaml          # 데이터 목록(카탈로그). 실체가 아니라 목록만 추적한다
 models/manifest.yaml            # 모델 버전, 형식, checksum과 artifact 식별자
-test_data/perception/           # 작고 재배포 가능한 회귀 테스트 fixture
+test_data/perception/           # 작고 재배포 가능한 회귀 테스트 fixture (커밋 대상)
 ```
+
+**데이터 경로 규칙 — 한 곳에만 저장한다.** 예전에는 `collected_data/`, `~/amet_sessions`,
+세션별 `dataset/` 이 흩어져 있었다. 이제 도구들의 기본 출력은 모두 `data/` 아래이고,
+`data/README.md` 가 하위 폴더의 역할과 내보내는 방법을 설명한다. `test_data/` 는 데이터
+저장소가 아니라 **커밋되는 회귀 테스트 fixture** 라는 점만 구분한다.
+
+`generate_labels.py` / `collect_*.py` 는 실행할 때마다 `datasets/manifest.yaml` 에 한 줄을
+추가한다. 추적 파일이므로 **실행 직후 커밋**한다 — 안 하면 다음 사람의 `git pull --rebase`
+가 막힌다. 동시 수집 충돌은 `.gitattributes` 의 `merge=union` 이 흡수한다.
 
 `perception_node.py`는 센서 구독과 `/amet/perception/state` 발행을 담당하고,
 OpenCV 및 학습 모델의 세부 출력은 backend 내부에 둔다. tensor, mask, 특정

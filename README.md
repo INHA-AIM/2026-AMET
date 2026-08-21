@@ -93,13 +93,12 @@ python tools/perception/data_collection/collect_frames.py   # 개별 이미지�
 스크립트 상단의 설정 값을 수정해서 바꿀 수 있다.
 
 수집 결과물은 파일/폴더명에 수집 시각이 포함되어 여러 사람이 같은 폴더에
-저장해도 덮어쓰지 않는다. 저장 위치는 기본적으로 레포 안의 `collected_data/`
-(로봇/시뮬레이터 컨테이너에는 팀 공유 폴더 `Z:\...`가 마운트되어 있지 않기
-때문)이며, Git에는 커밋하지 않는다 (`.gitignore`의 `*.mp4`, `collected_data/`
-규칙 참고). 수집 후에는 Z: 드라이브가 마운트된 PC로 직접 옮겨서 팀과 공유한다.
+저장해도 덮어쓰지 않는다. 저장 위치는 레포 안의 `data/captures/` 이며 Git에는
+커밋하지 않는다. **데이터가 저장되는 곳은 `data/` 하나뿐이고**, 하위 폴더의 역할과
+로컬 PC로 내보내는 방법은 [`data/README.md`](data/README.md)에 정리돼 있다.
 
 ```text
-collected_data/
+data/captures/
   collected_video_YYYYMMDD_HHMMSS.mp4       # collect_video.py 실행마다 1개
   frames/
     collected_frames_YYYYMMDD_HHMMSS/       # collect_frames.py 실행마다 폴더 1개
@@ -111,8 +110,9 @@ collected_data/
 수집이 끝나면(Ctrl+C 종료 포함) `docs/perception-workflow.md`의 데이터 수집
 컨벤션에 따라 `datasets/manifest.yaml`에 수집본 메타데이터(ID, 시각, 수집자,
 Git commit, 저장 경로, FPS, 프레임 수 등)가 자동으로 기록된다. `scenario`와
-`environment` 항목은 자동으로 채울 수 없어 `TODO` 상태로 남으므로, 수집 후
-직접 채워 넣어야 한다. 두 스크립트 모두 이 등록 로직을
+`environment` 항목은 `collect_*.py` 에서는 자동으로 채울 수 없어 `TODO` 로 남으므로 직접
+채워 넣는다(세션 녹화 → `generate_labels.py` 경로는 `meta.json` 에서 자동으로 채운다).
+**이 파일은 Git 추적 대상이라 수집 직후 커밋해야** 다음 사람의 `git pull` 이 막히지 않는다. 두 스크립트 모두 이 등록 로직을
 `tools/perception/data_collection/dataset_manifest.py` 공용 모듈로 공유한다.
 
 ### 자동 라벨용 동기 수집 (S2)

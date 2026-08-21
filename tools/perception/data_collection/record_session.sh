@@ -9,7 +9,7 @@
 #   ros2 run amet_perception sim_truth_publisher   --ros-args --params-file config/sim/system.yaml
 #
 # 환경변수
-#   AMET_SESSION_ROOT   세션 저장 루트 (기본 ~/amet_sessions)
+#   AMET_SESSION_ROOT   세션 저장 루트 (기본 <레포>/data/sessions — data/README.md 참고)
 #   SCENARIO            시나리오 메모 (예: "콘 6개 예선배치, 시계방향 1랩")
 #   NOTES               자유 메모
 #   TAG                 세션 폴더명에 덧붙일 짧은 태그 (예: brightness_1.0)
@@ -17,7 +17,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-ROOT="${AMET_SESSION_ROOT:-$HOME/amet_sessions}"
+# 데이터 실체는 레포 안 data/ 로 모은다(.gitignore 제외 대상). 규칙은 data/README.md.
+ROOT="${AMET_SESSION_ROOT:-$REPO_ROOT/data/sessions}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 STAMP="${STAMP}${TAG:+_${TAG}}"
 SESSION="${ROOT}/${STAMP}"
