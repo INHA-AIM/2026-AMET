@@ -3,8 +3,13 @@
     # 기본: 세션마다 뒤쪽 20% 를 val 로
     python3 tools/perception/dataset/split_dataset.py --name cones_v1
 
-    # 세션 하나를 통째로 val 로
-    python3 tools/perception/dataset/split_dataset.py --name cones_v1 --holdout-session 20260821_124002_brightness_2.0
+    # 세션을 통째로 val 로 (여러 번 지정하면 여러 세션)
+    python3 tools/perception/dataset/split_dataset.py --name cones_v3 \
+        --holdout-session 20260821_124002_brightness_2.0
+
+    # 정지 세션은 5프레임에 1장만 쓴다 (아래 "정지 세션" 참고)
+    python3 tools/perception/dataset/split_dataset.py --name cones_v3 \
+        --subsample 20260822_193459_start_line_light=5
 
     # 비율만 바꿔 통계 확인 (아무것도 쓰지 않는다)
     python3 tools/perception/dataset/split_dataset.py --name cones_v1 --val-fraction 0.3 --dry-run
@@ -26,6 +31,19 @@
 그래서 **연속 시간 블록**으로 자른다. 파일명 끝의 프레임 번호가 녹화 순서이므로 세션별로
 정렬한 뒤 뒤쪽 일정 비율을 통째로 val 로 뺀다. 경계에서 train 마지막 프레임과 val 첫
 프레임이 인접하는 문제는 ``--gap`` 프레임을 버려서 없앤다(기본 15 = 1초).
+
+정지 세션은 솎아낸다
+--------------------
+``--subsample <세션>=<N>`` 은 그 세션에서 N 프레임마다 1장만 남긴다. **차가 정지한 세션**을
+위한 것이다. 위 표는 *주행 중* 수치인데, 정지 상태면 인접 프레임 차이가 그보다 훨씬 작아
+사실상 같은 사진 수천 장이 된다. 예로 ``20260822_193459_start_line_light`` 는 1511 프레임
+전부가 출발선 정지 뷰이면서 **전체 신호등 박스의 46%** 를 차지한다. 그대로 넣으면 모델이
+"그 각도의 신호등"에 과적합되고, val 에 들어가면 점수가 그 한 장면으로 채워진다.
+
+솎아내기는 train/val **양쪽에 똑같이** 적용된다. 라벨을 지우지 않고 목록에서 빼기만 하므로
+N 을 바꿔 다시 돌리면 원래대로 돌아온다.
+
+적정 N 은 추측하지 말고 그 세션의 프레임 간 평균 절대차를 재서 위 표와 비교해 정한다.
 
 한계
 ----
@@ -91,15 +109,62 @@ def split_tail(groups, val_fraction, gap):
 
 
 def split_holdout(groups, holdout, gap):
-    """세션 하나를 통째로 val 로 뺀다. ``gap`` 은 쓰이지 않는다(세션 간 시간이 떨어져 있다)."""
-    if holdout not in groups:
+    """지정한 세션들을 통째로 val 로 뺀다.
+
+    Args:
+        holdout: 세션명 하나 또는 여러 개.
+        gap: 쓰이지 않는다 — 세션 간에는 시간이 떨어져 있어 경계 중복이 없다.
+
+    세션마다 성격이 다르면(치우침 주행, 출발선 정지 등) 무엇을 빼든 train 이나 val 한쪽이
+    그 시나리오를 통째로 잃는다. 그래서 여러 개를 받는다.
+    """
+    wanted = [holdout] if isinstance(holdout, str) else list(holdout)
+    missing = [h for h in wanted if h not in groups]
+    if missing:
         raise SystemExit(
-            f"세션 '{holdout}' 이 없다. 있는 세션:\n  " + "\n  ".join(groups)
+            f"세션 {', '.join(repr(m) for m in missing)} 이 없다. 있는 세션:\n  "
+            + "\n  ".join(groups)
         )
+    if len(set(wanted)) == len(groups):
+        raise SystemExit("모든 세션을 val 로 뺄 수는 없다. train 이 비게 된다.")
+    chosen = set(wanted)
     train, val = [], []
     for session, stems in groups.items():
-        (val if session == holdout else train).extend(stems)
+        (val if session in chosen else train).extend(stems)
     return train, val, []
+
+
+def parse_subsample(specs):
+    """``["세션=5", ...]`` -> ``{"세션": 5}``."""
+    out = {}
+    for spec in specs or []:
+        session, sep, n = spec.rpartition("=")
+        if not sep or not n.isdigit() or int(n) < 1:
+            raise SystemExit(f"--subsample 형식은 '<세션>=<N>' 이고 N >= 1 이다: {spec!r}")
+        out[session] = int(n)
+    return out
+
+
+def subsample_groups(groups, strides):
+    """``strides`` 에 지정된 세션만 N 프레임마다 1장으로 솎는다.
+
+    Returns:
+        ``(솎은 groups, {세션: (원래 수, 남은 수)})``
+    """
+    unknown = [s for s in strides if s not in groups]
+    if unknown:
+        raise SystemExit(
+            f"--subsample 의 세션 {', '.join(repr(u) for u in unknown)} 이 없다. "
+            "있는 세션:\n  " + "\n  ".join(groups)
+        )
+    out, report = {}, {}
+    for session, stems in groups.items():
+        n = strides.get(session, 1)
+        kept = stems[::n]
+        out[session] = kept
+        if n > 1:
+            report[session] = (len(stems), len(kept))
+    return out, report
 
 
 def count_boxes(labels_dir, stems, num_classes):
@@ -158,8 +223,13 @@ def main(argv=None):
                     help="data/training/<name> (기본 cones_v1)")
     ap.add_argument("--val-fraction", type=float, default=0.2,
                     help="세션마다 뒤쪽 몇 %%를 val 로 (기본 0.2)")
-    ap.add_argument("--holdout-session", default=None,
-                    help="이 세션을 통째로 val 로. 지정하면 --val-fraction 무시")
+    ap.add_argument("--holdout-session", action="append", default=None,
+                    metavar="SESSION",
+                    help="이 세션을 통째로 val 로. 여러 번 지정 가능. "
+                         "지정하면 --val-fraction 무시")
+    ap.add_argument("--subsample", action="append", default=None,
+                    metavar="SESSION=N",
+                    help="그 세션은 N 프레임마다 1장만 쓴다 (정지 세션용). 여러 번 지정 가능")
     ap.add_argument("--gap", type=int, default=DEFAULT_GAP,
                     help=f"train/val 경계에서 버릴 프레임 수 (기본 {DEFAULT_GAP} = 1초)")
     ap.add_argument("--dry-run", action="store_true", help="통계만 출력, 파일 쓰지 않음")
@@ -176,9 +246,13 @@ def main(argv=None):
         raise SystemExit(f"{images} 에 jpg 가 없다.")
 
     groups = group_by_session(stems)
+
+    groups, thinned = subsample_groups(groups, parse_subsample(args.subsample))
+    kept_stems = sum(len(v) for v in groups.values())
+
     if args.holdout_session:
         train, val, dropped = split_holdout(groups, args.holdout_session, args.gap)
-        mode = f"holdout session={args.holdout_session}"
+        mode = "holdout session=" + ",".join(args.holdout_session)
     else:
         if not 0.0 < args.val_fraction < 1.0:
             raise SystemExit("--val-fraction 은 0 과 1 사이여야 한다.")
@@ -193,7 +267,9 @@ def main(argv=None):
         s = set(session_stems)
         print(f"{session:38s} {len(session_stems):6d} "
               f"{len(s & set(train)):6d} {len(s & set(val)):6d}")
-    print(f"{'합계':38s} {len(stems):6d} {len(train):6d} {len(val):6d}")
+    print(f"{'합계':38s} {kept_stems:6d} {len(train):6d} {len(val):6d}")
+    for session, (before, after) in thinned.items():
+        print(f"  솎아냄 {session}: {before} -> {after} ({after / before:.0%})")
     if dropped:
         print(f"{'경계 버림':38s} {len(dropped):6d}")
 
@@ -240,8 +316,10 @@ def main(argv=None):
         "val_fraction": None if args.holdout_session else args.val_fraction,
         "holdout_session": args.holdout_session,
         "gap": args.gap,
-        "counts": {"total": len(stems), "train": len(train),
-                   "val": len(val), "dropped_boundary": len(dropped)},
+        "subsample": parse_subsample(args.subsample),
+        "counts": {"total_on_disk": len(stems), "after_subsample": kept_stems,
+                   "train": len(train), "val": len(val),
+                   "dropped_boundary": len(dropped)},
         "sessions": {s: len(v) for s, v in groups.items()},
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

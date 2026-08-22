@@ -8,8 +8,10 @@ from split_dataset import (
     check_class_balance,
     group_by_session,
     parse_stem,
+    parse_subsample,
     split_holdout,
     split_tail,
+    subsample_groups,
 )
 
 
@@ -84,6 +86,60 @@ class SplitHoldoutTest(unittest.TestCase):
     def test_unknown_session_exits(self):
         with self.assertRaises(SystemExit):
             split_holdout({"a": stems("a", 3)}, "nope", gap=0)
+
+    def test_multiple_sessions_to_val(self):
+        """세션마다 성격이 달라 하나만 빼면 시나리오가 통째로 사라진다."""
+        groups = {"a": stems("a", 10), "b": stems("b", 5), "c": stems("c", 3)}
+        train, val, _ = split_holdout(groups, ["b", "c"], gap=0)
+        self.assertEqual(val, stems("b", 5) + stems("c", 3))
+        self.assertEqual(train, stems("a", 10))
+
+    def test_reports_every_missing_session_at_once(self):
+        with self.assertRaises(SystemExit) as cm:
+            split_holdout({"a": stems("a", 3)}, ["nope", "also_nope"], gap=0)
+        self.assertIn("nope", str(cm.exception))
+        self.assertIn("also_nope", str(cm.exception))
+
+    def test_refuses_to_empty_train(self):
+        with self.assertRaises(SystemExit):
+            split_holdout({"a": stems("a", 3), "b": stems("b", 3)}, ["a", "b"], gap=0)
+
+
+class SubsampleTest(unittest.TestCase):
+    """정지 세션이 근접 중복으로 학습·평가를 지배하는 것을 막는다."""
+
+    def test_keeps_every_nth_frame_in_order(self):
+        groups = {"still": stems("still", 10)}
+        out, report = subsample_groups(groups, {"still": 5})
+        self.assertEqual(out["still"], ["still_000001", "still_000006"])
+        self.assertEqual(report, {"still": (10, 2)})
+
+    def test_untouched_sessions_pass_through(self):
+        groups = {"a": stems("a", 4), "still": stems("still", 4)}
+        out, report = subsample_groups(groups, {"still": 2})
+        self.assertEqual(out["a"], stems("a", 4))
+        self.assertNotIn("a", report, "솎지 않은 세션은 보고에 넣지 않는다")
+
+    def test_stride_one_is_identity(self):
+        groups = {"a": stems("a", 3)}
+        out, report = subsample_groups(groups, {"a": 1})
+        self.assertEqual(out, groups)
+        self.assertEqual(report, {}, "1 은 솎은 게 아니므로 보고하지 않는다")
+
+    def test_unknown_session_exits(self):
+        with self.assertRaises(SystemExit):
+            subsample_groups({"a": stems("a", 3)}, {"typo": 5})
+
+    def test_parses_session_names_containing_equals(self):
+        self.assertEqual(parse_subsample(["a=b=5"]), {"a=b": 5})
+
+    def test_rejects_bad_spec(self):
+        for bad in ["nosep", "a=0", "a=-1", "a=x", "a="]:
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                parse_subsample([bad])
+
+    def test_none_is_empty(self):
+        self.assertEqual(parse_subsample(None), {})
 
 
 class ClassBalanceTest(unittest.TestCase):
