@@ -13,6 +13,9 @@ TEST(ObstacleTracker, ConfirmsRepeatedDetectionAndKeepsId)
   ObstacleTracker tracker(0.3, 3, 1.0, 0.22);
   EXPECT_TRUE(tracker.Update({Point2D{1.0, 0.0}}, 0.0).empty());
   EXPECT_EQ(tracker.track_count(), 1U);
+  ASSERT_EQ(tracker.DebugTracks().size(), 1U);
+  EXPECT_FALSE(tracker.DebugTracks().front().confirmed);
+  EXPECT_EQ(tracker.DebugTracks().front().hit_count, 1);
   EXPECT_TRUE(tracker.Update({Point2D{1.05, 0.0}}, 0.1).empty());
   const auto output = tracker.Update({Point2D{1.08, 0.0}}, 0.2);
   ASSERT_EQ(output.size(), 1U);

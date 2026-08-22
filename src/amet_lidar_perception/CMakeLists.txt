@@ -7,9 +7,12 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(amet_msgs REQUIRED)
+find_package(builtin_interfaces REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(visualization_msgs REQUIRED)
 
 add_library(amet_lidar_core STATIC
   src/geometry.cpp
@@ -25,7 +28,16 @@ target_include_directories(amet_lidar_core PUBLIC
 add_executable(lidar_obstacle_node src/lidar_obstacle_node.cpp)
 target_compile_features(lidar_obstacle_node PUBLIC cxx_std_17)
 target_link_libraries(lidar_obstacle_node amet_lidar_core)
-ament_target_dependencies(lidar_obstacle_node amet_msgs rclcpp sensor_msgs std_msgs)
+ament_target_dependencies(
+  lidar_obstacle_node
+  amet_msgs
+  builtin_interfaces
+  geometry_msgs
+  rclcpp
+  sensor_msgs
+  std_msgs
+  visualization_msgs
+)
 
 install(TARGETS amet_lidar_core lidar_obstacle_node
   ARCHIVE DESTINATION lib

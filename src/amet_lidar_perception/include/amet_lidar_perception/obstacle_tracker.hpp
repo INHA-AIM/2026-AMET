@@ -26,6 +26,7 @@ public:
     const std::vector<Point2D> & detections, double current_stamp_sec);
 
   std::size_t track_count() const noexcept {return tracks_.size();}
+  std::vector<TrackDebugState> DebugTracks() const;
 
 private:
   struct Track

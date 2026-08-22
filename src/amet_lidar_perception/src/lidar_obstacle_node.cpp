@@ -2,6 +2,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -11,8 +12,12 @@
 #include "amet_lidar_perception/obstacle_tracker.hpp"
 #include "amet_msgs/msg/obstacle.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
+#include "builtin_interfaces/msg/time.hpp"
+#include "geometry_msgs/msg/point.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
+#include "visualization_msgs/msg/marker.hpp"
+#include "visualization_msgs/msg/marker_array.hpp"
 
 namespace amet_lidar_perception
 {
@@ -25,6 +30,9 @@ public:
   {
     const auto scan_topic = declare_parameter<std::string>("scan_topic", "/scan");
     const auto output_topic = declare_parameter<std::string>("output_topic", "/obstacles");
+    publish_debug_markers_ = declare_parameter<bool>("publish_debug_markers", true);
+    const auto debug_topic = declare_parameter<std::string>(
+      "debug_markers_topic", "/lidar/debug_markers");
     range_threshold_ = declare_parameter<double>("range_threshold", 0.10);
     min_valid_range_ = declare_parameter<double>("min_valid_range", 0.10);
     max_valid_range_ = declare_parameter<double>("max_valid_range", 5.00);
@@ -44,13 +52,17 @@ public:
       association_distance_, confirm_hit_count_, miss_timeout_sec_, obstacle_radius_);
     publisher_ = create_publisher<amet_msgs::msg::ObstacleArray>(
       output_topic, rclcpp::QoS(rclcpp::KeepLast(10)).reliable());
+    if (publish_debug_markers_) {
+      debug_publisher_ = create_publisher<visualization_msgs::msg::MarkerArray>(debug_topic, 10);
+    }
     subscription_ = create_subscription<sensor_msgs::msg::LaserScan>(
       scan_topic, rclcpp::SensorDataQoS(),
       std::bind(&LidarObstacleNode::OnScan, this, std::placeholders::_1));
 
     RCLCPP_INFO(
-      get_logger(), "lidar cone detector ready: scan=%s output=%s frame=base_link",
-      scan_topic.c_str(), output_topic.c_str());
+      get_logger(), "lidar obstacle detector ready: scan=%s output=%s debug=%s frame=base_link",
+      scan_topic.c_str(), output_topic.c_str(),
+      publish_debug_markers_ ? debug_topic.c_str() : "disabled");
   }
 
 private:
@@ -111,6 +123,9 @@ private:
     const double stamp_sec = static_cast<double>(scan->header.stamp.sec) +
       static_cast<double>(scan->header.stamp.nanosec) * 1e-9;
     const auto tracked = tracker_->Update(detections, stamp_sec);
+    if (publish_debug_markers_) {
+      PublishDebugMarkers(scan->header.stamp, clusters, candidates, detections);
+    }
     amet_msgs::msg::ObstacleArray output;
     output.header.stamp = scan->header.stamp;
     output.header.frame_id = "base_link";
@@ -127,6 +142,142 @@ private:
     publisher_->publish(output);
   }
 
+  visualization_msgs::msg::Marker BaseMarker(
+    const builtin_interfaces::msg::Time & stamp, const std::string & marker_namespace,
+    int id, int type) const
+  {
+    visualization_msgs::msg::Marker marker;
+    marker.header.stamp = stamp;
+    marker.header.frame_id = "base_link";
+    marker.ns = marker_namespace;
+    marker.id = id;
+    marker.type = type;
+    marker.action = visualization_msgs::msg::Marker::ADD;
+    marker.pose.orientation.w = 1.0;
+    return marker;
+  }
+
+  void PublishDebugMarkers(
+    const builtin_interfaces::msg::Time & stamp,
+    const std::vector<std::vector<Point2D>> & clusters,
+    const std::vector<std::vector<Point2D>> & candidates,
+    const std::vector<Point2D> & detections)
+  {
+    visualization_msgs::msg::MarkerArray message;
+    auto clear = BaseMarker(stamp, "clear", 0, visualization_msgs::msg::Marker::POINTS);
+    clear.action = visualization_msgs::msg::Marker::DELETEALL;
+    message.markers.push_back(clear);
+
+    int marker_id = 0;
+    for (const auto & cluster : clusters) {
+      auto marker = BaseMarker(
+        stamp, "01_all_clusters", marker_id++, visualization_msgs::msg::Marker::POINTS);
+      marker.scale.x = 0.025;
+      marker.scale.y = 0.025;
+      marker.color.r = 0.15F;
+      marker.color.g = 0.55F;
+      marker.color.b = 1.0F;
+      marker.color.a = 0.75F;
+      for (const auto & point : cluster) {
+        geometry_msgs::msg::Point visual_point;
+        visual_point.x = point.x;
+        visual_point.y = point.y;
+        visual_point.z = 0.02;
+        marker.points.push_back(visual_point);
+      }
+      message.markers.push_back(std::move(marker));
+    }
+
+    marker_id = 0;
+    for (const auto & candidate : candidates) {
+      auto points = BaseMarker(
+        stamp, "02_width_pass", marker_id, visualization_msgs::msg::Marker::POINTS);
+      points.scale.x = 0.045;
+      points.scale.y = 0.045;
+      points.color.r = 1.0F;
+      points.color.g = 0.8F;
+      points.color.b = 0.0F;
+      points.color.a = 1.0F;
+      Point2D mean;
+      for (const auto & point : candidate) {
+        geometry_msgs::msg::Point visual_point;
+        visual_point.x = point.x;
+        visual_point.y = point.y;
+        visual_point.z = 0.04;
+        points.points.push_back(visual_point);
+        mean.x += point.x;
+        mean.y += point.y;
+      }
+      mean.x /= static_cast<double>(candidate.size());
+      mean.y /= static_cast<double>(candidate.size());
+      message.markers.push_back(std::move(points));
+
+      auto label = BaseMarker(
+        stamp, "03_cluster_width", marker_id, visualization_msgs::msg::Marker::TEXT_VIEW_FACING);
+      label.pose.position.x = mean.x;
+      label.pose.position.y = mean.y;
+      label.pose.position.z = 0.15;
+      label.scale.z = 0.10;
+      label.color.r = 1.0F;
+      label.color.g = 0.8F;
+      label.color.a = 1.0F;
+      std::ostringstream width;
+      width.precision(2);
+      width << std::fixed << "w=" << ClusterWidth(candidate) << "m";
+      label.text = width.str();
+      message.markers.push_back(std::move(label));
+      ++marker_id;
+    }
+
+    marker_id = 0;
+    for (const auto & detection : detections) {
+      auto marker = BaseMarker(
+        stamp, "04_estimated_centers", marker_id++, visualization_msgs::msg::Marker::SPHERE);
+      marker.pose.position.x = detection.x;
+      marker.pose.position.y = detection.y;
+      marker.pose.position.z = 0.06;
+      marker.scale.x = 0.08;
+      marker.scale.y = 0.08;
+      marker.scale.z = 0.08;
+      marker.color.r = 1.0F;
+      marker.color.g = 0.35F;
+      marker.color.a = 1.0F;
+      message.markers.push_back(std::move(marker));
+    }
+
+    for (const auto & track : tracker_->DebugTracks()) {
+      auto area = BaseMarker(
+        stamp, "05_track_safety_area", track.id, visualization_msgs::msg::Marker::CYLINDER);
+      area.pose.position.x = track.position.x;
+      area.pose.position.y = track.position.y;
+      area.pose.position.z = 0.01;
+      area.scale.x = obstacle_radius_ * 2.0;
+      area.scale.y = obstacle_radius_ * 2.0;
+      area.scale.z = 0.02;
+      area.color.r = 1.0F;
+      area.color.g = track.confirmed ? 0.05F : 0.75F;
+      area.color.b = 0.0F;
+      area.color.a = track.confirmed ? 0.35F : 0.20F;
+      message.markers.push_back(std::move(area));
+
+      auto label = BaseMarker(
+        stamp, "06_track_labels", track.id, visualization_msgs::msg::Marker::TEXT_VIEW_FACING);
+      label.pose.position.x = track.position.x;
+      label.pose.position.y = track.position.y;
+      label.pose.position.z = 0.22;
+      label.scale.z = 0.12;
+      label.color.r = 1.0F;
+      label.color.g = 1.0F;
+      label.color.b = 1.0F;
+      label.color.a = 1.0F;
+      label.text = "id=" + std::to_string(track.id) + " hit=" +
+        std::to_string(track.hit_count) + " miss=" + std::to_string(track.miss_count) +
+        (track.confirmed ? " CONFIRMED" : " pending");
+      message.markers.push_back(std::move(label));
+    }
+    debug_publisher_->publish(message);
+  }
+
   double range_threshold_{0.10};
   double min_valid_range_{0.10};
   double max_valid_range_{5.00};
@@ -140,9 +291,11 @@ private:
   double lidar_x_offset_{0.0};
   double lidar_y_offset_{0.0};
   double lidar_yaw_offset_{0.0};
+  bool publish_debug_markers_{true};
   std::unique_ptr<ObstacleTracker> tracker_;
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr subscription_;
   rclcpp::Publisher<amet_msgs::msg::ObstacleArray>::SharedPtr publisher_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr debug_publisher_;
 };
 
 }  // namespace amet_lidar_perception

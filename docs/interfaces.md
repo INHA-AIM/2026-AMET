@@ -23,6 +23,12 @@ The source scan uses sensor-data/best-effort QoS.
 - `confidence` is the confirmation hit ratio clamped to 0.0--1.0.
 - `radius` includes the physical cone radius and the planning safety margin.
 
+When `publish_debug_markers` is true, `/lidar/debug_markers` publishes
+`visualization_msgs/msg/MarkerArray` for RViz tuning. Blue points are all range clusters,
+yellow points passed the width filter, orange spheres are estimated object centres, translucent
+yellow/red circles are pending/confirmed safety areas, and text shows width, ID, hit and miss counts.
+This is a diagnostic topic, not a planning contract, and can be disabled on the vehicle.
+
 ## Internal contract
 
 `/amet/perception/state` uses `amet_msgs/msg/PerceptionState`. The v0 message

@@ -24,6 +24,17 @@ ObstacleTracker::ObstacleTracker(
   }
 }
 
+std::vector<TrackDebugState> ObstacleTracker::DebugTracks() const
+{
+  std::vector<TrackDebugState> output;
+  output.reserve(tracks_.size());
+  for (const auto & track : tracks_) {
+    output.push_back(TrackDebugState{
+      track.id, track.position, track.hit_count, track.miss_count, track.confirmed});
+  }
+  return output;
+}
+
 void ObstacleTracker::ResetForTimeJump(double current_stamp_sec)
 {
   tracks_.clear();

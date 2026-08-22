@@ -42,6 +42,8 @@ lidar_obstacle_detector:
   ros__parameters:
     scan_topic: /scan_filtered
     output_topic: /obstacles
+    publish_debug_markers: true
+    debug_markers_topic: /lidar/debug_markers
     range_threshold: 0.10
     min_valid_range: 0.10
     max_valid_range: 5.00

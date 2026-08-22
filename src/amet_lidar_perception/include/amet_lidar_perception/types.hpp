@@ -21,6 +21,15 @@ struct TrackedObstacle
   double confidence{0.0};
 };
 
+struct TrackDebugState
+{
+  int32_t id{0};
+  Point2D position;
+  int hit_count{0};
+  int miss_count{0};
+  bool confirmed{false};
+};
+
 }  // namespace amet_lidar_perception
 
 #endif  // AMET_LIDAR_PERCEPTION__TYPES_HPP_
