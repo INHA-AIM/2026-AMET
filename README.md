@@ -108,7 +108,7 @@ data/captures/
 ```
 
 수집이 끝나면(Ctrl+C 종료 포함) `docs/perception-workflow.md`의 데이터 수집
-컨벤션에 따라 `datasets/manifest.yaml`에 수집본 메타데이터(ID, 시각, 수집자,
+컨벤션에 따라 `data/manifest.yaml`에 수집본 메타데이터(ID, 시각, 수집자,
 Git commit, 저장 경로, FPS, 프레임 수 등)가 자동으로 기록된다. `scenario`와
 `environment` 항목은 `collect_*.py` 에서는 자동으로 채울 수 없어 `TODO` 로 남으므로 직접
 채워 넣는다(세션 녹화 → `generate_labels.py` 경로는 `meta.json` 에서 자동으로 채운다).

@@ -85,7 +85,7 @@ ros2 bag record /camera/image_raw/compressed /joint_states /odom /scan_filtered
   같이 남기고, **핵심 토픽이 없으면 녹화를 거부**한다. 우리는 여기에 하나 더 얹었다:
   카메라 각도가 안 맞으면(`camera_pose_hold/locked` 가 false) 수집 거부.
 - [`scripts/run_session.sh`](https://github.com/ahnsh03/2026-HMAAC/blob/main/scripts/run_session.sh) — 세션마다 `meta.json` 에 git SHA·설정·
-  호스트명을 자동 기록한다. 우리 `datasets/manifest.yaml` 은 `scenario`/`environment` 가 6건
+  호스트명을 자동 기록한다. 우리 `data/manifest.yaml` 은 `scenario`/`environment` 가 6건
   전부 `TODO` 인데, 이렇게 하면 사람이 안 적어도 남는다.
 - [`scripts/topic_rates.sh`](https://github.com/ahnsh03/2026-HMAAC/blob/main/scripts/topic_rates.sh) — 녹화 전에 각 토픽 Hz 를 찍어본다.
 

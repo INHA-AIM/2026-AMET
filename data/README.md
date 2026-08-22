@@ -1,37 +1,51 @@
-# data/ — 데이터 실체는 전부 여기
+# data/ — 데이터는 전부 여기
 
-`2026-AMET` 안에서 **데이터가 저장되는 곳은 이 폴더뿐**이다. 예전에는 `collected_data/`,
-`~/amet_sessions`, 세션별 `dataset/` 이 흩어져 있어서 "내 데이터가 어디 갔지"가 반복됐다.
-도구들의 기본 출력 경로를 여기로 모았다.
+`2026-AMET` 안에서 **데이터와 관련된 것은 이 폴더 하나**다. 예전에는 `collected_data/`,
+`~/amet_sessions`, `datasets/`, `test_data/` 가 흩어져 있어서 "내 데이터가 어디 갔지"와
+"`data` 랑 `datasets` 랑 `test_data` 는 뭐가 다르지"가 반복됐다. 2026-08-22 에 하나로 모았다.
 
-## 하위 폴더
+## 구조
 
-| 경로 | 무엇이 들어오나 | 만드는 도구 |
+| 경로 | 무엇이 들어오나 | Git |
 |---|---|---|
-| `data/sessions/<날짜_시각_태그>/` | 녹화 원본 `bag/`, `meta.json`, `topics.txt`, 그리고 그 세션의 자동 라벨 `dataset/` | [`record_session.sh`](../tools/perception/data_collection/record_session.sh) → [`generate_labels.py`](../tools/perception/dataset/generate_labels.py) |
-| `data/captures/` | 영상(`*.mp4`)과 프레임 캡처 | [`collect_video.py`](../tools/perception/data_collection/collect_video.py), [`collect_frames.py`](../tools/perception/data_collection/collect_frames.py) |
-| `data/training/<이름>/` | 여러 세션을 합치고 필터링한 **학습용 세트** | [`filter_labels.py`](../tools/perception/dataset/filter_labels.py) |
-| `data/exports/` | 로컬 PC 로 내보낼 압축 파일 | 사람이 `tar` 로 만든다 |
+| `data/manifest.yaml` | **목록(장부)** — 어떤 수집본·라벨셋이 있고 어느 커밋·조건으로 만들었나 | **추적** |
+| `data/README.md` | 이 규칙 | **추적** |
+| `data/fixtures/` | 코드 테스트용 **작은 입력** (프레임 몇 장, 잘라낸 bag 조각 수준) | **추적** |
+| `data/sessions/<날짜_시각_태그>/` | 녹화 원본 `bag/`, `meta.json`, `topics.txt`, 그 세션의 자동 라벨 `dataset/` | 제외 |
+| `data/captures/` | 영상(`*.mp4`)과 프레임 캡처 | 제외 |
+| `data/training/<이름>/` | 여러 세션을 합치고 필터링한 **학습 세트** | 제외 |
+| `data/exports/` | 로컬 PC 로 내보낼 압축 파일 | 제외 |
 
-세션 안에 `bag` 과 `dataset` 을 같이 두는 이유: 라벨이 어느 bag·어느 코드에서 나왔는지
-붙어 있어야 재현이 된다. 학습용으로 **합친** 세트만 `data/training/` 으로 뺀다.
+만드는 도구는 각각 [`record_session.sh`](../tools/perception/data_collection/record_session.sh) →
+[`generate_labels.py`](../tools/perception/dataset/generate_labels.py) →
+[`filter_labels.py`](../tools/perception/dataset/filter_labels.py) 이고,
+`captures/` 는 [`collect_video.py`](../tools/perception/data_collection/collect_video.py) /
+[`collect_frames.py`](../tools/perception/data_collection/collect_frames.py) 가 채운다.
 
-## Git 에 올라가는 것 / 안 올라가는 것
+세션 안에 `bag` 과 `dataset` 을 같이 두는 이유: 라벨이 어느 bag·어느 코드에서 나왔는지 붙어
+있어야 재현이 된다. 학습용으로 **합친** 세트만 `data/training/` 으로 뺀다.
 
-`.gitignore` 가 `data/**` 를 제외하고 이 README 만 추적한다. **데이터 파일은 절대 커밋하지
-않는다.** 대신 목록(카탈로그)만 추적한다.
+### 세 가지를 구분한다
 
-| 파일 | 역할 |
-|---|---|
-| `datasets/manifest.yaml` | 어떤 수집본·라벨셋이 있고, 어느 커밋·조건으로 만들었는지 |
-| `models/manifest.yaml` | 모델 버전·형식·checksum |
+- **실체** (`sessions/`, `captures/`, `training/`, `exports/`) — 크고 재생성 가능하다. Git 에 넣지 않는다.
+- **목록** (`manifest.yaml`) — 작고 사람이 읽는다. 이것만 추적해서 "무엇이 있는지"를 공유한다.
+- **fixture** (`fixtures/`) — 테스트가 읽는 작은 입력. 데이터 저장소가 아니다. 수집본을 여기 넣지 않는다.
 
-경로는 항상 **레포 상대경로**(`data/sessions/...`)로 기록한다. 절대경로로 남기면 사람마다
-홈 디렉터리가 달라 목록이 쓸모없어진다.
+`.gitignore` 는 `data/**` 를 제외하고 위 세 갈래 중 추적 대상만 되살린다. 그래서 **새 폴더를
+만들면 기본이 "제외"** 다 — 데이터가 실수로 커밋되는 방향으로는 틀리지 않는다.
 
-### 라벨/수집을 돌렸으면 매니페스트를 바로 커밋한다
+모델 산출물은 데이터가 아니라 `models/` 에 두고 같은 패턴을 쓴다(`models/manifest.yaml` 만 추적).
 
-`generate_labels.py` 와 `collect_*.py` 는 실행할 때마다 `datasets/manifest.yaml` 에 한 줄을
+> **왜 `data/full/` 같은 하위 경계를 두지 않았나** (2026-08-22 검토)
+> "제외 대상을 한 폴더 아래로 모으면 ignore 규칙이 한 줄"이라는 장점은 있다. 하지만 그러려면
+> `data/sessions/...` 같은 경로가 전부 한 단계 깊어진다 — 코드·문서 71곳, 매니페스트에 기록된
+> 경로 28건, 팀원 로컬 스크립트와 이미 내려받은 tar 의 압축 해제 경로까지 바뀐다. 대회
+> 직전(08-25~27)에 그 비용을 낼 이유가 없어서, **최상위만 합치고 하위 경로는 그대로** 뒀다.
+> 대회 후에 정리하고 싶으면 10분이면 되는 작업이다.
+
+## 라벨/수집을 돌렸으면 매니페스트를 바로 커밋한다
+
+`generate_labels.py` 와 `collect_*.py` 는 실행할 때마다 `data/manifest.yaml` 에 한 줄을
 추가한다. 이 파일은 **Git 추적 대상**이라, 커밋하지 않고 두면 다음 사람이
 
 ```
@@ -41,10 +55,12 @@ error: cannot pull with rebase: You have unstaged changes.
 로 막힌다. 그래서 실행 직후:
 
 ```bash
-git add datasets/manifest.yaml && git commit -m "data: 수집본 등록" && git push
+git add data/manifest.yaml && git commit -m "data: 수집본 등록" && git push
 ```
 
 두 사람이 동시에 수집해도 `.gitattributes` 의 `merge=union` 이 양쪽 항목을 모두 살린다.
+경로는 항상 **레포 상대경로**(`data/sessions/...`)로 기록한다 — 절대경로로 남기면 사람마다
+홈 디렉터리가 달라 목록이 쓸모없어진다.
 
 ## 저장 위치 바꾸기
 
@@ -54,8 +70,8 @@ git add datasets/manifest.yaml && git commit -m "data: 수집본 등록" && git 
 AMET_SESSION_ROOT=/mnt/big/sessions ./tools/perception/data_collection/record_session.sh
 ```
 
-기본값은 `<레포>/data/sessions` 다. 예전 기본값 `~/amet_sessions` 는 이 폴더로 가는
-심볼릭 링크로 남겨 뒀다 — 구버전 스크립트로 녹화해도 데이터는 여기 들어온다.
+기본값은 `<레포>/data/sessions` 다. **이 변수를 셸이나 `~/.bashrc` 에 남겨 두면 녹화가 레포
+밖으로 새어 나간다** — 실제로 두 번 그랬다. 기본값을 쓰는 게 안전하다.
 
 ## 로컬 PC 로 꺼내기
 
@@ -64,8 +80,8 @@ AMET_SESSION_ROOT=/mnt/big/sessions ./tools/perception/data_collection/record_se
 [../docs/perception-training-runbook.md](../docs/perception-training-runbook.md).
 
 ```bash
-cd data/sessions
-tar -cf ../exports/amet_labels_$(date +%Y%m%d).tar */dataset */meta.json
+cd data && tar -cf exports/amet_dataset_$(date +%Y%m%d).tar \
+  sessions/*/dataset sessions/*/meta.json training/<학습세트이름>
 ```
 
 `data/exports/` 는 `physicar_ws` 안이라 **VS Code 탐색기에 보인다** — 우클릭 → Download.
@@ -79,16 +95,19 @@ cd ~/physicar_ws && python3 -m http.server 5000   # 접속 주소 뒤에 /myapp/
 
 ## 주의
 
-- **`git clean -xdf` 를 이 레포에서 돌리면 `data/` 가 통째로 지워진다.** ignore 대상이기 때문이다.
-  대회 전에는 `data/exports/` 를 로컬에 한 번 내려두는 편이 안전하다.
+- **`git clean -xdf` 를 이 레포에서 돌리면 `data/` 의 실체가 통째로 지워진다.** ignore 대상이기
+  때문이다. 대회 전에는 `data/exports/` 를 로컬에 한 번 내려두는 편이 안전하다.
 - 컨테이너의 `/home/physicar` 는 overlay 라 재생성 시 사라질 수 있다. `physicar_ws` 는 별도
   마운트라 남는다 — 그래서 데이터를 레포 안(`physicar_ws/2026-AMET/data`)에 둔다.
+- **라벨을 만들면 학습 전에 S4 오버레이를 먼저 본다** (`overlay_labels.py`). mAP 는 train 과
+  val 이 같이 틀리면 정상으로 보인다 — 2026-08-21 에 신호등 라벨이 밀린 채 학습이 끝난 뒤에야
+  발견했다.
 - 매니페스트에 적혀 있는데 파일이 없어진 항목이 있을 수 있다. 확인:
 
 ```bash
 python3 - <<'PY'
 import yaml, pathlib
-for e in yaml.safe_load(open("datasets/manifest.yaml"))["datasets"]:
+for e in yaml.safe_load(open("data/manifest.yaml"))["datasets"]:
     p = pathlib.Path(e.get("artifact_path", ""))
     print("O" if p.exists() else "X", e["id"], p)
 PY

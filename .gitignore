@@ -10,15 +10,15 @@ __pycache__/
 .env
 .idea/
 .vscode/
-# 데이터 실체는 전부 data/ 아래에 둔다 (규칙: data/README.md). README 만 추적.
+# 데이터는 전부 data/ 아래에 둔다 (규칙: data/README.md).
+# 추적하는 것은 목록(manifest)·규칙(README)·작은 테스트 fixture 뿐이고,
+# 실체(sessions/ captures/ training/ exports/)는 전부 제외한다.
 data/**
 !data/README.md
+!data/manifest.yaml
+!data/fixtures/
+!data/fixtures/**
 models/**
 !models/README.md
 !models/manifest.yaml
-datasets/**
-!datasets/README.md
-!datasets/manifest.yaml
-test_data/**
-!test_data/README.md
 *.mp4

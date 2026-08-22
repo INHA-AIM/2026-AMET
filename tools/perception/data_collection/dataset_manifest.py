@@ -1,4 +1,4 @@
-"""수집본 메타데이터를 datasets/manifest.yaml 에 기록하는 공용 헬퍼.
+"""수집본 메타데이터를 data/manifest.yaml 에 기록하는 공용 헬퍼.
 
 데이터 **실체**는 Git 에 넣지 않고 레포 안 ``data/`` 아래에 모은다(규칙: data/README.md).
 추적하는 것은 이 매니페스트(목록)뿐이다. 경로는 항상 **레포 상대경로**로 기록한다 —
@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-MANIFEST_PATH = REPO_ROOT / "datasets" / "manifest.yaml"
+MANIFEST_PATH = REPO_ROOT / "data" / "manifest.yaml"
 
 # 데이터 실체의 단일 루트. 하위 역할은 data/README.md 에 정리돼 있다.
 DATA_ROOT = REPO_ROOT / "data"
@@ -19,6 +19,7 @@ SESSIONS_DIR = DATA_ROOT / "sessions"    # 녹화 원본(bag) + 세션별 자동
 CAPTURES_DIR = DATA_ROOT / "captures"    # collect_video.py / collect_frames.py 산출
 TRAINING_DIR = DATA_ROOT / "training"    # 학습용으로 합치고 필터링한 세트
 EXPORTS_DIR = DATA_ROOT / "exports"      # 로컬 PC 로 내보낼 압축 파일
+FIXTURES_DIR = DATA_ROOT / "fixtures"    # 커밋되는 작은 테스트 입력 (실체 아님)
 
 
 def rel_path(path):
@@ -69,10 +70,10 @@ def append_entry(entry):
         with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
             yaml.safe_dump(manifest, f, allow_unicode=True, sort_keys=False)
 
-        print(f"datasets/manifest.yaml에 수집본을 등록했습니다 (id: {entry['id']}).")
+        print(f"data/manifest.yaml에 수집본을 등록했습니다 (id: {entry['id']}).")
         # 이 파일은 Git 추적 대상이다. 커밋하지 않으면 다음 git pull --rebase 가 막힌다.
         print("  → 목록 공유를 위해 바로 커밋해 주세요: "
-              "git add datasets/manifest.yaml && git commit -m 'data: 수집본 등록' && git push")
+              "git add data/manifest.yaml && git commit -m 'data: 수집본 등록' && git push")
     except Exception as e:
         print(f"경고: manifest.yaml 등록 실패 - {e}")
-        print("수동으로 datasets/manifest.yaml에 이번 수집본을 기록해주세요.")
+        print("수동으로 data/manifest.yaml에 이번 수집본을 기록해주세요.")

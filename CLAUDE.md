@@ -181,9 +181,9 @@ PYTHONPATH=tools/perception/dataset python3 -m unittest discover -s tools/percep
   학습이 끝난 뒤에야 발견했다(그 학습의 traffic_light 지표는 무효).
 - **데이터 실체는 `data/` 한 곳에만 둔다** — `sessions/`(녹화+라벨), `captures/`(영상),
   `training/`(학습 세트), `exports/`(내보낼 압축). Git 에는 넣지 않고
-  `datasets/manifest.yaml`·`models/manifest.yaml` 에 목록만 남긴다. 규칙은
+  `data/manifest.yaml`·`models/manifest.yaml` 에 목록만 남긴다. 규칙은
   [`data/README.md`](data/README.md).
-- 라벨/수집 도구는 실행할 때마다 `datasets/manifest.yaml` 을 고친다. **추적 파일이라 바로
+- 라벨/수집 도구는 실행할 때마다 `data/manifest.yaml` 을 고친다. **추적 파일이라 바로
   커밋**해야 다음 사람의 `git pull --rebase` 가 막히지 않는다.
 
 ## 문서

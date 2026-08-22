@@ -111,7 +111,7 @@ ros2 bag info "$SESSION/bag"
 ```bash
 python3 tools/perception/dataset/generate_labels.py "$SESSION"
 python3 tools/perception/dataset/overlay_labels.py "$SESSION/dataset" --limit 20
-git add datasets/manifest.yaml && git commit -m "data: 수집본 등록" && git push
+git add data/manifest.yaml && git commit -m "data: 수집본 등록" && git push
 ```
 
 `meta.json` 확인:
