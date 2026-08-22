@@ -23,6 +23,26 @@ amet_perception:
     sensor_timeout_sec: 0.3
     placeholder_valid: false
 
+lidar_obstacle_detector:
+  ros__parameters:
+    scan_topic: /scan_filtered
+    output_topic: /obstacles
+    # 아래 값은 RPLidar C1과 실물 라바콘으로 실측하기 전의 시작값이다.
+    range_threshold: 0.10
+    min_valid_range: 0.10
+    max_valid_range: 5.00
+    cone_diameter_min: 0.10
+    cone_diameter_max: 0.40
+    physical_cone_radius: 0.12
+    obstacle_radius: 0.22
+    association_distance: 0.30
+    confirm_hit_count: 3
+    miss_timeout_sec: 1.00
+    # base_link 원점에서 라이다 원점까지의 실측 변환(m, rad)으로 교체한다.
+    lidar_x_offset: 0.00
+    lidar_y_offset: 0.00
+    lidar_yaw_offset: 0.00
+
 amet_planning:
   ros__parameters:
     input_topic: /amet/perception/state

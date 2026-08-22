@@ -40,6 +40,13 @@ def _launch_nodes(context):
             parameters=[str(config)],
         ),
         Node(
+            package="amet_lidar_perception",
+            executable="lidar_obstacle_node",
+            name="lidar_obstacle_detector",
+            output="screen",
+            parameters=[str(config)],
+        ),
+        Node(
             package="amet_control",
             executable="control_node",
             name="amet_control",

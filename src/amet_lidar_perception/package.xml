@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>amet_lidar_perception</name>
+  <version>0.1.0</version>
+  <description>C++ lidar cone detection and temporal tracking for AMET.</description>
+  <maintainer email="team@example.com">AMET Team</maintainer>
+  <license>Proprietary</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>amet_msgs</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
