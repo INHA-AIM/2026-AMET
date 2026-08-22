@@ -77,6 +77,15 @@
 오프셋 표는 [`config/world/<world_id>/collision_offsets.json`](config/world/README.md)
 (`tools/perception/dataset/extract_world_offsets.py` 가 월드 SDF 에서 생성).
 
+라벨 박스는 **collision 기준**(0.0326 × 0.08 × 0.1415)이고, 눈에 보이는 패널은 더 얇다
+(body 0.008 × 0.08 × 0.1422, pitch -10°, 램프 반지름 0.0278 이 x 로 ~0.0126 까지 돌출).
+근거리·사각에서 박스가 실제 패널보다 두꺼워질 수 있다 — 더 조이려면 `panel` 기하를 쓴다
+(`/sim_truth_publisher/traffic_lights` 에 `px 0.00751, pz 0.07206, pitch -0.1745,
+lamp_r 0.02784` 로 들어온다). 시뮬 카메라에는 렌즈 왜곡도 설정돼 있다
+(`k1=-0.045, k2=-0.0001, k3=0.001, p1=-0.0003, p2=-0.0001`, center 0.5 0.5) — 우리 투영은
+핀홀이라 화면 중앙 근처는 0.3 px 수준이지만 가장자리에서는 커진다. 둘 다 **S4 오버레이로
+화면 중앙/가장자리를 나눠 재측정한 뒤** 필요하면 모델링한다.
+
 **신호등 색(적/녹)은 `/sim/api/objects` 에 없다.** `/sim/api/traffic_lights` 의 `state` 에만
 있고, 그래서 `sim_truth_publisher` 가 `~/traffic_lights` 로 재발행하며 녹화 필수 토픽이다.
 빨간불 출발이 10초 패널티이므로 색 없는 수집은 쓸 수 없다.

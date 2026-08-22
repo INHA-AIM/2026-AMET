@@ -218,3 +218,18 @@ datasets:
     traffic_light: 967
   scenario: 여러 세션 통합 학습 세트
   environment: '필터: cone 6m, traffic_light 5m'
+- id: labels-20260822_193459_start_line_light
+  created_at: '2026-08-22T19:39:01'
+  collector: wonjung58 <wonjung3955@gmail.com>
+  git_commit: 659cafd63cfe91d9418a2eafc0afc74855106d4b
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193459_start_line_light/bag
+  artifact_path: data/sessions/20260822_193459_start_line_light/dataset
+  frame_count: 1511
+  skipped_frame_count: 4
+  max_gap_ms: 100.0
+  class_counts:
+    cone: 80
+    traffic_light: 1500
+  scenario: 출발선 정지, 신호등 정면, 적/녹 토글
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 start_line_light, 정지 상태 + 전후진 소폭
