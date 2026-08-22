@@ -80,9 +80,13 @@ AMET_SESSION_ROOT=/mnt/big/sessions ./tools/perception/data_collection/record_se
 [../docs/perception-training-runbook.md](../docs/perception-training-runbook.md).
 
 ```bash
-cd data && tar -cf exports/amet_dataset_$(date +%Y%m%d).tar \
+cd data && tar -cf exports/amet_dataset_$(date +%Y%m%d).tar --exclude='overlays' \
   sessions/*/dataset sessions/*/meta.json training/<학습세트이름>
 ```
+
+학습 세트를 여러 개 넣어도 된다 — 이미지가 세션 원본과 **하드링크**로 이어져 있어서 GNU tar
+가 두 번째부터는 링크로만 기록한다(실측: 8 세션 + 학습 세트 2개 = 501 MB, 세트 하나만 넣은
+것과 3 MB 차이). 오버레이는 재생성 가능하니 제외한다.
 
 `data/exports/` 는 `physicar_ws` 안이라 **VS Code 탐색기에 보인다** — 우클릭 → Download.
 용량이 커서 브라우저 다운로드가 끊기면 주최측 nginx 의 학생용 포트(5000)를 쓴다.

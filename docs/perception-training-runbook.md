@@ -10,20 +10,33 @@
 ## 0. 가져갈 것
 
 ```
-2026-AMET/data/exports/amet_dataset_20260822_cones_v3.tar     498 MB
+2026-AMET/data/exports/amet_dataset_20260822_v2_v3.tar     501 MB
 ```
 
 로컬 레포에서 풀면 코드스페이스와 같은 배치가 된다.
 
 ```bash
-tar -xf amet_dataset_20260822_cones_v3.tar -C 2026-AMET/data/
+tar -xf amet_dataset_20260822_v2_v3.tar -C 2026-AMET/data/
 ```
 
 | 들어 있는 것 | 무엇 |
 |---|---|
 | `sessions/*/dataset/` | 세션별 원본 자동 라벨 (**8 세션**, 이미지 9408장 + YOLO 라벨) |
 | `sessions/*/meta.json` | 월드·카메라 각도·시나리오 기록 |
-| `training/cones_v3/` | 먼 박스를 걸러낸 학습 세트 (박스 14342개: cone 11109 + light 3233) |
+| `training/cones_v3/` | 먼 박스를 걸러낸 학습 세트 — **8 세션 전부** (박스 14342개: cone 11109 + light 3233) |
+| `training/cones_v2/` | 같은 필터, **8-21 5 세션만** (박스 6799개: cone 5832 + light 967) |
+
+**`cones_v2` 와 `cones_v3` 를 둘 다 넣은 이유** — 두 변수를 분리해서 보려면 둘 다 필요하다.
+
+| 세트 | 데이터 | 라벨 | 무엇을 알 수 있나 |
+|---|---|---|---|
+| (이전 학습) `cones_v1` | 8-21 5 세션 | 신호등 **틀림** | traffic_light AP 0.60 은 무효 |
+| **`cones_v2`** | 8-21 5 세션 (동일) | **고침** | 라벨 수정만의 효과 — 이전 학습과 직접 비교된다 |
+| **`cones_v3`** | + 8-22 3 세션 | 고침 | 데이터 보강까지 더한 효과 |
+
+`cones_v2` 로 먼저 돌리면 "신호등 AP 가 진짜로 올라갔나"를 데이터 증가와 섞이지 않게 볼 수
+있다. 그 다음 `cones_v3` 로 보강 효과를 본다. 두 세트의 이미지는 같은 파일을 하드링크로
+공유하므로 tar 안에서도, 풀어놓은 뒤에도 용량이 두 배로 늘지 않는다.
 
 세션별 구성 (`cones_v3` 기준, 필터 통과분):
 
