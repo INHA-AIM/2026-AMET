@@ -10,8 +10,10 @@
 
 | 무엇 | 어디 | 상태 |
 |---|---|---|
-| 녹화 원본 + 세션별 라벨 | `data/sessions/20260821_*/` (5개) | 완료 |
-| 학습 세트 | `data/training/cones_v1/` (4164장, train 3253 / val 911) | 완료 |
+| 녹화 원본 + 세션별 라벨 | `data/sessions/` (**8 세션** 1.1 GB — 반시계 1랩 ×5, 출발선 정지+신호등, 좌/우 치우침 각 1랩) | 완료 |
+| 학습 세트 (최신) | `data/training/cones_v3/` (9408장, cone 11109 + light 3233) | 완료 |
+| 내보낼 압축 | `data/exports/amet_dataset_20260822_cones_v3.tar` (498 MB) | 완료 |
+| 학습 세트 (구) | `data/training/cones_v1/` (4164장, train 3253 / val 911) | 신호등 라벨 오류 — 폐기 |
 | 조도 스윕 val | `data/training/cones_v1/bsweep/` (911장 × 5배율) | 완료 |
 | **배포 후보 모델** | `data/exports/cones_v1_aug_hsv_ncnn_model/` | **완료** |
 
@@ -28,23 +30,26 @@
 조도를 모르므로 **`aug_hsv` 를 선택했다.** 절차와 근거는
 [`docs/perception-training-runbook.md`](docs/perception-training-runbook.md) §3·§8.
 
-> **⚠ 현재 `traffic_light` 라벨은 틀렸다 (2026-08-22 S4 검증).** 실제 신호등에서 가로 −10.4 px,
-> 세로 +13.2 px 어긋나 있다(박스 높이 median 15.4 px). 원인은 `objects.json` 의 신호등
-> `origin.z=0` 을 박스 중심으로 해석한 것 + collision/visual 불일치. **콘 라벨은 정확하다**
-> (편향 −0.9 / +0.5 px). 따라서 `traffic_light` AP 0.60 은 의미 없는 숫자다 — train·val 이
-> 같이 틀렸다. 고치는 법은 [runbook §9](docs/perception-training-runbook.md).
+> **신호등 라벨 오류는 수정됐다 (2026-08-22, 커밋 `d26f61f`).** 원인은 SDF 로 확정 — `light1`
+> 은 모델 원점이 바닥이고 collision 박스 중심이 **+0.0707 m** 위인데(콘은 오프셋 0) 중심으로
+> 가정했다. `config/world/<id>/collision_offsets.json` 으로 보정해 전 세션 재생성 완료
+> (`cones_v1` → `cones_v3`). **다만 그 전에 낸 `traffic_light` AP 0.60 은 여전히 무효다** —
+> train·val 이 같이 틀렸던 숫자다. 콘 결과와 조도 스윕 결론은 유효하다. **재학습이 필요하다.**
 
 **다음 (우선순위 순)**
 
-1. **신호등 라벨 수정** — 대회 월드 SDF 에서 `light1` 의 visual pose 를 읽어
-   `camera_projection.object_box_corners_world` 에 클래스별 pose 해석 규칙을 넣는다.
-   그 뒤 라벨 재생성 → 재학습. (runbook §9)
-2. **데이터 보강** — 우선순위와 이유는 runbook §4.1. 특히 지금 데이터에 **없는** 것 둘:
-   - 출발선 정지 자세의 신호등(red/green) — PRESTART 가 그 자세인데 false GO 가 10초다
-   - 좌·우로 치우친 라인 — 이탈선 밖 프레임이 전체 2% 뿐이라 밀렸을 때 시야가 없다
+1. **`cones_v3` 로 재학습** — 신호등 라벨이 고쳐졌고 데이터가 4164 → 9408 장으로 늘었다.
+   `aug_hsv`(`hsv_v=0.8`) 설정을 그대로 쓰고 조도 스윕으로 비교한다. **val 분할은 랩 단위
+   홀드아웃을 유지**하고, 정지 세션(`start_line_light`)은 프레임이 거의 중복이라 솎아낸다
+   (runbook §0).
+2. **신호등 색 클래스 스킴 결정** — 색(`red`/`yellow`/`green`)이 이제 bag 에 기록된다
+   (`/sim_truth_publisher/traffic_lights`). 2클래스로 나눌지, 1클래스 + crop 색 분류로 갈지
+   학습 담당이 정하면 `CLASS_MAP` 을 맞춘다. 빨간불 출발이 10초 패널티다.
 3. **Pi 실측** — 프레임 예산 66.7 ms 안에 드는지. x86 CPU 4스레드에서 end-to-end
    median 8.7 ms 였지만 ARM 값이 아니다 (08-25)
-4. ~~S4 오버레이 육안 검증~~ — 완료. 위 경고 참고
+4. **남은 데이터 보강** — 콘 재배치, 속도 변화 (runbook §4.1). 치우친 라인과 출발선 신호등은
+   2026-08-22 에 완료
+5. ~~S4 오버레이 육안 검증~~ / ~~신호등 라벨 수정~~ — 완료
 
 수집을 다시 할 때는 노드 둘을 띄우고:
 
