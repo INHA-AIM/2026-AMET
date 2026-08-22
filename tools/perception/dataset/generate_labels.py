@@ -54,10 +54,12 @@ CAMERA_TOPIC = "/camera/image_raw/compressed"
 POSE_TOPIC = "/sim_truth_publisher/vehicle_pose"
 OBJECTS_TOPIC = "/sim_truth_publisher/objects"
 JOINT_TOPIC = "/joint_states"
+WORLD_TOPIC = "/sim_truth_publisher/world"
 TILT_JOINT_NAME = "camera_tilt_joint"
 PAN_JOINT_NAME = "camera_pan_joint"
 
 REQUIRED_TOPICS = (CAMERA_TOPIC, POSE_TOPIC, OBJECTS_TOPIC, JOINT_TOPIC)
+REPO_ROOT = dataset_manifest.REPO_ROOT
 
 # sim_truth object "type" -> YOLO class id/이름. "wall"은 검출 대상이 아니라 제외한다.
 CLASS_MAP = {
@@ -104,7 +106,7 @@ def read_bag_messages(bag_path):
             "\ncheck_bag.py 로 먼저 검증하세요."
         )
 
-    out = {"camera": [], "joint": [], "pose": [], "objects": []}
+    out = {"camera": [], "joint": [], "pose": [], "objects": [], "world": []}
     while reader.has_next():
         topic, data, bag_stamp_ns = reader.read_next()
         if topic == CAMERA_TOPIC:
@@ -124,6 +126,12 @@ def read_bag_messages(bag_path):
             except (json.JSONDecodeError, AttributeError):
                 objects = []
             out["objects"].append((bag_stamp_ns, objects))
+        elif topic == WORLD_TOPIC:
+            msg = deserialize_message(data, get_message(types[topic]))
+            try:
+                out["world"].append((bag_stamp_ns, json.loads(msg.data)))
+            except (json.JSONDecodeError, AttributeError):
+                pass
 
     for key in out:
         out[key].sort(key=lambda item: item[0])
@@ -165,6 +173,36 @@ def guess_extension(msg_format):
     return "png" if "png" in fmt else "jpg"
 
 
+def load_collision_offsets(world_payload):
+    """월드별 collision 박스 중심 오프셋 표를 읽는다.
+
+    시뮬 API 의 물체 pose 는 **모델 원점**이라 박스 중심과 다를 수 있다. 콘은 오프셋 0
+    이지만 신호등은 +0.0707 m 다 — 이걸 빼먹으면 신호등 라벨이 박스 하나만큼 아래로
+    밀린다(2026-08-21 데이터에서 실제로 발생, 세로 편향 +13.2 px).
+
+    표는 ``config/world/<world_id>/collision_offsets.json`` 이고
+    ``extract_world_offsets.py`` 가 월드 SDF 에서 만든다. 없으면 보정 없이(예전 동작)
+    진행하되 경고한다.
+
+    Returns:
+        dict: ``{모델이름: (dx, dy, dz)}``. 표가 없으면 빈 dict.
+    """
+    world_id = (world_payload or {}).get("world_id")
+    if not world_id:
+        print("  경고: bag 에 world 정보가 없어 collision 오프셋 보정을 건너뛴다 "
+              "(신호등 라벨이 아래로 밀릴 수 있다).", file=sys.stderr)
+        return {}
+    path = REPO_ROOT / "config" / "world" / world_id / "collision_offsets.json"
+    if not path.exists():
+        print(f"  경고: {path.relative_to(REPO_ROOT)} 가 없어 보정을 건너뛴다. "
+              "tools/perception/dataset/extract_world_offsets.py 를 먼저 돌린다.",
+              file=sys.stderr)
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {name: tuple(entry.get("offset", (0, 0, 0)))
+            for name, entry in data.get("models", {}).items()}
+
+
 def session_context(bag_path):
     """세션 ``meta.json`` 에서 매니페스트용 scenario/environment 를 만든다.
 
@@ -202,6 +240,12 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad):
         f"  camera={len(data['camera'])} joint={len(data['joint'])} "
         f"pose={len(data['pose'])} objects={len(data['objects'])}"
     )
+
+    world_payload = data["world"][0][1] if data["world"] else None
+    offsets = load_collision_offsets(world_payload)
+    nonzero = {k: v for k, v in offsets.items() if any(v)}
+    if nonzero:
+        print("  박스 중심 보정: " + ", ".join(f"{k} {tuple(v)}" for k, v in sorted(nonzero.items())))
 
     images_dir = output_dir / "images"
     labels_dir = output_dir / "labels"
@@ -266,6 +310,8 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad):
             if pose is None or size is None:
                 continue
 
+            # 시뮬 API pose 는 모델 원점 -> 박스 중심으로 옮긴다 (신호등 +0.0707 m).
+            pose = cp.apply_center_offset(pose, offsets.get(obj.get("name")))
             bbox = cp.project_object_bbox(pose, size, vehicle_pose, pitch_down_rad)
             if bbox is None:
                 continue

@@ -70,6 +70,17 @@
 대회 월드 실측: 센터라인 **30.505 m**, 도로폭 **0.700~0.875 m(평균 0.724)**,
 콘 **0.18 × 0.18 × 0.38 m** 6개, 신호등 1개, 벽 4개.
 
+물체 pose 해석 (2026-08-22 SDF 확인) — **시뮬 API 의 pose 는 모델 원점**이고 박스 중심이
+아니다. 콘은 원점이 곧 중심(model z = 0.19 = size.z/2, collision 오프셋 0)이지만 **신호등은
+원점이 바닥이고 패널 중심이 +0.0707 m 위**다(`/sim/api/traffic_lights` 의 `panel.pz`=0.07206
+과 일치). 보정 없이 투영하면 신호등 라벨이 박스 하나만큼 아래로 밀린다 — 실제로 발생했다.
+오프셋 표는 [`config/world/<world_id>/collision_offsets.json`](config/world/README.md)
+(`tools/perception/dataset/extract_world_offsets.py` 가 월드 SDF 에서 생성).
+
+**신호등 색(적/녹)은 `/sim/api/objects` 에 없다.** `/sim/api/traffic_lights` 의 `state` 에만
+있고, 그래서 `sim_truth_publisher` 가 `~/traffic_lights` 로 재발행하며 녹화 필수 토픽이다.
+빨간불 출발이 10초 패널티이므로 색 없는 수집은 쓸 수 없다.
+
 주행 방향은 **반시계(CCW)** 다 — `route.json` waypoint 순서(shoelace 면적 +35.56 m²)와
 2026-08-21 수집 5세션 궤적(+34~36 m², yaw 누적 +330~+352°)이 모두 CCW.
 세션 `meta.json` 의 `scenario` 에 "시계방향"이라 적힌 것은 **오기**다.
@@ -151,6 +162,9 @@ PYTHONPATH=tools/perception/dataset python3 -m unittest discover -s tools/percep
 - 역할: 장원정 — 데이터 수집, 장원태 — OpenCV 차로 인지, 안승현 — 학습 기반 인지·데이터 가공.
 - `src/amet_perception/amet_perception/opencv/` 는 차로 인지 담당 영역이다.
 - 커밋 전 위 테스트를 돌린다. `main` 에 직접 커밋하는 팀 관례를 따른다.
+- **라벨을 만들면 학습 전에 S4 오버레이를 먼저 본다** (`overlay_labels.py`). mAP 는 train 과
+  val 이 **같이 틀리면 정상으로 보인다** — 2026-08-21 에 신호등 라벨이 박스 하나만큼 밀린 채
+  학습이 끝난 뒤에야 발견했다(그 학습의 traffic_light 지표는 무효).
 - **데이터 실체는 `data/` 한 곳에만 둔다** — `sessions/`(녹화+라벨), `captures/`(영상),
   `training/`(학습 세트), `exports/`(내보낼 압축). Git 에는 넣지 않고
   `datasets/manifest.yaml`·`models/manifest.yaml` 에 목록만 남긴다. 규칙은

@@ -37,6 +37,7 @@ TOPICS=(
   /camera_pose_hold/locked
   /sim_truth_publisher/vehicle_pose
   /sim_truth_publisher/objects
+  /sim_truth_publisher/traffic_lights
   /sim_truth_publisher/world
 )
 
@@ -46,6 +47,10 @@ REQUIRED=(
   /joint_states
   /sim_truth_publisher/vehicle_pose
   /sim_truth_publisher/objects
+  # 신호등 색(적/녹)은 /objects 에 없고 이 토픽에만 있다. 없이 녹화하면 신호등 색
+  # 라벨을 영원히 만들 수 없다(2026-08-21 수집분이 그랬다) — 그래서 필수로 둔다.
+  # 이 토픽이 없다고 나오면 sim_truth_publisher 를 새로 띄운다(코드가 최신인지 확인).
+  /sim_truth_publisher/traffic_lights
 )
 
 die() { echo "ERROR: $*" >&2; exit 1; }

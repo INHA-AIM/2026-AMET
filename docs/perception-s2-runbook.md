@@ -104,6 +104,16 @@ cat "$SESSION/meta.json"
 ros2 bag info "$SESSION/bag"
 ```
 
+**녹화가 끝나면 라벨을 만들고 반드시 오버레이를 먼저 본다** (S4). mAP 는 train/val 이 같이
+틀리면 정상으로 보여 육안 검증을 대체하지 못한다 — 2026-08-21 에 신호등 라벨이 밀린 채 학습이
+끝난 뒤 발견했다.
+
+```bash
+python3 tools/perception/dataset/generate_labels.py "$SESSION"
+python3 tools/perception/dataset/overlay_labels.py "$SESSION/dataset" --limit 20
+git add datasets/manifest.yaml && git commit -m "data: 수집본 등록" && git push
+```
+
 `meta.json` 확인:
 
 - [ ] `world.world_id` 가 `71e69ee938032295503bfed557fde18c`

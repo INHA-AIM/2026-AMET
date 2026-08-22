@@ -10,23 +10,34 @@
 ## 0. 가져갈 것
 
 ```
-2026-AMET/data/exports/amet_dataset_20260821.tar     217 MB
+2026-AMET/data/exports/amet_dataset_20260822.tar     217 MB
 ```
 
 로컬 레포에서 풀면 코드스페이스와 같은 배치가 된다.
 
 ```bash
-tar -xf amet_dataset_20260821.tar -C 2026-AMET/data/
+tar -xf amet_dataset_20260822.tar -C 2026-AMET/data/
 ```
 
 | 들어 있는 것 | 무엇 |
 |---|---|
 | `sessions/20260821_*/dataset/` | 세션별 원본 자동 라벨 (이미지 4164장 + YOLO 라벨) |
 | `sessions/20260821_*/meta.json` | 월드·카메라 각도·시나리오 기록 |
-| `training/cones_v1/` | 먼 박스를 걸러낸 학습 세트 (박스 6799개: cone 5832 + light 967) |
+| `training/cones_v2/` | 먼 박스를 걸러낸 학습 세트 (박스 6799개: cone 5832 + light 967) |
 
 `bag` 은 들어 있지 않다. 라벨을 다시 생성해야 하면 ROS 2 가 있는 코드스페이스에서
 [`generate_labels.py`](../tools/perception/dataset/generate_labels.py) 를 돌린다.
+
+> **2026-08-22 라벨 수정 — 이전 tar 를 받았다면 버리고 다시 받는다.** 신호등 라벨이 박스
+> 하나만큼 아래로 밀려 있었다(세로 편향 +13.2 px, 박스 높이 median 15.4 px). 원인은 투영이
+> 아니라 pose 해석이다 — 시뮬 API 의 pose 는 **모델 원점**이고 신호등은 패널 중심이 +0.0707 m
+> 위인데(SDF `<collision><pose>`), 중심으로 가정했다. 콘은 원점이 곧 중심이라 편향이 0 이었다.
+> `config/world/<id>/collision_offsets.json` 으로 보정해 5 세션 전체를 재생성했다
+> (`training/cones_v1` → `cones_v2`).
+>
+> **이전 학습의 `traffic_light` 지표는 무효다** — train/val 이 같은 방식으로 틀려서 모델이
+> "신호등 좌하단 도로 영역"을 일관되게 맞히고 점수를 받았다. **콘 결과와 조도 스윕 결론은
+> 유효하다**(박스 5832 vs 967 로 콘이 지배적이고, 증강 효과는 라벨 위치와 무관하다).
 
 **이 데이터의 성격을 먼저 알고 시작한다.**
 

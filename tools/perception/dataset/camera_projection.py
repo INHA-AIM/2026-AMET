@@ -131,6 +131,32 @@ def world_to_pixel(world_point, vehicle_pose, pitch_down_rad):
     return optical_to_pixel(optical_point)
 
 
+def apply_center_offset(pose, offset):
+    """모델 원점 기준 ``pose`` 를 collision 박스 중심 pose 로 옮긴다.
+
+    시뮬 API(``/sim/api/objects``)가 주는 pose 는 **모델 원점**이고, 라벨용 박스의 중심은
+    SDF 의 ``<collision><pose>`` 만큼 떨어져 있다. 오프셋은 모델 좌표계 기준이므로 물체
+    yaw 만큼 회전해서 더한다(roll/pitch=0 가정, 이 레포 전역 컨벤션).
+
+    Args:
+        pose: ``{"x","y","z","yaw"}``.
+        offset: ``(dx, dy, dz)`` 모델 좌표계 오프셋. ``None`` 이나 전부 0 이면 그대로 둔다.
+
+    Returns:
+        dict: 보정된 pose 사본.
+    """
+    if not offset or not any(offset):
+        return pose
+    dx, dy, dz = offset
+    yaw = pose.get("yaw", 0.0)
+    c, s = math.cos(yaw), math.sin(yaw)
+    moved = dict(pose)
+    moved["x"] = pose["x"] + dx * c - dy * s
+    moved["y"] = pose["y"] + dx * s + dy * c
+    moved["z"] = pose["z"] + dz
+    return moved
+
+
 def object_box_corners_world(pose, size):
     """물체의 3D 바운딩박스 8개 꼭짓점을 world 좌표로.
 
@@ -138,12 +164,12 @@ def object_box_corners_world(pose, size):
         pose: ``{"x","y","z","yaw"}`` — 물체 중심의 world pose.
             (``sim_truth_publisher`` 가 재발행하는 값 그대로. 콘은 ``current`` 를
             우선한다 — 밀렸을 수 있으므로 프레임마다 다시 읽어야 한다.)
-        size: ``{"x","y","z"}`` — 물체의 전체 크기(폭/깊이/높이). ``pose`` 가 그
-            중심이라고 가정한다 (콘 실측: ``current.z == size.z / 2`` 로 확인됨).
-            **주의**: 이 가정이 물체 종류마다 다를 수 있다 — 확인된 예로 콘은
-            중심 기준이 맞지만, 신호등처럼 스폰 origin 이 바닥에 가까운 모델도
-            있었다(``config/world/<id>/objects.json`` 실측 비교). 틀어진 경우
-            S4(오버레이 육안 검증)에서 발견해 이 가정을 조정해야 한다.
+        size: ``{"x","y","z"}`` — 물체의 전체 크기(폭/깊이/높이). ``pose`` 는 박스의
+            **중심**이어야 한다. 시뮬 API 가 주는 pose 는 모델 원점이라 종류마다
+            중심과 다를 수 있으므로, 호출 전에 :func:`apply_center_offset` 으로
+            옮긴다 — 콘은 오프셋 0 이지만 **신호등은 +0.0707 m** 다(2026-08-22 SDF
+            확인, ``config/world/<id>/collision_offsets.json``). 이 보정을 빼먹으면
+            신호등 라벨이 박스 하나만큼 아래로 밀린다(실제로 발생했다).
     """
     hx, hy, hz = size["x"] / 2.0, size["y"] / 2.0, size["z"] / 2.0
     ox, oy, oz, yaw = pose["x"], pose["y"], pose["z"], pose["yaw"]

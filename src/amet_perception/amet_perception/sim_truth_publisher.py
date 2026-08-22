@@ -61,6 +61,7 @@ class SimTruthPublisher(Node):
         self.declare_parameter("sim_api_base", "http://localhost/sim/api")
         self.declare_parameter("vehicle_rate_hz", 20.0)
         self.declare_parameter("objects_rate_hz", 5.0)
+        self.declare_parameter("traffic_lights_rate_hz", 5.0)
         self.declare_parameter("request_timeout_sec", 0.5)
         self.declare_parameter("frame_id", "map")
         self.declare_parameter("warn_period_sec", 5.0)
@@ -74,6 +75,7 @@ class SimTruthPublisher(Node):
 
         self.pub_pose = self.create_publisher(PoseStamped, "~/vehicle_pose", 10)
         self.pub_objects = self.create_publisher(String, "~/objects", 5)
+        self.pub_lights = self.create_publisher(String, "~/traffic_lights", 5)
         self.pub_world = self.create_publisher(String, "~/world", LATCHED_QOS)
 
         self._stop = threading.Event()
@@ -87,10 +89,12 @@ class SimTruthPublisher(Node):
         self._stats = {
             "vehicle": {"ok": 0, "fail": 0, "last_latency": 0.0},
             "objects": {"ok": 0, "fail": 0, "last_latency": 0.0},
+            "lights": {"ok": 0, "fail": 0, "last_latency": 0.0},
         }
         self._targets = {
             "vehicle": max(float(self.get_parameter("vehicle_rate_hz").value), 0.1),
             "objects": max(float(self.get_parameter("objects_rate_hz").value), 0.1),
+            "lights": max(float(self.get_parameter("traffic_lights_rate_hz").value), 0.1),
         }
         self._last_report = time.monotonic()
 
@@ -103,6 +107,7 @@ class SimTruthPublisher(Node):
 
         self._spawn("vehicle", "/pose", self._targets["vehicle"], self._handle_pose)
         self._spawn("objects", "/objects", self._targets["objects"], self._handle_objects)
+        self._spawn("lights", "/traffic_lights", self._targets["lights"], self._handle_lights)
 
         report_period = float(self.get_parameter("report_period_sec").value)
         if report_period > 0:
@@ -206,6 +211,23 @@ class SimTruthPublisher(Node):
         world, objects = parse_objects(payload)
         self.pub_objects.publish(String(data=json.dumps(
             {"world": world, "objects": objects}, ensure_ascii=False, separators=(",", ":")
+        )))
+
+    def _handle_lights(self, payload):
+        """신호등의 **상태(적/녹)** 와 패널 기하를 재발행한다.
+
+        ``/objects`` 에는 신호등의 pose·size 만 있고 **불이 무슨 색인지가 없다.** 빨간불
+        출발은 10초 패널티라 색을 아는 것이 핵심인데, 그 정보는 ``/sim/api/traffic_lights``
+        에만 있다(``state``: red/yellow/green). 라벨을 색까지 붙이려면 bag 에 이 토픽이
+        있어야 한다 — 2026-08-21 수집분에는 없어서 색 라벨을 만들 수 없었다.
+
+        ``panel`` 에는 모델 원점 기준 패널 중심 오프셋(``px``, ``pz``), 기울기(``pitch``),
+        램프 반지름(``lamp_r``)이 들어 있다. 라벨 박스를 모델 원점이 아니라 패널 중심에
+        맞추는 데 쓴다(``config/world/<id>/collision_offsets.json`` 과 같은 값: pz≈0.072).
+        """
+        lights = payload.get("lights", payload) if isinstance(payload, dict) else payload
+        self.pub_lights.publish(String(data=json.dumps(
+            {"lights": lights}, ensure_ascii=False, separators=(",", ":")
         )))
 
     def _report(self):
