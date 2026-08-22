@@ -447,3 +447,51 @@ print(re.search(r'<model name=\"light1\".*?</model>', w, re.S).group(0))
 
 > **다음에 라벨을 만들면 반드시 S4 를 먼저 돌린다.** 이번에는 학습까지 끝낸 뒤에야 발견했다.
 > mAP 는 train/val 이 같이 틀리면 정상으로 보인다 — 육안 검증을 대체하지 못한다.
+
+## 10. C2 vs C3 연산량 실측 (2026-08-23)
+
+"모델을 하나로 합치면(C3) 두 개(C2)보다 싸다"는 직관을 검증했다. **성립하지 않는다.**
+
+```bash
+python3 tools/perception/dataset/head_cost.py
+```
+
+| 구성 | params | GFLOPs @320 |
+|---|---:|---:|
+| Detect nc=2 (cone, light) | 2,504,580 | 1.451 |
+| Sem nc=1 (road) | 1,630,562 | 1.110 |
+| Seg nc=3 (road+cone+light) | 3,053,965 | 2.549 |
+
+| 구성 합계 | GFLOPs/frame |
+|---|---:|
+| C2 — detect 15 Hz + sem 15 Hz | 2.561 |
+| **C2 — detect 15 Hz + sem 5 Hz** | **1.821** |
+| C3 — seg 단일 | 2.549 |
+
+**둘 다 15 Hz 면 동률이다.** seg 의 mask 분기 비용(2.549 − 1.451 = **1.098**)이 sem 모델을
+통째로 돌리는 비용(**1.110**)과 같기 때문이다. 모델을 합쳐도 연산은 줄지 않는다.
+road 를 5 Hz 로 낮추면 오히려 **C2 가 29% 싸다.**
+
+**경계 품질도 예상과 반대다.**
+
+```text
+sem nc=1 → (1, 1, 40, 40)          stride 8
+seg nc=3 → proto (1, 32, 80, 80)   stride 4   ← 격자는 seg 가 2배 촘촘
+```
+
+다만 seg 의 mask 는 32개 prototype 의 선형결합(rank-32 근사)이고 sem 은 제약 없는 dense
+예측이므로 격자 해상도만으로 우열이 갈리지 않는다. **E3 에서 측정한다.**
+
+**C3 의 구조적 위험 — road 실패가 이진적이다.** seg 는 instance segmentation 이라 road mask 가
+검출 경로를 탄다: box 가 conf/NMS 를 통과해야 coefficient 가 나오고 그래야 mask 가 생긴다.
+road instance 가 떨어지면 그 프레임의 도로가 **통째로** 사라진다. sem 은 픽셀별 독립 예측이라
+열화가 점진적이다. E3 에서 **road 미검출 프레임 비율**을 함께 잰다.
+
+> **주의 — 이 숫자는 학습 그래프 기준이다.** 실제 배포는 NCNN + fuse 를 거쳐 더 낮다
+> (학습한 detect nc=2 는 §8 에서 **1.334**, 여기 yaml 빌드는 1.451). 구성 간 **비교**에는
+> 쓰되, Pi 예산 계산에는 export 한 모델의 값을 쓴다.
+
+**Pi 예산과의 연결.** 공개 벤치마크 기반 추정(§8)에서 낙관 12.4 ms/GFLOP · 비관 45.9 ms/GFLOP
+였다. 비관이 맞으면 2.55 GFLOPs 는 117 ms 로 66.7 ms 예산을 넘는다. 그 경우
+**C2 의 5 Hz road 는 선택지가 아니라 학습 road 를 쓸 수 있는 유일한 구성**이 된다.
+08-25 실차 실측이 이 분기를 결정한다.
