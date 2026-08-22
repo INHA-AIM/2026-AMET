@@ -28,14 +28,23 @@
 조도를 모르므로 **`aug_hsv` 를 선택했다.** 절차와 근거는
 [`docs/perception-training-runbook.md`](docs/perception-training-runbook.md) §3·§8.
 
+> **⚠ 현재 `traffic_light` 라벨은 틀렸다 (2026-08-22 S4 검증).** 실제 신호등에서 가로 −10.4 px,
+> 세로 +13.2 px 어긋나 있다(박스 높이 median 15.4 px). 원인은 `objects.json` 의 신호등
+> `origin.z=0` 을 박스 중심으로 해석한 것 + collision/visual 불일치. **콘 라벨은 정확하다**
+> (편향 −0.9 / +0.5 px). 따라서 `traffic_light` AP 0.60 은 의미 없는 숫자다 — train·val 이
+> 같이 틀렸다. 고치는 법은 [runbook §9](docs/perception-training-runbook.md).
+
 **다음 (우선순위 순)**
 
-1. **데이터 보강** — 우선순위와 이유는 runbook §4.1. 특히 지금 데이터에 **없는** 것 둘:
+1. **신호등 라벨 수정** — 대회 월드 SDF 에서 `light1` 의 visual pose 를 읽어
+   `camera_projection.object_box_corners_world` 에 클래스별 pose 해석 규칙을 넣는다.
+   그 뒤 라벨 재생성 → 재학습. (runbook §9)
+2. **데이터 보강** — 우선순위와 이유는 runbook §4.1. 특히 지금 데이터에 **없는** 것 둘:
    - 출발선 정지 자세의 신호등(red/green) — PRESTART 가 그 자세인데 false GO 가 10초다
    - 좌·우로 치우친 라인 — 이탈선 밖 프레임이 전체 2% 뿐이라 밀렸을 때 시야가 없다
-2. **Pi 실측** — 프레임 예산 66.7 ms 안에 드는지. x86 CPU 4스레드에서 end-to-end
+3. **Pi 실측** — 프레임 예산 66.7 ms 안에 드는지. x86 CPU 4스레드에서 end-to-end
    median 8.7 ms 였지만 ARM 값이 아니다 (08-25)
-3. **S4 오버레이 육안 검증** ([`overlay_labels.py`](tools/perception/dataset/overlay_labels.py))
+4. ~~S4 오버레이 육안 검증~~ — 완료. 위 경고 참고
 
 수집을 다시 할 때는 노드 둘을 띄우고:
 
