@@ -94,7 +94,8 @@ artifacts:
     light_recall_by_distance: {'4.8m': 0.246, '2.0m': 0.900, '1.1m_이내': 1.000}
     false_positive_rate: 0.126
   deploy:
-    artifact: data/exports/detect-cones_v9_ncnn_model
+    artifact: models/object_detection/v9_aug/best_ncnn_model   # Git 추적됨
+    pytorch: models/object_detection/v9_aug/weights/best.pt
     tar: data/exports/amet_detector_v9_20260823.tar
     size_mb: 9.2
     gflops_at_320: 1.334

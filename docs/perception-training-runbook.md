@@ -1228,15 +1228,16 @@ yolo export model=runs/v9_aug/weights/best.pt format=ncnn imgsz=320
 `amet_perception/detector_node.py` 가 `/camera/image_raw/compressed` 를 받아
 판제가 소비하는 `amet_msgs/PerceptionState` 를 채운다.
 
-```bash
-scp data/exports/amet_detector_v9_20260823.tar <차량>:/tmp/
-ssh <차량> 'mkdir -p /opt/amet && tar -xf /tmp/amet_detector_v9_20260823.tar -C /opt/amet'
+모델은 **Git 에 커밋돼 있다**(`models/object_detection/v9_aug/`). 차량에서도
+`git pull` 로 받는 것이 가장 간단하다 — 대회장에 인터넷이 없다면 미리 받아 둔다.
 
-ros2 run amet_perception detector_node --ros-args \
-  -p model_path:=/opt/amet/detect-cones_v9_ncnn_model \
-  -p fx:=261.559 -p cx:=231.820 \
-  -p publish_debug_image:=true
+```bash
+ros2 launch amet_bringup detector.launch.py profile:=vehicle \
+  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
 ```
+
+레포를 못 쓰는 상황이면 `data/exports/amet_detector_v9_20260823.tar`(9.2 MB)를
+옮겨 풀어도 된다.
 
 **시뮬에서 돌릴 때는 내참을 바꿔야 한다** — `-p fx:=201.39 -p cx:=240.0`.
 같은 픽셀이 다른 각도와 거리를 뜻한다:

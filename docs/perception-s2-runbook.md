@@ -265,14 +265,14 @@ git pull
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
 
 ros2 launch amet_bringup detector.launch.py profile:=sim \
-  model_path:=$PWD/data/exports/detect-cones_v9_ncnn_model
+  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
 ```
+
+**모델은 Git 에 들어 있다.** `git pull` 만 하면 된다 — 따로 파일을 옮길 필요 없다
+(`models/README.md` 규칙: 배포하는 소형 산출물은 커밋한다).
 
 > `profile:=sim` 이 중요하다. 시뮬 내참(`fx=201.39, cx=240`)과 실차(`fx=261.559,
 > cx=231.82`)가 달라서, 틀리면 방위와 거리가 통째로 어긋난다.
-
-모델이 레포에 없으면 먼저 받는다 — `data/exports/detect-cones_v9_ncnn_model` 은
-`.gitignore` 대상이라 `amet_detector_v9_20260823.tar`(9.2 MB)로 옮긴다.
 
 ### 6.1 무엇을 보나
 
