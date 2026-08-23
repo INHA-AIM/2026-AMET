@@ -47,7 +47,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "data_collection"))
 
-import camera_projection as cp  # noqa: E402
+import camera_projection as cp
+import label_refine  # noqa: E402
 import dataset_manifest  # noqa: E402
 
 CAMERA_TOPIC = "/camera/image_raw/compressed"
@@ -371,7 +372,7 @@ def session_context(bag_path):
 
 
 def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_ms=0.0,
-             time_source="header"):
+             time_source="header", refine_lights=True):
     bag_path = Path(bag_path)
     session_name = bag_path.parent.name if bag_path.name == "bag" else bag_path.name
 
@@ -383,6 +384,7 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
     )
 
     world_payload = data["world"][0][1] if data["world"] else None
+    refine_stats = {}
     offsets = load_collision_offsets(world_payload)
     world_id = (world_payload or {}).get("world_id", "")
     visual = load_visual_geometry(world_id)
@@ -464,6 +466,7 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
             skipped_decode += 1
             continue
         height, width = decoded.shape[:2]
+        frame_hsv = None      # 신호등 정제에 쓴다. 프레임당 한 번만 변환한다.
 
         labels = []
         for obj in objects:
@@ -489,6 +492,16 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
             bbox = cp.project_object_bbox(pose, size, vehicle_pose, pitch_down_rad)
             if bbox is None:
                 continue
+
+            # 신호등만 보이는 픽셀로 다듬는다. 투영 잔차와 기하 모델의 한계를 동시에
+            # 흡수한다(label_refine 모듈 주석에 실험 근거). 실패하면 투영 박스를 쓴다.
+            if refine_lights and class_id == 1:
+                if frame_hsv is None:
+                    frame_hsv = cv2.cvtColor(decoded, cv2.COLOR_BGR2HSV)
+                refined, why = label_refine.refine_bbox(decoded, bbox, hsv=frame_hsv)
+                refine_stats[why] = refine_stats.get(why, 0) + 1
+                if refined is not None:
+                    bbox = refined
             bbox = cp.clip_bbox_to_image(bbox, image_width=width, image_height=height)
             if bbox is None:
                 continue
@@ -514,6 +527,12 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
         print(f"건너뜀 (이미지 디코딩 실패): {skipped_decode}")
     for name, count in class_counts.items():
         print(f"  {name}: {count}개 박스")
+    if refine_stats:
+        total = sum(refine_stats.values())
+        ok = refine_stats.get("ok", 0)
+        detail = ", ".join(f"{k} {v}" for k, v in sorted(refine_stats.items()) if k != "ok")
+        print(f"  신호등 박스 색 정제: {ok}/{total} ({ok / total:.1%})"
+              + (f"   실패 {detail}" if detail else ""))
     print(f"\n저장 위치: {output_dir}")
 
     scenario, environment = session_context(bag_path)
@@ -541,6 +560,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bag", help="세션 디렉터리(내부에 bag/ 포함) 또는 bag 디렉터리 자체")
     parser.add_argument("--output", help="출력 디렉터리 (기본: bag 상위 디렉터리/dataset)")
+    parser.add_argument(
+        "--no-refine-lights", action="store_true",
+        help="신호등 박스를 보이는 픽셀로 다듬지 않는다(투영 박스 그대로). 비교용",
+    )
     parser.add_argument(
         "--time-source", choices=("header", "bag"), default="header",
         help="header: 각 토픽의 header.stamp(시뮬 시계)로 맞춘다(기본, 정확). "
@@ -572,7 +595,7 @@ def main():
     generate(bag_path, output_dir, args.max_gap_ms,
              math.radians(args.pan_warn_tolerance_deg),
              args.pose_lag_ms if args.pose_lag_ms == "auto" else float(args.pose_lag_ms),
-             args.time_source)
+             args.time_source, not args.no_refine_lights)
 
 
 if __name__ == "__main__":
