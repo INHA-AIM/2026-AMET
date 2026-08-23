@@ -21,6 +21,27 @@ target_include_directories(amet_planning_core PUBLIC
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
 )
 
+add_executable(
+  collision_check_node
+  src/collision_check_node.cpp
+)
+
+target_compile_features(
+  collision_check_node
+  PUBLIC cxx_std_17
+)
+
+target_link_libraries(
+  collision_check_node
+  amet_planning_core
+)
+
+ament_target_dependencies(
+  collision_check_node
+  amet_msgs
+  rclcpp
+)
+
 # main.cpp가 만들어진 이후 활성화
 # add_executable(planning_node src/main.cpp)
 # target_compile_features(planning_node PUBLIC cxx_std_17)
@@ -35,6 +56,11 @@ target_include_directories(amet_planning_core PUBLIC
 install(
   TARGETS amet_planning_core
   ARCHIVE DESTINATION lib
+)
+
+install(
+  TARGETS collision_check_node
+  DESTINATION lib/${PROJECT_NAME}
 )
 
 # planning_node 생성 이후 활성화
