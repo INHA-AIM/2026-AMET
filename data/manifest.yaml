@@ -1856,10 +1856,11 @@ datasets:
   scenario: 여러 세션 통합 학습 세트
   environment: '필터: cone 6m, traffic_light 2m'
 - id: road-labels-20260821_123251_brightness_0.2
-  created_at: '2026-08-24T05:55:58'
+  created_at: '2026-08-24T06:45:30'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
-  source: route projection + geometry-constrained paint masks
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
   source_bag: data/sessions/20260821_123251_brightness_0.2/bag
   artifact_path: data/sessions/20260821_123251_brightness_0.2/dataset/road_layers
   frame_count: 984
@@ -1879,21 +1880,22 @@ datasets:
     crop_violating_frames: 0
     layer_invariant_failures: 0
     visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 1338
+    visible_boundary_error_samples: 1346
     crop_top_candidate_px: 72
     overlay_count: 50
     nonzero_pixels:
-      road_full: 83831096
-      center_marking_yellow: 2658666
-      outer_boundary_white: 8812326
-      ignore: 7115178
+      road_full: 83059899
+      center_marking_yellow: 2507571
+      outer_boundary_white: 8606364
+      ignore: 8061869
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260821_123430_brightness_0.6
-  created_at: '2026-08-24T05:56:25'
+  created_at: '2026-08-24T06:45:49'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
-  source: route projection + geometry-constrained paint masks
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
   source_bag: data/sessions/20260821_123430_brightness_0.6/bag
   artifact_path: data/sessions/20260821_123430_brightness_0.6/dataset/road_layers
   frame_count: 913
@@ -1917,17 +1919,18 @@ datasets:
     crop_top_candidate_px: 72
     overlay_count: 50
     nonzero_pixels:
-      road_full: 75915789
-      center_marking_yellow: 2349526
-      outer_boundary_white: 8571064
-      ignore: 5830252
+      road_full: 75195138
+      center_marking_yellow: 2219806
+      outer_boundary_white: 8342638
+      ignore: 6717778
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260821_123702_brightness_1.0
-  created_at: '2026-08-24T05:56:50'
+  created_at: '2026-08-24T06:46:07'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
-  source: route projection + geometry-constrained paint masks
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
   source_bag: data/sessions/20260821_123702_brightness_1.0/bag
   artifact_path: data/sessions/20260821_123702_brightness_1.0/dataset/road_layers
   frame_count: 828
@@ -1951,17 +1954,18 @@ datasets:
     crop_top_candidate_px: 72
     overlay_count: 50
     nonzero_pixels:
-      road_full: 72256075
-      center_marking_yellow: 2206863
-      outer_boundary_white: 7249125
-      ignore: 11480046
+      road_full: 71631712
+      center_marking_yellow: 2080683
+      outer_boundary_white: 7044950
+      ignore: 12285761
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260821_123828_brightness_1.5
-  created_at: '2026-08-24T05:57:14'
+  created_at: '2026-08-24T06:46:25'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
-  source: route projection + geometry-constrained paint masks
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
   source_bag: data/sessions/20260821_123828_brightness_1.5/bag
   artifact_path: data/sessions/20260821_123828_brightness_1.5/dataset/road_layers
   frame_count: 830
@@ -1981,21 +1985,22 @@ datasets:
     crop_violating_frames: 0
     layer_invariant_failures: 0
     visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 1102
+    visible_boundary_error_samples: 1096
     crop_top_candidate_px: 72
     overlay_count: 50
     nonzero_pixels:
-      road_full: 71573888
-      center_marking_yellow: 2237064
-      outer_boundary_white: 7554846
-      ignore: 5290513
+      road_full: 70987784
+      center_marking_yellow: 2128321
+      outer_boundary_white: 7377614
+      ignore: 6112760
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260821_124002_brightness_2.0
-  created_at: '2026-08-24T05:57:33'
+  created_at: '2026-08-24T06:46:39'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
-  source: route projection + geometry-constrained paint masks
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
   source_bag: data/sessions/20260821_124002_brightness_2.0/bag
   artifact_path: data/sessions/20260821_124002_brightness_2.0/dataset/road_layers
   frame_count: 626
@@ -2015,21 +2020,22 @@ datasets:
     crop_violating_frames: 0
     layer_invariant_failures: 0
     visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 762
+    visible_boundary_error_samples: 758
     crop_top_candidate_px: 72
     overlay_count: 50
     nonzero_pixels:
-      road_full: 50889122
-      center_marking_yellow: 1652669
-      outer_boundary_white: 5396557
-      ignore: 3334343
+      road_full: 50442008
+      center_marking_yellow: 1562069
+      outer_boundary_white: 5240718
+      ignore: 3900559
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260822_193459_start_line_light
-  created_at: '2026-08-24T05:58:14'
+  created_at: '2026-08-24T06:47:09'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
-  source: route projection + geometry-constrained paint masks
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
   source_bag: data/sessions/20260822_193459_start_line_light/bag
   artifact_path: data/sessions/20260822_193459_start_line_light/dataset/road_layers
   frame_count: 1510
@@ -2049,21 +2055,22 @@ datasets:
     crop_violating_frames: 0
     layer_invariant_failures: 0
     visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 3464
+    visible_boundary_error_samples: 3432
     crop_top_candidate_px: 72
     overlay_count: 50
     nonzero_pixels:
-      road_full: 132075979
-      center_marking_yellow: 4217370
-      outer_boundary_white: 12907700
-      ignore: 4596309
+      road_full: 131886873
+      center_marking_yellow: 4176801
+      outer_boundary_white: 12639856
+      ignore: 6188125
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260822_193918_offset_left
-  created_at: '2026-08-24T05:59:12'
+  created_at: '2026-08-24T06:47:51'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
-  source: route projection + geometry-constrained paint masks
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
   source_bag: data/sessions/20260822_193918_offset_left/bag
   artifact_path: data/sessions/20260822_193918_offset_left/dataset/road_layers
   frame_count: 1992
@@ -2083,21 +2090,22 @@ datasets:
     crop_violating_frames: 0
     layer_invariant_failures: 0
     visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 2224
+    visible_boundary_error_samples: 2212
     crop_top_candidate_px: 72
     overlay_count: 50
     nonzero_pixels:
-      road_full: 162764089
-      center_marking_yellow: 4621703
-      outer_boundary_white: 22912934
-      ignore: 13498664
+      road_full: 161103243
+      center_marking_yellow: 4316253
+      outer_boundary_white: 22251888
+      ignore: 15854883
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260822_194257_offset_right
-  created_at: '2026-08-24T06:00:03'
+  created_at: '2026-08-24T06:48:29'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
-  source: route projection + geometry-constrained paint masks
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
   source_bag: data/sessions/20260822_194257_offset_right/bag
   artifact_path: data/sessions/20260822_194257_offset_right/dataset/road_layers
   frame_count: 1739
@@ -2117,32 +2125,32 @@ datasets:
     crop_violating_frames: 0
     layer_invariant_failures: 0
     visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 1222
+    visible_boundary_error_samples: 1220
     crop_top_candidate_px: 72
     overlay_count: 50
     nonzero_pixels:
-      road_full: 112195469
-      center_marking_yellow: 1954098
-      outer_boundary_white: 26220460
-      ignore: 9899912
+      road_full: 110932888
+      center_marking_yellow: 1714227
+      outer_boundary_white: 25598773
+      ignore: 11420834
     time_source: header
     pose_lag_ms: 0.0
 - id: road_binary_v1
-  created_at: '2026-08-24T06:00:46'
+  created_at: '2026-08-24T06:49:18'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: 459275e5d756a033b15e53345494f13537c5e215
+  git_commit: bd327f96674f981d33e21a6ded1f68721f006441
   source: canonical road layers compiled for YOLO26 semantic
   artifact_path: data/training/road_binary_v1
   frame_count: 4232
   class_counts:
     train:
-      0: 124760563
-      1: 207140053
-      255: 12731704
+      0: 125158333
+      1: 204248135
+      255: 15225852
     val:
-      0: 123427259
-      1: 109319532
-      255: 7652569
+      0: 123691789
+      1: 107513060
+      255: 9194511
   split:
     train:
     - 20260821_123251_brightness_0.2

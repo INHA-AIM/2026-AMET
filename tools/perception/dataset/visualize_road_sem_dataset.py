@@ -34,17 +34,20 @@ def selected_images(directory: Path, limit: int, include_stems: set[str] | None 
 
 
 def overlay(frame: np.ndarray, road: np.ndarray, ignore: np.ndarray, label: str) -> np.ndarray:
+    valid_road = (road > 0) & (ignore == 0)
     colour = np.zeros_like(frame)
-    colour[road > 0] = (45, 175, 55)
+    colour[valid_road] = (45, 175, 55)
     colour[ignore > 0] = (220, 30, 220)
     active = np.any(colour != 0, axis=2)
     output = frame.copy()
     output[active] = cv2.addWeighted(frame, 0.42, colour, 0.58, 0)[active]
 
+    valid_mask = valid_road.astype(np.uint8) * 255
     boundary = cv2.subtract(
-        (road > 0).astype(np.uint8) * 255,
-        cv2.erode((road > 0).astype(np.uint8) * 255, np.ones((3, 3), np.uint8)),
+        valid_mask,
+        cv2.erode(valid_mask, np.ones((3, 3), np.uint8)),
     )
+    boundary[cv2.dilate((ignore > 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0] = 0
     output[boundary > 0] = (255, 255, 255)
     cv2.putText(
         output,
