@@ -3,15 +3,34 @@ amet_detector:
     # 시뮬 카메라 내참. model.sdf 의 horizontal_fov=1.7453, 480x360 에서 유도.
     # **실차와 다르다** — 같은 픽셀이 다른 각도·거리를 뜻하므로 프로파일을 꼭 맞춘다.
     fx: 201.39
+    fy: 201.39
     cx: 240.0
+    cy: 180.0
     use_sim_time: true
     imgsz: 320
     conf: 0.35
-    # 12 px 미만 박스는 학습 검증도 안 되는 크기다(runbook 15.2). 판단에 쓰지 않는다.
-    min_box_px: 12.0
-    latency_log_period_sec: 5.0
+
+    # 지면 가정 거리에 쓴다. camera_position_for_pitch(15deg) 의 z 와 같다.
+    camera_height_m: 0.1382
+    tilt_down_deg: 15.0
+
+    # 클래스마다 실제 높이가 달라 같은 픽셀이 다른 거리다(s2-runbook 6.5).
+    #   12 px -> cone 6.4 m,  traffic_light 2.4 m
+    #    6 px -> cone 12.8 m, traffic_light 4.75 m
+    # 학습 거리 한계(filter_labels)에 맞춘다.
+    min_box_px_cone: 12.0
+    min_box_px_light: 6.0
+
     # 신호등 색 판정. 시뮬 램프는 S≈254 로 극단적이고 잔디(S≈64,V≈119)를 배제해야 한다.
     # 2026-08-23 스윕: (40,70)에서는 잔디가 이겨 판정의 절반이 YELLOW 였다.
     lamp_min_saturation: 150
     lamp_min_value: 150
     traffic_confirm_frames: 3
+
+    latency_log_period_sec: 5.0
+
+    # NCNN 스레드 수. 0 이면 NCNN 기본값(머신 코어 수 기반).
+    # **가용 코어보다 많으면 오히려 느려진다** — 20코어 머신을 4코어로 제한해 재보니
+    # 스레드 10 에서 66 ms, 스레드 4 에서 7.3 ms 였다(9배).
+    # Pi 5 는 4 코어다. 판제·제어와 나눠 쓰려면 2~3 으로 낮추는 것을 검토한다.
+    ncnn_threads: 4

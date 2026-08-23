@@ -26,6 +26,7 @@
 """
 
 import json
+import math
 import time
 
 import numpy as np
@@ -55,7 +56,20 @@ class DetectorNode(Node):
         self._conf = float(p("conf", 0.35).value)
         self._fx = float(p("fx", 261.559).value)
         self._cx = float(p("cx", 231.820).value)
-        self._min_box_px = float(p("min_box_px", 12.0).value)
+        self._fy = float(p("fy", self._fx).value)
+        self._cy = float(p("cy", 180.0).value)
+        # 지면 가정 거리에 필요하다. 틸트는 /joint_states 가 정답이지만, 이 노드는
+        # camera_pose_hold 가 자세를 잡아 둔다는 전제로 설정값을 쓴다.
+        self._camera_height_m = float(p("camera_height_m", 0.1382).value)
+        self._pitch_down_rad = math.radians(float(p("tilt_down_deg", 15.0).value))
+        # 클래스마다 실제 높이가 달라 **같은 픽셀이 전혀 다른 거리**다(s2-runbook 6.5).
+        # d = fx*H/h 로 12 px 은 cone 6.4 m 이지만 traffic_light 는 2.4 m 다 —
+        # 공통 임계를 쓰면 신호등이 2.4 m 밖에서 검출돼도 버려진다.
+        # 값은 filter_labels 의 학습 거리 한계에 맞춘다.
+        self._min_box_px = {
+            CLASS_CONE: float(p("min_box_px_cone", 12.0).value),      # 6.4 m
+            CLASS_LIGHT: float(p("min_box_px_light", 6.0).value),     # 4.75 m
+        }
         # 신호등 색 판정 임계. **시뮬 기준값**이라 실차에서 반드시 다시 잡는다
         # (traffic_light_color 모듈 주석 참고).
         self._lamp_sat = int(p("lamp_min_saturation", tlc.LED_MIN_SATURATION).value)
@@ -69,6 +83,22 @@ class DetectorNode(Node):
                 "model_path 파라미터가 필요하다. NCNN 디렉터리 이름은 '_ncnn_model' 로 "
                 "끝나야 ultralytics 가 형식을 알아본다."
             )
+        # NCNN 스레드 수를 **로드 전에** 정해야 한다. 로드 후에 바꾸면 conv 층이
+        # "opt.num_threads changed, convolution gemm will use load-time value" 를 내고
+        # 무시한다. ultralytics 는 이 옵션을 노출하지 않으므로 Net 생성을 감싼다.
+        #
+        # 왜 중요한가: NCNN 기본값은 머신의 코어 수에서 나오는데, **가용 코어보다 많으면
+        # 오히려 느려진다.** 2026-08-24 실측(20코어 머신, taskset 으로 4코어 제한):
+        #
+        #     스레드 10 (기본) / 코어 4  ->  66 ms
+        #     스레드  4       / 코어 4  ->   7.3 ms      9배
+        #
+        # Pi 5 는 4 코어라 기본값이 맞을 수 있지만, 판제·제어가 같이 도는 상황에서는
+        # 검출기를 2~3 스레드로 낮춰 여유를 주는 편이 나을 수 있다. 그래서 파라미터다.
+        threads = int(p("ncnn_threads", 0).value)
+        if threads > 0:
+            self._set_ncnn_threads(threads)
+
         # import 를 여기서 하는 이유: ultralytics 로드가 수 초 걸려서, 파라미터가 틀렸을 때
         # 기다리지 않고 바로 실패하는 편이 낫다.
         from ultralytics import YOLO
@@ -76,6 +106,12 @@ class DetectorNode(Node):
         self.get_logger().info(f"모델 로드 중: {self._model_path}")
         self._model = YOLO(self._model_path, task="detect")
         self.get_logger().info("모델 로드 완료")
+        # 첫 추론이 11.5 초 걸린다(시뮬 실측). 도전 1 회에 그 공백은 치명적이므로
+        # 구독을 시작하기 전에 더미 프레임으로 미리 돌려 둔다.
+        warm = time.perf_counter()
+        self._model.predict(np.zeros((360, 480, 3), np.uint8),
+                            imgsz=self._imgsz, verbose=False)
+        self.get_logger().info(f"워밍업 완료 ({time.perf_counter() - warm:.1f}초)")
 
         self._pub = self.create_publisher(PerceptionState, "/amet/perception/state", 10)
         self._pub_latency = self.create_publisher(String, "~/latency", 5)
@@ -87,22 +123,72 @@ class DetectorNode(Node):
         self._times = []
         self._last_log = time.monotonic()
         self._dropped = 0
+        self._received = 0
         self._busy = False
+
+    def _set_ncnn_threads(self, count):
+        """``ncnn.Net`` 이 만들어질 때 ``opt.num_threads`` 를 강제한다.
+
+        ultralytics 가 ``pyncnn.Net()`` 을 기본 옵션으로 만들고 바로 로드하므로,
+        생성자를 감싸는 것이 로드 전에 개입할 수 있는 유일한 지점이다.
+        """
+        try:
+            import ncnn
+        except ImportError:
+            self.get_logger().warning("ncnn 이 없어 스레드 수를 설정하지 못한다")
+            return
+        if getattr(ncnn.Net, "_amet_wrapped", False):
+            return
+        base = ncnn.Net
+
+        class _Net(base):
+            _amet_wrapped = True
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.opt.num_threads = count
+
+        ncnn.Net = _Net
+        self.get_logger().info(f"NCNN 스레드 {count} 로 고정")
 
     # ── 기하 ────────────────────────────────────────────────
     def _bearing_rad(self, u_center):
         """픽셀 가로 위치 -> 방위각. 광학 +x 가 차량 -y 이므로 부호를 뒤집는다."""
         return -np.arctan2(u_center - self._cx, self._fx)
 
-    def _range_m(self, box_height_px, real_height_m):
-        """박스 높이 -> 거리. 핀홀 근사이고 **LiDAR 보다 부정확하다.**"""
+    def _range_from_height(self, box_height_px, real_height_m):
+        """박스 **높이**로 거리를 낸다. 근거리에서 체계적으로 짧게 나온다.
+
+        3D 박스의 앞아래 꼭짓점이 근거리에서 크게 아래로 투영돼 박스가 실제보다
+        높아지기 때문이다. 비교용으로만 남긴다 — 기본은 :meth:`_range_from_ground`.
+        """
         if box_height_px <= 1.0:
             return float("inf")
         return self._fx * real_height_m / box_height_px
 
+    def _range_from_ground(self, box_bottom_px):
+        """박스 **아랫변이 지면에 닿는다**고 보고 거리를 낸다.
+
+        시뮬 실측(s2-runbook 6.3)에서 박스 높이 방식보다 **3.5 배 정확했다**
+        (거리 오차 중앙값 0.84 m -> 0.24 m). 콘도 신호등도 바닥에 서 있으므로
+        아랫변은 지면 접촉선이고, 그건 카메라 높이·틸트만으로 거리가 나온다.
+
+        광선이 지면과 만나지 않으면(지평선 위) ``inf``.
+        """
+        # 광학 좌표에서 아래쪽 광선의 기울기. v 가 클수록(아래쪽) 가깝다.
+        dy = (box_bottom_px - self._cy) / self._fy
+        pitch = self._pitch_down_rad
+        # base 좌표에서 광선 방향: 앞으로 cos(pitch)-dy*sin(pitch), 아래로 sin+dy*cos
+        down = math.sin(pitch) + dy * math.cos(pitch)
+        forward = math.cos(pitch) - dy * math.sin(pitch)
+        if down <= 1e-6 or forward <= 0.0:
+            return float("inf")
+        return float(self._camera_height_m * forward / down)
+
     # ── 콜백 ────────────────────────────────────────────────
     def _on_image(self, msg):
         # 추론이 프레임 주기보다 길면 큐가 쌓여 지연이 누적된다. 겹치면 버린다.
+        self._received += 1
         if self._busy:
             self._dropped += 1
             return
@@ -136,9 +222,9 @@ class DetectorNode(Node):
         for cls, conf, box in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist(),
                                   result.boxes.xyxy.tolist()):
             height = box[3] - box[1]
-            if height < self._min_box_px:
-                continue
             cls = int(cls)
+            if height < self._min_box_px.get(cls, 12.0):
+                continue
             if cls == CLASS_CONE and (best_cone is None or height > best_cone[0]):
                 best_cone = (height, conf, box)
             elif cls == CLASS_LIGHT and (best_light is None or height > best_light[0]):
@@ -148,7 +234,9 @@ class DetectorNode(Node):
             height, conf, box = best_cone
             state.cone_detected = True
             state.cone_bearing_rad = float(self._bearing_rad((box[0] + box[2]) / 2.0))
-            state.cone_range_m = float(self._range_m(height, CONE_HEIGHT_M))
+            ground = self._range_from_ground(box[3])
+            state.cone_range_m = float(ground if math.isfinite(ground)
+                                       else self._range_from_height(height, CONE_HEIGHT_M))
             state.cone_confidence = float(conf)
 
         if best_light is not None:
@@ -202,9 +290,16 @@ class DetectorNode(Node):
         a = np.array(self._times)
         self._times = []
         self._last_log = now
+        elapsed = max(now - (self._last_log - self._log_period), 1e-6)
         summary = {
             "n": int(len(a)),
-            "dropped": int(self._dropped),
+            # 실제로 처리한 비율이 유일하게 믿을 수 있는 지표다. sensor_data QoS 는
+            # 콜백이 막힌 동안 **미들웨어가 조용히 버려서** dropped 가 0 으로 나온다
+            # (시뮬 실측: 627 프레임 중 65 개만 처리했는데 dropped 0).
+            "processed_fps": round(len(a) / elapsed, 2),
+            "camera_fps": 15.0,
+            "keep_ratio": round(len(a) / max(self._received, 1), 3),
+            "dropped_in_callback": int(self._dropped),
             "decode_ms": round(float(np.median(a[:, 0])), 2),
             "infer_ms": round(float(np.median(a[:, 1])), 2),
             "post_ms": round(float(np.median(a[:, 2])), 2),
@@ -212,13 +307,14 @@ class DetectorNode(Node):
             "total_ms_p95": round(float(np.percentile(a[:, 3], 95)), 2),
             "budget_ms": 66.7,
         }
-        self._dropped = 0
+        self._dropped = self._received = 0
         self._pub_latency.publish(String(data=json.dumps(summary)))
-        over = summary["total_ms_median"] > 66.7
+        over = summary["processed_fps"] < 14.0
         log = self.get_logger().warning if over else self.get_logger().info
-        log(f"지연 중앙값 {summary['total_ms_median']:.1f} ms "
-            f"(추론 {summary['infer_ms']:.1f}) p95 {summary['total_ms_p95']:.1f} "
-            f"/ 예산 66.7 ms" + ("  ← 초과" if over else ""))
+        log(f"처리 {summary['processed_fps']:.1f} fps / 카메라 15 fps "
+            f"(유지율 {summary['keep_ratio']:.0%})  지연 중앙값 "
+            f"{summary['total_ms_median']:.1f} ms (추론 {summary['infer_ms']:.1f})"
+            + ("  ← 프레임을 못 따라간다" if over else ""))
 
 
 def main(args=None):
