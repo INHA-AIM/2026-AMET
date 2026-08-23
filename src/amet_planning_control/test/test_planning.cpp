@@ -12,15 +12,17 @@ TEST(Planning, ChoosesCenterPathWhenItIsSafe)
   const auto r = PlanLocalPath(StraightReference(), {}, PlanningParameters{});
   ASSERT_TRUE(r.valid()); EXPECT_DOUBLE_EQ(r.selected_lateral_offset_m, 0.0);
 }
-TEST(Planning, RejectsEveryPathWhenObstacleCoversLattice)
+TEST(Planning, SelectsMinimumCostPathWhenObstacleCoversLattice)
 {
   const Obstacle2D o{0U, 0.5, 0.0, 1.0};
   const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
-  EXPECT_FALSE(r.valid()); EXPECT_EQ(r.status, PlanningStatus::kNoSafePath);
+  EXPECT_TRUE(r.valid());
+  EXPECT_EQ(r.collision_free_count, 0U);
+  EXPECT_DOUBLE_EQ(r.selected_lateral_offset_m, 0.0);
 }
-TEST(Planning, RejectsBlockedCenterAndSelectsLateralPath)
+TEST(Planning, PenalizesBlockedCenterAndSelectsLateralPath)
 {
-  const Obstacle2D o{0U, 1.4, 0.0, 0.05};
+  const Obstacle2D o{0U, 1.0, 0.0, 0.05};
   const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
   ASSERT_TRUE(r.valid());
   EXPECT_NE(r.selected_lateral_offset_m, 0.0);
@@ -42,6 +44,17 @@ TEST(Planning, AddsCostForNonDrivablePathPointsWithoutRejectingPath)
   const double cost = CalculateDrivableAreaCost(
     {{0.05, 0.05}, {0.15, 0.05}}, grid, parameters);
   EXPECT_DOUBLE_EQ(cost, 3.0);
+}
+TEST(Planning, AddsHighCostInsteadOfRejectingCollisionPath)
+{
+  PlanningParameters parameters;
+  parameters.obstacle_collision_cost = 100.0;
+  const std::vector<Point2D> path{{0.0, 0.0}, {1.0, 0.0}};
+
+  const double safe_cost = CalculatePathCost(path, 0.0, 0.0, false, parameters);
+  const double collision_cost = CalculatePathCost(path, 0.0, 0.0, true, parameters);
+
+  EXPECT_DOUBLE_EQ(collision_cost - safe_cost, 100.0);
 }
 TEST(Planning, CandidateCountMustBeOdd)
 {

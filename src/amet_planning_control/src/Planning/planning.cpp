@@ -37,7 +37,8 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   RequirePositive(parameters.path_sample_spacing_m, "path_sample_spacing_m");
   if (!IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
     !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
-    !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0)
+    !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
+    !IsFinite(parameters.obstacle_collision_cost) || parameters.obstacle_collision_cost < 0.0)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
@@ -202,9 +203,10 @@ bool IsPathCollision(
   return false;
 }
 
-// 중앙선 이탈량과 연속 점의 방향 변화량으로 충돌 없는 후보의 비용을 계산한다.
+// 중앙선 이탈·방향 변화·주행가능영역·장애물 충돌 비용을 합산한다.
 float64 CalculatePathCost(
   const std::vector<Point2D> & path, float64 lateral_offset_m, float64 drivable_area_cost,
+  bool collision,
   const PlanningParameters & parameters)
 {
   float64 heading_change = 0.0;
@@ -216,10 +218,11 @@ float64 CalculatePathCost(
     heading_change += std::abs(NormalizeAngle(second_heading - first_heading));
   }
   return parameters.center_offset_weight * std::abs(lateral_offset_m) +
-         parameters.smoothness_weight * heading_change + drivable_area_cost;
+         parameters.smoothness_weight * heading_change + drivable_area_cost +
+         (collision ? parameters.obstacle_collision_cost : 0.0);
 }
 
-// 7~9개 횡방향 후보를 만들고 충돌 후보를 제거한 뒤 비용이 가장 작은 경로를 선택한다.
+// 횡방향 후보마다 비용을 계산하고 충돌 후보도 폐기하지 않은 채 최소비용 경로를 선택한다.
 PlanningResult PlanLocalPath(
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
@@ -250,12 +253,9 @@ PlanningResult PlanLocalPath(
     candidate_debug.drivable_area_cost = CalculateDrivableAreaCost(
       candidate, reference_lane.drivable_grid, parameters);
     candidate_debug.cost = CalculatePathCost(
-      candidate, offset, candidate_debug.drivable_area_cost, parameters);
+      candidate, offset, candidate_debug.drivable_area_cost, candidate_debug.collision, parameters);
     result.candidates.push_back(candidate_debug);
-    if (candidate_debug.collision) {
-      continue;
-    }
-    ++result.collision_free_count;
+    if (!candidate_debug.collision) ++result.collision_free_count;
     const float64 cost = candidate_debug.cost;
     if (cost < best_cost) {
       best_cost = cost;

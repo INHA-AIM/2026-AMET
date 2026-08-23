@@ -84,6 +84,7 @@ amet_planning_control:
     center_offset_weight: 1.0                    # 중앙선 이탈 비용
     smoothness_weight: 0.15                      # 곡률 변화 비용
     drivable_area_weight: 5.0                    # 주행불가능 경로점 비율에 곱하는 비용
+    obstacle_collision_cost: 100.0               # 장애물과 충돌하는 후보에 더하는 높은 비용
     # ===== Advanced Stanley 조향 제어 =====
     wheelbase_m: 0.18                            # 휠베이스
     control_point_offset_m: 0.0                  # 횡오차 계산점(base_link)

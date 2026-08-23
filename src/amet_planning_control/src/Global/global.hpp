@@ -69,6 +69,7 @@ struct PlanningParameters
   float64 center_offset_weight{1.0};
   float64 smoothness_weight{0.15};
   float64 drivable_area_weight{5.0};
+  float64 obstacle_collision_cost{100.0};
 };
 
 // ==================== 제어 구조체 ====================
