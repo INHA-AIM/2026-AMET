@@ -1,6 +1,6 @@
 schema_version: 1
 artifacts:
-- id: detect-cones_v1-baseline
+- id: object-detection_v1-baseline
   created_at: '2026-08-22T08:31:21'
   git_commit: 6b08598bf86b
   task: detect
@@ -30,9 +30,11 @@ artifacts:
       '1.5': 0.6858
       '2.0': 0.6708
     flatness_min_over_max: 0.855
-  artifact_path: null
+  artifact_path: models/object_detection/v1_baseline
   notes: 시뮬 단일 조도 학습. 실차 프레임 미포함 — 08-25 이후 재학습 필요.
-- id: detect-cones_v1-aug_hsv
+  checksums:
+    weights/best.pt: bc98c6b021e0a3c121db7315869901ab03c73b5144fb103511929661ff44a860
+- id: object-detection_v1-aug-hsv
   created_at: '2026-08-22T08:31:21'
   git_commit: 6b08598bf86b
   task: detect
@@ -62,13 +64,14 @@ artifacts:
       '1.5': 0.6585
       '2.0': 0.6621
     flatness_min_over_max: 0.991
-  artifact_path: data/exports/cones_v1_aug_hsv_ncnn_model
+  artifact_path: models/object_detection/v1_aug_hsv
   notes: 시뮬 단일 조도 학습. 실차 프레임 미포함 — 08-25 이후 재학습 필요.
   checksums:
-    metadata.yaml: b5989a2b969b6ab8b7deeaa4c38554b880e4f719504aa89cd6515c5724ec7d5a
-    model.ncnn.bin: 06d6cb61dec9f9eac4e5264142ee47ec993fcff69cd2fc49384987e04ebc55d7
-    model.ncnn.param: 81976bc10f0c0ff0c93ffca5a68868dd3731121677f943f652a0a8611480e8ed
-    model_ncnn.py: 274937ec21d40dd61902aaa637a0e8c6ff16da93196f1d7be79f5595289f051e
+    weights/best.pt: 82cdbdc3ce4d180fbe4da8a79c1341d9d5ee5c1fdd1b0c065cb07b51102d0fe3
+    best_ncnn_model/metadata.yaml: 6cfac17a898a639d60e317c946128472c250b2348923109f2206335576797cd0
+    best_ncnn_model/model.ncnn.bin: 06d6cb61dec9f9eac4e5264142ee47ec993fcff69cd2fc49384987e04ebc55d7
+    best_ncnn_model/model.ncnn.param: 81976bc10f0c0ff0c93ffca5a68868dd3731121677f943f652a0a8611480e8ed
+  deploy_path: models/object_detection/v1_aug_hsv/best_ncnn_model
   deploy_note: 디렉터리 이름이 '*_ncnn_model' 로 끝나야 ultralytics 가 NCNN 으로 인식한다. 로드 시 task='detect'
-    를 명시한다.
+    를 명시한다. 신호등 색상은 검출 영역에서 HSV 후처리한다.
   selected: true

@@ -44,7 +44,9 @@ data/                           # 데이터 관련은 전부 여기 (규칙: dat
   training/<이름>/               #   여러 세션을 합치고 필터링한 학습 세트                (제외)
   exports/                      #   로컬 PC 로 내보낼 압축 파일                        (제외)
 
-models/manifest.yaml            # 모델 버전, 형식, checksum과 artifact 식별자 (산출물은 제외)
+models/
+  manifest.yaml                # 모델 버전, 형식, checksum과 artifact 식별자
+  object_detection/            # 팀 개발에 선택한 best.pt와 배포 변환본
 ```
 
 **데이터 경로 규칙 — `data/` 하나만 쓴다.** 예전에는 `collected_data/`, `~/amet_sessions`,
@@ -77,8 +79,8 @@ OpenCV 및 학습 모델의 세부 출력은 backend 내부에 둔다. tensor, m
 - 사용 가능한 시뮬레이터 ground truth와 `/clock`
 
 각 수집본에는 dataset ID, 날짜, 시나리오·맵, 환경 조건, 토픽과 QoS, 수집
-시점의 Git commit을 기록한다. bag, 이미지, 라벨과 학습 산출물은 artifact
-저장소에 보관하고 Git에는 manifest와 재현 코드만 커밋한다.
+시점의 Git commit을 기록한다. bag, 이미지, 라벨과 전체 학습 실행은 Git에서 제외한다.
+팀 개발에 선택한 소형 `best.pt`와 배포 변환본만 `models/`에 커밋하고 manifest에 기록한다.
 
 데이터 split은 연속 프레임을 무작위로 섞지 않고 주행 또는 시나리오 단위로
 나눈다. 같은 구간의 인접 프레임이 train과 test에 동시에 들어가는 누수를

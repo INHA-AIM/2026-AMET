@@ -17,7 +17,7 @@
 | 내보낼 압축 (편의) | `data/exports/amet_dataset_20260822_v2_v3.tar` (501 MB — 이미지+라벨, cones_v2/v3) | 완료 |
 | 학습 세트 (구) | `data/training/cones_v1/` (4164장, train 3253 / val 911) | 신호등 라벨 오류 — 폐기 |
 | 조도 스윕 val | `data/training/cones_v1/bsweep/` (911장 × 5배율) | 완료 |
-| **배포 후보 모델** | `data/exports/cones_v1_aug_hsv_ncnn_model/` | **완료** |
+| **배포 후보 모델** | `models/object_detection/v1_aug_hsv/best_ncnn_model/` | **완료** |
 
 학습 결과 — `yolo26n`, imgsz 320, 100 epochs, 각 13분 (RTX 4060 Ti):
 
@@ -44,9 +44,8 @@
    `aug_hsv`(`hsv_v=0.8`) 설정을 그대로 쓰고 조도 스윕으로 비교한다. **val 분할은 랩 단위
    홀드아웃을 유지**하고, 정지 세션(`start_line_light`)은 프레임이 거의 중복이라 솎아낸다
    (runbook §0).
-2. **신호등 색 클래스 스킴 결정** — 색(`red`/`yellow`/`green`)이 이제 bag 에 기록된다
-   (`/sim_truth_publisher/traffic_lights`). 2클래스로 나눌지, 1클래스 + crop 색 분류로 갈지
-   학습 담당이 정하면 `CLASS_MAP` 을 맞춘다. 빨간불 출발이 10초 패널티다.
+2. **신호등 HSV 후처리 연결** — detector는 `traffic_light` box만 찾고, box 내부에서 HSV로
+   적/녹을 판별한다. 임계값은 실차에서 재보정한다. 빨간불 출발이 10초 패널티다.
 3. **Pi 실측** — 프레임 예산 66.7 ms 안에 드는지. x86 CPU 4스레드에서 end-to-end
    median 8.7 ms 였지만 ARM 값이 아니다 (08-25)
 4. **남은 데이터 보강** — 콘 재배치, 속도 변화 (runbook §4.1). 치우친 라인과 출발선 신호등은
@@ -182,9 +181,10 @@ PYTHONPATH=tools/perception/dataset python3 -m unittest discover -s tools/percep
   val 이 **같이 틀리면 정상으로 보인다** — 2026-08-21 에 신호등 라벨이 박스 하나만큼 밀린 채
   학습이 끝난 뒤에야 발견했다(그 학습의 traffic_light 지표는 무효).
 - **데이터 실체는 `data/` 한 곳에만 둔다** — `sessions/`(녹화+라벨), `captures/`(영상),
-  `training/`(학습 세트), `exports/`(내보낼 압축). Git 에는 넣지 않고
-  `data/manifest.yaml`·`models/manifest.yaml` 에 목록만 남긴다. 규칙은
-  [`data/README.md`](data/README.md).
+  `training/`(학습 세트), `exports/`(내보낼 압축). 데이터 실체와 전체 `runs/`는 Git에 넣지
+  않는다. 팀 개발에 선택한 소형 모델만 `models/object_detection/`에 커밋하고
+  `models/manifest.yaml`에 기록한다. 규칙은 [`data/README.md`](data/README.md)와
+  [`models/README.md`](models/README.md)를 따른다.
 - 라벨/수집 도구는 실행할 때마다 `data/manifest.yaml` 을 고친다. **추적 파일이라 바로
   커밋**해야 다음 사람의 `git pull --rebase` 가 막히지 않는다.
 

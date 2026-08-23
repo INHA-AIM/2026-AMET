@@ -397,7 +397,8 @@ python3 tools/perception/dataset/split_dataset.py --name cones_v3 \
 - [ ] **NCNN export 게이트를 학습 전에 통과시켜 둔다** — `pnnx` 는 차량에 없고 대회장에는
       인터넷이 없다. export 는 노트북에서 끝내고 산출 디렉터리를 파일로 반입한다
       (primer §3, §4 ①)
-- [ ] 학습 산출물은 Git 에 넣지 않는다. `models/manifest.yaml` 에 버전·checksum 만 기록한다
+- [ ] 전체 `runs/`, `last.pt`, 중간 checkpoint는 Git에 넣지 않는다. 팀 개발에 선택한
+      `best.pt`와 배포 변환본만 `models/object_detection/`에 넣고 manifest에 checksum을 기록한다
 
 ## 7. 다음 작업 — 지금 데이터로 먼저 학습하고, 판단 후 보강한다
 
@@ -449,7 +450,8 @@ yolo export model=runs/aug_hsv/weights/best.pt format=ncnn imgsz=320
 | 클래스명 보존 | ✅ `{0: cone, 1: traffic_light}` |
 | **오프라인 반입 예행** | ✅ `tar` 로 묶어 다른 경로에서 풀고 추론 성공 |
 
-배포본: `data/exports/cones_v1_aug_hsv_ncnn_model/` (checksum 은 `models/manifest.yaml`).
+배포본: `models/object_detection/v1_aug_hsv/best_ncnn_model/`
+(checksum은 `models/manifest.yaml`).
 
 ### 두 가지 함정
 
@@ -465,7 +467,7 @@ TypeError: model='...cones_v1_aug_hsv_ncnn' is not a supported model format
 `detect` 로 가정한다. 우리는 맞지만 런타임 코드에서는 명시하는 편이 안전하다.
 
 ```python
-YOLO("data/exports/cones_v1_aug_hsv_ncnn_model", task="detect")
+YOLO("models/object_detection/v1_aug_hsv/best_ncnn_model", task="detect")
 ```
 
 대회장에서 이걸 발견하면 손 쓸 방법이 없다 — `pnnx` 가 차량에 없어 재export 가 불가능하다.
