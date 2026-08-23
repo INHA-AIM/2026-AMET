@@ -25,8 +25,11 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 packages = sorted(Path("src").glob("*/package.xml"))
+# 패키지를 추가/삭제하면 여기도 고친다. 안 고치면 팀 전원의 push 가 막힌다
+# (2026-08-23 amet_lidar_perception 머지 때 실제로 발생).
 expected = {
-    "amet_msgs", "amet_perception", "amet_planning", "amet_control", "amet_bringup"
+    "amet_msgs", "amet_perception", "amet_lidar_perception",
+    "amet_planning", "amet_control", "amet_bringup",
 }
 found = set()
 for package_xml in packages:
