@@ -1204,3 +1204,70 @@ python3 tools/perception/dataset/preview_predictions.py \
 
 초록 = 정답, 빨강 = 예측(+confidence). 거리 구간별 recall 표도 같이 나온다
 (`--metrics-only` 면 표만).
+
+## 20. 차량에 올리기 — detect-cones_v9 (2026-08-23)
+
+### 20.1 내보내기와 검증
+
+```bash
+yolo export model=runs/v9_aug/weights/best.pt format=ncnn imgsz=320
+```
+
+| 항목 | 값 |
+|---|---|
+| 크기 | 9.2 MB |
+| 연산량 | **1.334 GFLOPs @320** |
+| NCNN vs PyTorch | mAP50 0.8911 vs 0.9000 (**−0.9%p**) |
+| 오프라인 반입 리허설 | tar → 다른 위치에 풀어서 추론 ✅ |
+
+디렉터리 이름은 반드시 `*_ncnn_model` 로 끝나야 하고 `task="detect"` 를 줘야 한다
+(§8 에서 겪은 함정).
+
+### 20.2 노드
+
+`amet_perception/detector_node.py` 가 `/camera/image_raw/compressed` 를 받아
+판제가 소비하는 `amet_msgs/PerceptionState` 를 채운다.
+
+```bash
+scp data/exports/amet_detector_v9_20260823.tar <차량>:/tmp/
+ssh <차량> 'mkdir -p /opt/amet && tar -xf /tmp/amet_detector_v9_20260823.tar -C /opt/amet'
+
+ros2 run amet_perception detector_node --ros-args \
+  -p model_path:=/opt/amet/detect-cones_v9_ncnn_model \
+  -p fx:=261.559 -p cx:=231.820 \
+  -p publish_debug_image:=true
+```
+
+**시뮬에서 돌릴 때는 내참을 바꿔야 한다** — `-p fx:=201.39 -p cx:=240.0`.
+같은 픽셀이 다른 각도와 거리를 뜻한다:
+
+| 박스 높이 | 시뮬 거리 | 실차 거리 |
+|---:|---:|---:|
+| 60 px | 1.28 m | 1.66 m |
+| 30 px | 2.55 m | 3.31 m |
+| 15 px | 5.10 m | 6.63 m |
+
+채우는 필드는 `cone_*` 와 `traffic_*` 뿐이다. **`road_*` 는 건드리지 않는다** —
+그쪽은 `opencv/bev.py` 담당이다.
+
+신호등 색은 **학습 라벨에 없어서** 박스를 잘라 적/녹 우세로 판정한다(빨강 위·초록 아래).
+`traffic_confidence` 는 검출 confidence × 색 순도이고, 판제가 GO 를 내기 전에 몇 프레임
+연속을 요구할 수 있도록 `traffic_confirmed` 도 같이 준다.
+
+### 20.3 지연 측정 — 실차에서 이걸 먼저 본다
+
+노드가 `~/latency` 로 5 초마다 JSON 을 내보내고 로그에도 남긴다.
+
+```bash
+ros2 topic echo /amet_detector/latency
+# {"n":75,"dropped":0,"decode_ms":1.2,"infer_ms":18.4,"post_ms":0.6,
+#  "total_ms_median":20.2,"total_ms_p95":24.1,"budget_ms":66.7}
+```
+
+중앙값이 66.7 ms 를 넘으면 경고 로그가 뜬다. §10.1 의 공개 정보 추정은
+**낙관 16.6 ms / 비관 61.2 ms** 였다 — 이 숫자가 그 분기를 결정한다.
+
+추론이 프레임 주기보다 길면 **겹친 프레임을 버린다**(`dropped` 로 보고). 큐에 쌓아
+지연을 누적시키는 것보다 최신 프레임을 보는 편이 제어에 낫다.
+
+넘치면 순서대로: `imgsz` 320 → 256(연산량 64%, §10.1), 그다음 판제와 스레드 배분 협의.
