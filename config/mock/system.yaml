@@ -14,6 +14,8 @@ lidar_obstacle_detector:
     output_topic: /obstacles
     publish_debug_markers: true
     debug_markers_topic: /lidar/debug_markers
+    debug_show_stale_tracks: false
+    debug_marker_lifetime_sec: 0.25
     range_threshold: 0.10
     min_valid_range: 0.10
     max_valid_range: 5.00

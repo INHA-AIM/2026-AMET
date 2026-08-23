@@ -28,6 +28,8 @@ When `publish_debug_markers` is true, `/lidar/debug_markers` publishes
 yellow points passed the width filter, orange spheres are estimated object centres, translucent
 yellow/red circles are pending/confirmed safety areas, and text shows width, ID, hit and miss counts.
 This is a diagnostic topic, not a planning contract, and can be disabled on the vehicle.
+Markers expire after `debug_marker_lifetime_sec`; tracks with a nonzero miss count are hidden by
+default. Set `debug_show_stale_tracks` to true only when diagnosing timeout behavior.
 
 ## Internal contract
 

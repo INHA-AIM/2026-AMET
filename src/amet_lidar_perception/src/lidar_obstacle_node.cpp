@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <sstream>
@@ -12,6 +13,7 @@
 #include "amet_lidar_perception/obstacle_tracker.hpp"
 #include "amet_msgs/msg/obstacle.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
+#include "builtin_interfaces/msg/duration.hpp"
 #include "builtin_interfaces/msg/time.hpp"
 #include "geometry_msgs/msg/point.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -31,6 +33,8 @@ public:
     const auto scan_topic = declare_parameter<std::string>("scan_topic", "/scan");
     const auto output_topic = declare_parameter<std::string>("output_topic", "/obstacles");
     publish_debug_markers_ = declare_parameter<bool>("publish_debug_markers", true);
+    debug_show_stale_tracks_ = declare_parameter<bool>("debug_show_stale_tracks", false);
+    debug_marker_lifetime_sec_ = declare_parameter<double>("debug_marker_lifetime_sec", 0.25);
     const auto debug_topic = declare_parameter<std::string>(
       "debug_markers_topic", "/lidar/debug_markers");
     range_threshold_ = declare_parameter<double>("range_threshold", 0.10);
@@ -73,12 +77,13 @@ private:
       std::isfinite(cone_diameter_max_) && std::isfinite(physical_cone_radius_) &&
       std::isfinite(obstacle_radius_) && std::isfinite(association_distance_) &&
       std::isfinite(miss_timeout_sec_) && std::isfinite(lidar_x_offset_) &&
-      std::isfinite(lidar_y_offset_) && std::isfinite(lidar_yaw_offset_);
+      std::isfinite(lidar_y_offset_) && std::isfinite(lidar_yaw_offset_) &&
+      std::isfinite(debug_marker_lifetime_sec_);
     if (!finite || range_threshold_ <= 0.0 || min_valid_range_ < 0.0 ||
       max_valid_range_ <= min_valid_range_ || cone_diameter_min_ < 0.0 ||
       cone_diameter_max_ < cone_diameter_min_ || physical_cone_radius_ <= 0.0 ||
       obstacle_radius_ < physical_cone_radius_ || association_distance_ <= 0.0 ||
-      confirm_hit_count_ < 1 || miss_timeout_sec_ <= 0.0)
+      confirm_hit_count_ < 1 || miss_timeout_sec_ <= 0.0 || debug_marker_lifetime_sec_ <= 0.0)
     {
       throw std::invalid_argument("invalid lidar obstacle detector parameters");
     }
@@ -154,6 +159,9 @@ private:
     marker.type = type;
     marker.action = visualization_msgs::msg::Marker::ADD;
     marker.pose.orientation.w = 1.0;
+    const auto lifetime_nanoseconds = static_cast<int64_t>(debug_marker_lifetime_sec_ * 1e9);
+    marker.lifetime.sec = static_cast<int32_t>(lifetime_nanoseconds / 1000000000LL);
+    marker.lifetime.nanosec = static_cast<uint32_t>(lifetime_nanoseconds % 1000000000LL);
     return marker;
   }
 
@@ -246,6 +254,9 @@ private:
     }
 
     for (const auto & track : tracker_->DebugTracks()) {
+      if (!debug_show_stale_tracks_ && track.miss_count > 0) {
+        continue;
+      }
       auto area = BaseMarker(
         stamp, "05_track_safety_area", track.id, visualization_msgs::msg::Marker::CYLINDER);
       area.pose.position.x = track.position.x;
@@ -292,6 +303,8 @@ private:
   double lidar_y_offset_{0.0};
   double lidar_yaw_offset_{0.0};
   bool publish_debug_markers_{true};
+  bool debug_show_stale_tracks_{false};
+  double debug_marker_lifetime_sec_{0.25};
   std::unique_ptr<ObstacleTracker> tracker_;
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr subscription_;
   rclcpp::Publisher<amet_msgs::msg::ObstacleArray>::SharedPtr publisher_;

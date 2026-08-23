@@ -29,6 +29,8 @@ lidar_obstacle_detector:
     output_topic: /obstacles
     publish_debug_markers: true
     debug_markers_topic: /lidar/debug_markers
+    debug_show_stale_tracks: false
+    debug_marker_lifetime_sec: 0.25
     # 아래 값은 RPLidar C1과 실물 라바콘으로 실측하기 전의 시작값이다.
     range_threshold: 0.10
     min_valid_range: 0.10
