@@ -16,6 +16,7 @@ from road_label_geometry import (
     local_route_segment_indices,
     project_route_bands,
     route_frame_metrics,
+    select_boundary_white,
     snap_road_to_visible_boundaries,
     visible_boundary_alignment_errors,
 )
@@ -66,6 +67,20 @@ class ProjectionTest(unittest.TestCase):
 
 
 class DerivationTest(unittest.TestCase):
+    def test_boundary_white_rejects_interior_and_remote_runs(self):
+        road = np.zeros((2, 100), np.uint8)
+        road[:, 10:91] = 255
+        candidates = np.zeros_like(road)
+        candidates[:, 7:13] = 255
+        candidates[:, 45:55] = 255
+        candidates[:, 88:94] = 255
+        candidates[:, 97:100] = 255
+        selected = select_boundary_white(road, candidates, max_snap_px=12)
+        self.assertEqual(np.count_nonzero(selected[:, 7:13]), 12)
+        self.assertEqual(np.count_nonzero(selected[:, 88:94]), 12)
+        self.assertEqual(np.count_nonzero(selected[:, 45:55]), 0)
+        self.assertEqual(np.count_nonzero(selected[:, 97:100]), 0)
+
     def test_largest_component_removes_remote_island(self):
         mask = np.zeros((40, 60), np.uint8)
         mask[10:40, 15:45] = 255

@@ -322,6 +322,38 @@ def snap_road_to_visible_boundaries(
     return cv2.bitwise_or(output, white)
 
 
+def select_boundary_white(
+    road_geometry: np.ndarray,
+    white_candidates: np.ndarray,
+    max_snap_px: int = BOUNDARY_SNAP_MAX_PX,
+) -> np.ndarray:
+    """Keep only white runs nearest the projected left and right road edges.
+
+    Low-saturation bright pixels also occur on distant paint, signs and pale
+    grass.  The projection supplies a strong edge prior, so unrelated white
+    pixels inside the broad metric search band must not become road or marking
+    protrusions.  At most one contiguous run per side and row is retained.
+    """
+
+    selected = np.zeros_like(white_candidates, dtype=np.uint8)
+    for row in range(road_geometry.shape[0]):
+        road_columns = np.flatnonzero(road_geometry[row] > 0)
+        white_columns = np.flatnonzero(white_candidates[row] > 0)
+        if road_columns.size == 0 or white_columns.size == 0:
+            continue
+        left, right = int(road_columns.min()), int(road_columns.max())
+        groups = np.split(white_columns, np.flatnonzero(np.diff(white_columns) > 1) + 1)
+        chosen: set[int] = set()
+        for edge in (left, right):
+            distances = [int(np.min(np.abs(group - edge))) for group in groups]
+            best = int(np.argmin(distances))
+            if distances[best] <= max_snap_px:
+                chosen.add(best)
+        for index in chosen:
+            selected[row, groups[index]] = 255
+    return selected
+
+
 def visible_boundary_alignment_errors(
     road: np.ndarray,
     white: np.ndarray,
@@ -359,7 +391,10 @@ def build_source_layers(frame_bgr: np.ndarray, projected: dict[str, np.ndarray])
 
     hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
     yellow = cv2.bitwise_and(cv2.inRange(hsv, YELLOW_LOW, YELLOW_HIGH), projected["center_search"])
-    white = cv2.bitwise_and(cv2.inRange(hsv, WHITE_LOW, WHITE_HIGH), projected["boundary_search"])
+    white_candidates = cv2.bitwise_and(
+        cv2.inRange(hsv, WHITE_LOW, WHITE_HIGH), projected["boundary_search"]
+    )
+    white = select_boundary_white(projected["road_geometry"], white_candidates)
     road = snap_road_to_visible_boundaries(projected["road_geometry"], white)
     road = keep_largest_component(road)
     yellow = cv2.bitwise_and(yellow, road)
