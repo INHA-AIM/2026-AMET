@@ -140,7 +140,7 @@ def main() -> None:
         180.0,
         0.107583,
         0.138362,
-        math.radians(17.0),
+        math.radians(15.0),
         distortion_gain=0.0,
     )
     empty_stats = lambda: {

@@ -128,8 +128,8 @@ CY = IMAGE_HEIGHT / 2.0
 # ============================================================
 
 
-# 실제 안정화된 카메라 pitch
-CAMERA_PITCH_DOWN_DEG = 17
+# config/sim/system.yaml 의 camera_pose_hold 설정과 동일한 시뮬 카메라 pitch
+CAMERA_PITCH_DOWN_DEG = 15
 
 # 내부 계산용 radian
 CAMERA_PITCH_DOWN_RAD = math.radians(

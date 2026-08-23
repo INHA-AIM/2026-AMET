@@ -3,7 +3,7 @@
 ``src/amet_perception/amet_perception/opencv/bev.py`` 의 카메라 내부/외부 파라미터와
 ``ground_to_pixel`` 유도를 그대로 따르되, 두 가지를 일반화한다.
 
-* bev.py 는 카메라 pitch 를 고정 상수(``CAMERA_PITCH_DOWN_DEG = 17``)로 쓴다. 여기서는
+* bev.py 는 시뮬 설정과 같은 pitch 상수(``CAMERA_PITCH_DOWN_DEG = 15``)를 쓴다. 여기서는
   프레임마다 다를 수 있는 ``/joint_states`` 의 **실측 tilt 값**을 받는다 — 자동 라벨은
   그 순간의 실제 각도로 투영해야 정확하다.
 * bev.py 는 지면(z=0) 위 점 하나만 투영한다. 여기서는 물체의 3D 바운딩박스 8개 꼭짓점을

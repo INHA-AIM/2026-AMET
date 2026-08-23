@@ -54,13 +54,6 @@ LAYER_NAMES = (
     "ignore",
 )
 
-# The camera was commanded to 15 deg and reports about 15.18 deg at the joint,
-# while rendered road boundaries and the existing metric BEV align at about
-# 17 deg.  Keep the measured joint value in metadata and apply this explicit,
-# road-label-only optical calibration offset during projection.
-ROAD_PROJECTION_PITCH_OFFSET_DEG = 2.0
-
-
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -77,6 +70,14 @@ def resolve_route(world_payload: dict) -> tuple[Path, RouteGeometry]:
     if not path.is_file():
         raise SystemExit(f"route 정답 파일이 없다: {path}")
     return path, RouteGeometry.load(path)
+
+
+def configured_sim_pitch_down_deg() -> float:
+    """Read the simulator camera command; it is the projection source of truth."""
+
+    path = dataset_manifest.REPO_ROOT / "config" / "sim" / "system.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return float(config["camera_pose_hold"]["ros__parameters"]["tilt_down_deg"])
 
 
 def object_ignore_mask(
@@ -146,6 +147,7 @@ def write_schema(
     world_payload: dict,
     route_path: Path,
     camera_shape: tuple[int, int],
+    projection_pitch_down_deg: float,
     stats: dict,
 ) -> None:
     schema = {
@@ -175,7 +177,8 @@ def write_schema(
             "local_route_behind_m": LOCAL_ROUTE_BEHIND_M,
             "local_route_ahead_m": LOCAL_ROUTE_AHEAD_M,
             "local_route_trust_ahead_m": LOCAL_ROUTE_TRUST_AHEAD_M,
-            "road_projection_pitch_offset_deg": ROAD_PROJECTION_PITCH_OFFSET_DEG,
+            "projection_pitch_down_deg": projection_pitch_down_deg,
+            "projection_pitch_source": "config/sim/system.yaml camera_pose_hold.tilt_down_deg",
             "lens_distortion_gain": cp.DISTORTION_GAIN,
         },
         "stats": stats,
@@ -199,6 +202,8 @@ def generate(
     data = gl.read_bag_messages(bag_path)
     world_payload = data["world"][0][1] if data["world"] else None
     route_path, route = resolve_route(world_payload)
+    projection_pitch_down_deg = configured_sim_pitch_down_deg()
+    projection_pitch_down_rad = math.radians(projection_pitch_down_deg)
     offsets = gl.load_collision_offsets(world_payload)
     visual = gl.load_visual_geometry(str(world_payload.get("world_id", "")))
 
@@ -247,9 +252,6 @@ def generate(
             skipped_gap += 1
             continue
         pitch_down_rad = cp.tilt_joint_to_pitch_down_rad(tilt_rad)
-        projection_pitch_down_rad = pitch_down_rad + math.radians(
-            ROAD_PROJECTION_PITCH_OFFSET_DEG
-        )
         array = np.frombuffer(bytes(camera_message.data), dtype=np.uint8)
         frame = cv2.imdecode(array, cv2.IMREAD_COLOR)
         if frame is None:
@@ -341,7 +343,14 @@ def generate(
         "time_source": resolved_time_source,
         "pose_lag_ms": round(float(pose_lag_ms), 3),
     }
-    write_schema(layer_root, world_payload, route_path, image_shape, stats)
+    write_schema(
+        layer_root,
+        world_payload,
+        route_path,
+        image_shape,
+        projection_pitch_down_deg,
+        stats,
+    )
     (layer_root / "audit.json").write_text(
         json.dumps(stats, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
