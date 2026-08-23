@@ -207,6 +207,45 @@ WEB_GUI_HOST = "0.0.0.0"
 WEB_GUI_PORT = 5000
 WEB_GUI_JPEG_QUALITY = 80
 
+# 도로 튜너에서 확인한 RGB 범위. OpenCV 영상은 BGR 순서이므로
+# make_connected_drivable_mask()에서 BGR 순서로 바꿔 사용한다.
+ROAD_R_LOW = 0
+ROAD_R_HIGH = 120
+ROAD_G_LOW = 29
+ROAD_G_HIGH = 85
+ROAD_B_LOW = 0
+ROAD_B_HIGH = 121
+
+# 화면 하단의 넓은 사각형을 차량 앞 도로 seed로 사용한다.
+# 중앙 한 픽셀만 사용하면 노란 점선이나 그림자 때문에 seed가
+# 사라질 수 있어 영역으로 지정한다.
+ROAD_SEED_X_MIN_RATIO = 0.25
+ROAD_SEED_X_MAX_RATIO = 0.75
+ROAD_SEED_Y_MIN_RATIO = 0.82
+ROAD_MIN_COMPONENT_AREA = 200
+ROAD_CONNECT_KERNEL_SIZE = 5
+YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
+
+ROAD_BGR_LOW = np.array(
+    [ROAD_B_LOW, ROAD_G_LOW, ROAD_R_LOW],
+    dtype=np.uint8
+)
+ROAD_BGR_HIGH = np.array(
+    [ROAD_B_HIGH, ROAD_G_HIGH, ROAD_R_HIGH],
+    dtype=np.uint8
+)
+ROAD_CONNECT_KERNEL = cv2.getStructuringElement(
+    cv2.MORPH_ELLIPSE,
+    (ROAD_CONNECT_KERNEL_SIZE, ROAD_CONNECT_KERNEL_SIZE)
+)
+YELLOW_ROAD_CONTACT_KERNEL = cv2.getStructuringElement(
+    cv2.MORPH_ELLIPSE,
+    (
+        YELLOW_ROAD_CONTACT_KERNEL_SIZE,
+        YELLOW_ROAD_CONTACT_KERNEL_SIZE
+    )
+)
+
 # ============================================================
 # 5. Connected Component parameters
 # ============================================================
@@ -550,17 +589,125 @@ def metric_to_bev_pixel(point):
     )
 
 
-def render_color_bev_path(frame, result, map_x, map_y):
-    """Render only the final path over the remapped original color image."""
+def components_touching_mask(component_mask, contact_mask):
+    """Keep complete components that touch at least one contact pixel."""
 
-    color_bev = cv2.remap(
-        frame,
-        map_x,
-        map_y,
-        interpolation=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=(0, 0, 0)
+    (
+        component_count,
+        labels,
+        _stats,
+        _centroids
+    ) = cv2.connectedComponentsWithStats(
+        component_mask,
+        connectivity=8
     )
+
+    if component_count <= 1:
+        return np.zeros_like(component_mask)
+
+    touching_labels = np.unique(
+        labels[contact_mask > 0]
+    )
+    touching_labels = touching_labels[
+        touching_labels != 0
+    ]
+    if touching_labels.size == 0:
+        return np.zeros_like(component_mask)
+
+    keep_label = np.zeros(component_count, dtype=np.uint8)
+    keep_label[touching_labels] = 255
+    return keep_label[labels]
+
+
+def make_connected_drivable_mask(frame):
+    """Return road connected to the vehicle, plus yellow on that road."""
+
+    road_candidate = cv2.inRange(
+        frame,
+        ROAD_BGR_LOW,
+        ROAD_BGR_HIGH
+    )
+
+    # 필요한 경우에만 작은 그림자/압축 빈틈을 이어준다.
+    road_candidate = cv2.morphologyEx(
+        road_candidate,
+        cv2.MORPH_CLOSE,
+        ROAD_CONNECT_KERNEL,
+        iterations=1
+    )
+
+    (
+        component_count,
+        labels,
+        stats,
+        _centroids
+    ) = cv2.connectedComponentsWithStats(
+        road_candidate,
+        connectivity=8
+    )
+
+    seed_x_min = int(
+        round(frame.shape[1] * ROAD_SEED_X_MIN_RATIO)
+    )
+    seed_x_max = int(
+        round(frame.shape[1] * ROAD_SEED_X_MAX_RATIO)
+    )
+    seed_y_min = int(
+        round(frame.shape[0] * ROAD_SEED_Y_MIN_RATIO)
+    )
+
+    seed_labels = np.unique(
+        labels[
+            seed_y_min:frame.shape[0],
+            seed_x_min:seed_x_max
+        ]
+    )
+    seed_labels = seed_labels[seed_labels != 0]
+    if seed_labels.size == 0:
+        return np.zeros(frame.shape[:2], dtype=np.uint8)
+
+    valid_seed_labels = [
+        label
+        for label in seed_labels
+        if (
+            0 < label < component_count
+            and stats[label, cv2.CC_STAT_AREA]
+            >= ROAD_MIN_COMPONENT_AREA
+        )
+    ]
+    if not valid_seed_labels:
+        return np.zeros(frame.shape[:2], dtype=np.uint8)
+
+    keep_label = np.zeros(component_count, dtype=np.uint8)
+    keep_label[valid_seed_labels] = 255
+    connected_road = keep_label[labels]
+
+    # 노란색 전체를 OR하면 잔디 위 차량까지 주행 영역이 된다.
+    # 연결된 도로와 접촉한 노란 성분만 성분 전체를 합친다.
+    hsv_roi = make_hsv_roi(frame)
+    yellow_mask = make_roi_color_mask(
+        hsv_roi,
+        YELLOW_LOW,
+        YELLOW_HIGH
+    )
+    road_contact = cv2.dilate(
+        connected_road,
+        YELLOW_ROAD_CONTACT_KERNEL,
+        iterations=1
+    )
+    yellow_on_road = components_touching_mask(
+        yellow_mask,
+        road_contact
+    )
+
+    return cv2.bitwise_or(
+        connected_road,
+        yellow_on_road
+    )
+
+
+def draw_result_path(bev_image, result):
+    """Draw the fitted vehicle-frame path on one BEV image."""
 
     path_pixels = []
     for point in result.path:
@@ -573,7 +720,7 @@ def render_color_bev_path(frame, result, map_x, map_y):
 
     if len(path_pixels) >= 2:
         cv2.polylines(
-            color_bev,
+            bev_image,
             [np.asarray(path_pixels, dtype=np.int32)],
             False,
             (0, 255, 0),
@@ -581,7 +728,47 @@ def render_color_bev_path(frame, result, map_x, map_y):
             cv2.LINE_AA
         )
 
-    return color_bev
+
+def render_color_bev_path(frame, result, map_x, map_y):
+    """Render color result and drivable mask side by side for debugging."""
+
+    color_bev = cv2.remap(
+        frame,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(0, 0, 0)
+    )
+    drivable_mask = make_connected_drivable_mask(frame)
+    drivable_bev = cv2.remap(
+        drivable_mask,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_NEAREST,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0
+    )
+
+    # 왼쪽: 주행 가능 도로와 노란 점선을 남긴 컬러 BEV.
+    # 오른쪽: 검출 결과를 바로 검증하기 위한 흰색 이진 마스크.
+    color_bev[drivable_bev == 0] = 0
+    drivable_view = cv2.cvtColor(
+        drivable_bev,
+        cv2.COLOR_GRAY2BGR
+    )
+
+    draw_result_path(color_bev, result)
+    draw_result_path(drivable_view, result)
+
+    separator = np.full(
+        (BEV_HEIGHT, 4, 3),
+        (40, 40, 40),
+        dtype=np.uint8
+    )
+    return cv2.hconcat(
+        [color_bev, separator, drivable_view]
+    )
 
 
 WEB_GUI_HTML = b"""<!doctype html>
