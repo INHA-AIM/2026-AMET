@@ -11,6 +11,24 @@
 | `/imu` | `sensor_msgs/msg/Imu` | future adapter | sensor data |
 | `/battery_state` | `sensor_msgs/msg/BatteryState` | future health monitor | reliable |
 
+## Lidar obstacle contract
+
+`/obstacles` uses `amet_msgs/msg/ObstacleArray` with reliable keep-last-10 QoS. Each message
+contains the small-obstacle candidates detected in that single `/scan_filtered` scan. The detector
+is stateless: it assigns no ID, retains no track, and an object missing from the next scan is absent
+from the next message. The source scan uses sensor-data/best-effort QoS.
+
+- `header.stamp` is copied from the source scan and `header.frame_id` is `base_link`.
+- Coordinates are metres in the vehicle base frame: +x forward and +y left.
+- `radius` includes the physical cone radius and the planning safety margin.
+
+When `publish_debug_markers` is true, `/lidar/debug_markers` publishes
+`visualization_msgs/msg/MarkerArray` for RViz tuning. Blue points are all range clusters,
+yellow points passed the point-count and width filters, orange spheres are estimated object centres,
+red circles are the safety areas, and text shows point count and width.
+This is a diagnostic topic, not a planning contract, and can be disabled on the vehicle.
+Markers expire after `debug_marker_lifetime_sec`, so old scans cannot accumulate in RViz.
+
 ## Internal contract
 
 `/amet/perception/state` uses `amet_msgs/msg/PerceptionState`. The v0 message
