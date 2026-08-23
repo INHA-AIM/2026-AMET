@@ -75,9 +75,30 @@ AMET_SESSION_ROOT=/mnt/big/sessions ./tools/perception/data_collection/record_se
 
 ## 로컬 PC 로 꺼내기
 
-이 컨테이너에서 학습까지 돌리기엔 사용량이 부족하다. 학습에 필요한 것은 이미지와 라벨뿐이니
-`bag` 은 빼고 묶는다. 받은 뒤의 절차(분할·조도 증강·평가)는
+이 컨테이너에서 학습까지 돌리기엔 사용량이 부족하다. 받은 뒤의 절차(분할·조도 증강·평가)는
 [../docs/perception-training-runbook.md](../docs/perception-training-runbook.md).
+
+**기본은 `bag` 을 내보내는 것이다** (2026-08-23 에 방침을 되돌렸다 — 근거는 runbook §11).
+학습 PC 에 ROS 가 없어도 `pip install rosbags` 로 bag 을 읽을 수 있고, `generate_labels.py`
+가 이미지를 **재인코딩 없이 원본 바이트로** 꺼내므로 bag 만 있으면 이미지·라벨은 로컬에서
+그대로 만들어진다(실측: 바이트 단위 동일, 626 프레임 2초). bag 을 보내면 `/scan_filtered`,
+`/odom`, `/imu` 까지 딸려와 LiDAR·주행 분석도 로컬에서 된다.
+
+```bash
+cd data && tar -cf exports/amet_bags_$(date +%Y%m%d).tar \
+  sessions/*/bag sessions/*/meta.json sessions/*/topics.txt
+```
+
+받은 뒤 로컬에서:
+
+```bash
+tar -xf amet_bags_20260823.tar -C 2026-AMET/data/
+pip install rosbags
+for s in data/sessions/*/; do python3 tools/perception/dataset/generate_labels.py "$s"; done
+python3 tools/perception/dataset/filter_labels.py --name cones_local
+```
+
+이미지·라벨만 급히 필요할 때(예: 재유도 없이 바로 학습)는 데이터셋만 묶어도 된다.
 
 ```bash
 cd data && tar -cf exports/amet_dataset_$(date +%Y%m%d).tar --exclude='overlays' \

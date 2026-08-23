@@ -13,7 +13,8 @@
 | 녹화 원본 + 세션별 라벨 | `data/sessions/` (**8 세션** 1.1 GB — 반시계 1랩 ×5, 출발선 정지+신호등, 좌/우 치우침 각 1랩) | 완료 |
 | 학습 세트 (최신) | `data/training/cones_v3/` (9408장, cone 11109 + light 3233) | 완료 |
 | 학습 세트 (비교용) | `data/training/cones_v2/` (4164장 — 8-21 5 세션, 라벨만 고친 판) | 완료 |
-| 내보낼 압축 | `data/exports/amet_dataset_20260822_v2_v3.tar` (501 MB — 8 세션 + cones_v2 + cones_v3) | 완료 |
+| 내보낼 압축 (기본) | `data/exports/amet_bags_20260823.tar` (606 MB — 8 세션 bag) — 로컬에서 라벨 재생성·LiDAR 분석까지 된다 | 완료 |
+| 내보낼 압축 (편의) | `data/exports/amet_dataset_20260822_v2_v3.tar` (501 MB — 이미지+라벨, cones_v2/v3) | 완료 |
 | 학습 세트 (구) | `data/training/cones_v1/` (4164장, train 3253 / val 911) | 신호등 라벨 오류 — 폐기 |
 | 조도 스윕 val | `data/training/cones_v1/bsweep/` (911장 × 5배율) | 완료 |
 | **배포 후보 모델** | `data/exports/cones_v1_aug_hsv_ncnn_model/` | **완료** |

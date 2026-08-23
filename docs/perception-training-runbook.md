@@ -680,8 +680,31 @@ with open_bag(path) as bag:
 
 **bag 은 현재 내보내기에 더해지는 게 아니라 대체할 수 있다** — `generate_labels.py` 가
 이미지를 bag 에서 재인코딩 없이 원본 바이트로 꺼내므로, bag 만 있으면 이미지는 로컬에서
-만든다. LiDAR·odom·clock 오버헤드만큼만 커진다. 실제 크기는 Codespaces 에서 확인한다:
+만든다. LiDAR·odom·clock 오버헤드만큼만 커진다.
 
-```bash
-du -sh data/sessions/*/bag | sort -h && du -ch data/sessions/*/bag | tail -1
-```
+### 실데이터 검증 (2026-08-23, Codespaces)
+
+합성 bag 테스트 17개는 로컬에서 이미 통과했지만 **실제 bag 으로는 검증된 적이 없었다**
+(`rosbags` 가 Codespaces 에 없어서 그 17개가 skip 되고 있었다). 설치해서 대조했다.
+
+| 확인 | 결과 |
+|---|---|
+| 같은 bag 을 두 백엔드로 읽기 (12 토픽) | 토픽·타입·**메시지 수·타임스탬프 전부 동일** |
+| `CompressedImage` 페이로드 | **바이트 해시 동일** |
+| `AMET_BAG_BACKEND=rosbags` 로 라벨 재생성 | 라벨 파일 **완전 동일**, 이미지 626장 md5 동일 |
+| 재생성 시간 (626 프레임) | **2초** (`rosbag2_py` 는 3초) — 8 세션 전체 30초 수준 |
+
+즉 **bag 만 있으면 로컬에서 데이터셋을 바이트 단위로 재현한다.** 크기 비교:
+
+| 무엇 | 크기 | 로컬에서 가능한 것 |
+|---|---|---|
+| 데이터셋만 (`sessions/*/dataset` + 학습 세트) | 501 MB | 학습·평가 |
+| **bag 만** (`sessions/*/bag` + meta) | **606 MB** | 학습·평가 + **라벨 재생성 · LiDAR · odom** |
+| 둘 다 | 1.1 GB | (이미지가 두 번 들어간다 — 낭비) |
+
++105 MB (+21%) 로 재유도 경로 전체를 얻는다. gzip 은 15% 밖에 못 줄인다(mcap 안이 이미
+JPEG 이다: 39.9 → 33.9 MB) — 시간 대비 이득이 없어 무압축 tar 로 둔다.
+
+**결론: 기본 내보내기는 bag 이다.** `data/README.md` 를 그렇게 바꿨다.
+`pip install rosbags` 는 [`tools/perception/dataset/requirements.txt`](../tools/perception/dataset/requirements.txt)
+에 넣었다 — 안 깔면 `test_bag_reader` 17개가 조용히 skip 된다.

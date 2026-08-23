@@ -1,3 +1,7 @@
 opencv-python
 numpy
 pyyaml
+# 로컬(ROS 없는 학습 PC)에서 bag 을 읽는 순수 파이썬 백엔드.
+# Codespaces 에서는 rosbag2_py 가 있어 없어도 되지만, 있으면 두 백엔드 대조 테스트가 돈다
+# (없으면 test_bag_reader 의 17개가 skip 된다).
+rosbags
