@@ -20,7 +20,7 @@ TEST(Planning, RejectsEveryPathWhenObstacleCoversLattice)
 }
 TEST(Planning, RejectsBlockedCenterAndSelectsLateralPath)
 {
-  const Obstacle2D o{0U, 0.6, 0.0, 0.05};
+  const Obstacle2D o{0U, 1.4, 0.0, 0.05};
   const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
   ASSERT_TRUE(r.valid());
   EXPECT_NE(r.selected_lateral_offset_m, 0.0);
