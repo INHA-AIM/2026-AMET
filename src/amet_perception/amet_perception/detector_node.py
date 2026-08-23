@@ -27,6 +27,7 @@
 
 import json
 import math
+import os
 import time
 
 import numpy as np
@@ -38,7 +39,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, String
 
 from amet_msgs.msg import PerceptionState
-from amet_perception import traffic_light_color as tlc
+from amet_perception import cpu_budget, traffic_light_color as tlc
 
 #: 학습 라벨의 클래스 순서 (classes.txt 와 같아야 한다).
 CLASS_CONE, CLASS_LIGHT = 0, 1
@@ -105,9 +106,20 @@ class DetectorNode(Node):
         #
         # Pi 5 는 4 코어라 기본값이 맞을 수 있지만, 판제·제어가 같이 도는 상황에서는
         # 검출기를 2~3 스레드로 낮춰 여유를 주는 편이 나을 수 있다. 그래서 파라미터다.
+        # 0 이면 **실제 가용 코어를 직접 세서** 맞춘다. 차량에서는 PhysiCar 스택·판제·제어가
+        # 같이 돌고 컨테이너 제한도 있어서 os.cpu_count() 를 믿을 수 없다.
         threads = int(p("ncnn_threads", 0).value)
-        if threads > 0:
-            self._set_ncnn_threads(threads)
+        budget, detail = cpu_budget.effective_cpus()
+        if threads <= 0:
+            threads = budget
+            self.get_logger().info(f"NCNN 스레드 자동 = {threads}  (근거 {detail})")
+        elif threads > budget:
+            self.get_logger().warning(
+                f"ncnn_threads={threads} 가 가용 코어 {budget} 보다 많다 — 스핀 대기로 "
+                f"수 배 느려질 수 있다(근거 {detail}). 0 으로 두면 자동으로 맞춘다.")
+        self._set_ncnn_threads(threads)
+        self._ncnn_threads = threads
+        self._cpu_detail = detail
 
         # import 를 여기서 하는 이유: ultralytics 로드가 수 초 걸려서, 파라미터가 틀렸을 때
         # 기다리지 않고 바로 실패하는 편이 낫다.
@@ -122,6 +134,13 @@ class DetectorNode(Node):
         self._model.predict(np.zeros((360, 480, 3), np.uint8),
                             imgsz=self._imgsz, verbose=False)
         self.get_logger().info(f"워밍업 완료 ({time.perf_counter() - warm:.1f}초)")
+        policy = os.environ.get("OMP_WAIT_POLICY")
+        if policy != "passive":
+            self.get_logger().warning(
+                "OMP_WAIT_POLICY 가 passive 가 아니다"
+                f"(현재 {policy or 'unset'}). 스레드가 코어보다 많을 때 스핀 대기로 "
+                "10 배 가까이 느려진다 — launch 파일이 설정하지만 ros2 run 으로 직접 "
+                "띄우면 빠진다.")
 
         self._pub = self.create_publisher(PerceptionState, "/amet/perception/state", 10)
         self._pub_latency = self.create_publisher(String, "~/latency", 5)
@@ -379,6 +398,8 @@ class DetectorNode(Node):
             "total_ms_median": round(float(np.median(a[:, 3])), 2),
             "total_ms_p95": round(float(np.percentile(a[:, 3], 95)), 2),
             "budget_ms": 66.7,
+            "ncnn_threads": self._ncnn_threads,
+            "omp_wait_policy": os.environ.get("OMP_WAIT_POLICY", "(unset=active)"),
         }
         self._dropped = self._received = 0
         self._pub_latency.publish(String(data=json.dumps(summary)))

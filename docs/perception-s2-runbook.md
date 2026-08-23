@@ -586,3 +586,79 @@ ros2 topic echo /amet_detector/traffic_diag
 > YELLOW 는 남겨 둔다. 시뮬에 실제로 있고(red 287 / green 1483 / **yellow 15**)
 > green→yellow→red 전환에 나타난다. 출발 판단은 GREEN 만 보므로 무해하다 —
 > 악영향이 관찰되면 그때 뺀다.
+
+## 8. 지연 대책 — 환경을 스스로 읽는다 (2026-08-24)
+
+§6.6 에서 원인이 **NCNN 스레드 수 × 대기 정책**으로 확정됐다. 문제는 **차량에서 가용 코어를
+미리 알 수 없다**는 것이다 — PhysiCar 스택·판제·제어가 같이 돌고 부하가 시시각각 변한다.
+그래서 설정값을 박지 않고 실행 시점에 센다.
+
+### 8.1 `ncnn_threads: 0` — 자동
+
+`cpu_budget.effective_cpus()` 가 세 가지를 보고 **가장 작은 값**을 쓴다.
+
+| 근거 | 무엇을 잡나 |
+|---|---|
+| `sched_getaffinity` | `taskset`·cpuset 으로 묶인 경우 |
+| cgroup v2 `cpu.max` / v1 `cpu.cfs_quota_us` | 컨테이너 CPU 할당량 |
+| `os.cpu_count()` | 물리 코어 |
+
+부하(load average)는 **보지 않는다** — 변동이 커서 스레드 수를 흔들면 오히려 나쁘다.
+상한을 정확히 아는 것이 목적이고, 그보다 적게 쓸지는 정책이다.
+
+숫자를 직접 주면 그걸 쓰되, **가용 코어보다 많으면 경고한다.**
+
+```text
+[WARN] ncnn_threads=4 가 가용 코어 1 보다 많다 — 스핀 대기로 수 배 느려질 수 있다
+       (근거 {'os_cpu_count': 8, 'affinity': 8, 'cgroup_limit': 1.0, 'chosen': 1})
+```
+
+이 경고가 뜨면 §6.6 의 320 ms 상황이다. `ncnn_threads: 0` 으로 두면 안 뜬다.
+
+### 8.2 `OMP_WAIT_POLICY=passive` — 안전망
+
+launch 파일이 설정한다. **OpenMP 는 라이브러리 로드 시점에 이 값을 읽으므로** 프로세스가
+시작된 뒤에는 못 바꾼다 — `ros2 run` 으로 직접 띄우면 빠지고, 노드가 경고를 낸다.
+
+| 스레드 / 실효 코어 | active (기본) | **passive** |
+|---|---:|---:|
+| 4 / 1 | 320~360 ms | **33.5 ms** |
+| 1 / 1 | 21.4 ms | 22.5 ms |
+
+**맞을 때 손해가 1 ms, 틀렸을 때 이득이 290 ms 다.** 비대칭이 커서 기본으로 깐다.
+스레드 자동 감지가 틀릴 여지(예: cgroup 없이 부하만 높은 경우)를 덮는 보험이다.
+
+```bash
+# 끄고 비교하려면
+ros2 launch amet_bringup detector.launch.py profile:=sim omp_wait_policy:=active
+```
+
+### 8.3 확인 방법
+
+`~/latency` JSON 에 적용된 값이 함께 나온다 — 설정이 실제로 먹었는지 여기서 본다.
+
+```json
+{"processed_fps": 14.8, "keep_ratio": 0.99, "total_ms_median": 22.1,
+ "ncnn_threads": 4, "omp_wait_policy": "passive", "budget_ms": 66.7}
+```
+
+### 8.4 라즈베리 파이에서 예상되는 것
+
+Pi 5 는 **Cortex-A76 4 코어**다. 이 두 대책이 다루는 것과 다루지 못하는 것을 구분해 둔다.
+
+| | 대책이 있나 |
+|---|---|
+| 컨테이너·cpuset 으로 코어가 묶임 | ✅ 자동 감지 |
+| 다른 노드가 코어를 점유 (부하) | ⚠️ **감지 못 한다** — cgroup 이 없으면 4 로 보인다. `passive` 가 완화하지만 근본 해결은 스레드를 2~3 으로 낮추는 것 |
+| A76 이 x86 보다 느림 | ❌ 대책 없음 — 실측만이 답 |
+
+그래서 08-25 실측은 **반드시 다른 노드를 모두 띄운 상태**에서 한다.
+한가한 Pi 에서 잰 값은 대회 상황을 대표하지 못한다.
+
+확인 순서:
+
+1. `ncnn_threads: 0` 으로 띄우고 로그의 자동 감지 값을 본다 (4 로 나올 가능성이 높다)
+2. `processed_fps` 가 14 이상인가
+3. 14 미만이면 `ncnn_threads` 를 3 → 2 → 1 로 낮추며 다시 본다
+4. 그래도 모자라면 해상도 export 를 바꾼다(`detect-cones_v10_256_ncnn_model` 등).
+   **`imgsz` 파라미터만 바꾸는 것은 효과가 없다** — 입력 크기가 export 에 박혀 있다

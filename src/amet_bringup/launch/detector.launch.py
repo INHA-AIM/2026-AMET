@@ -19,7 +19,7 @@
 """
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
@@ -35,6 +35,14 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        # **OpenMP 는 라이브러리 로드 시점에 이 값을 읽는다** — 프로세스가 시작된 뒤에는
+        # 바꿀 수 없어서 여기서 설정한다. active(기본)면 유휴 스레드가 스핀하며 코어를
+        # 먹어서, 스레드가 가용 코어보다 많을 때 320 ms vs 33 ms 로 벌어진다(s2-runbook 6.6).
+        # 스레드 수를 정확히 맞추면 차이가 거의 없으므로(21.4 vs 22.5 ms) 손해 없는 안전망이다.
+        SetEnvironmentVariable("OMP_WAIT_POLICY", LaunchConfiguration("omp_wait_policy")),
+        DeclareLaunchArgument("omp_wait_policy", default_value="passive",
+                              choices=["passive", "active"],
+                              description="가용 코어를 예측할 수 없을 때의 안전망"),
         DeclareLaunchArgument("profile", default_value="sim",
                               choices=["sim", "vehicle", "mock"],
                               description="내참이 프로파일마다 다르다. 틀리면 거리·방위가 어긋난다"),
