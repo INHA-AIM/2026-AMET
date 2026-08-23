@@ -18,17 +18,53 @@ class OpticalAxisGroundIntersectionTest(unittest.TestCase):
     """카메라 광축이 지면과 만나는 점은 정확히 이미지 정중앙(CX, CY)에 투영돼야 한다."""
 
     def test_ground_intersection_projects_to_image_center(self):
-        theta = math.radians(14.818)
-        cx, _, cz = cp.CAMERA_POSITION
-        t = cz / math.sin(theta)
-        ground_point = (cx + t * math.cos(theta), 0.0, 0.0)
-        vehicle_pose = (0.0, 0.0, 0.0, 0.0)
+        """여러 틸트 각도에서 성립해야 한다.
 
-        pixel = cp.world_to_pixel(ground_point, vehicle_pose, theta)
+        광학 중심이 틸트축에서 33 mm 떨어져 있어 각도마다 위치가 달라진다. 위치를 고정하고
+        각도만 돌리면 이 불변식이 15deg 부근에서만 성립하고 다른 각도에서 조용히 깨진다.
+        """
+        for deg in (0.0, 10.0, 14.818, 15.0, 20.0, 25.0):
+            with self.subTest(tilt_deg=deg):
+                theta = math.radians(deg)
+                cx, _, cz = cp.camera_position_for_pitch(theta)
+                if deg == 0.0:
+                    # 광축이 지면과 만나지 않는다. 대신 정면 무한원이 중앙에 오는지 본다.
+                    pixel = cp.world_to_pixel((1e6, 0.0, cz), (0.0, 0.0, 0.0, 0.0), theta)
+                else:
+                    t = cz / math.sin(theta)
+                    pixel = cp.world_to_pixel((cx + t * math.cos(theta), 0.0, 0.0),
+                                              (0.0, 0.0, 0.0, 0.0), theta)
+                self.assertIsNotNone(pixel)
+                self.assertAlmostEqual(pixel[0], cp.CX, places=6)
+                self.assertAlmostEqual(pixel[1], cp.CY, places=6)
 
-        self.assertIsNotNone(pixel)
-        self.assertAlmostEqual(pixel[0], cp.CX, places=6)
-        self.assertAlmostEqual(pixel[1], cp.CY, places=6)
+    def test_camera_position_follows_tilt(self):
+        """틸트하면 광학 중심이 호를 그린다 — 고정 상수로 두면 각도를 바꿀 때 틀어진다."""
+        p0 = cp.camera_position_for_pitch(0.0)
+        p15 = cp.camera_position_for_pitch(math.radians(15.0))
+        p20 = cp.camera_position_for_pitch(math.radians(20.0))
+        self.assertAlmostEqual(p0[2] - p15[2], 0.008242, places=5, msg="0->15deg 에서 8.2 mm 내려간다")
+        self.assertLess(p20[2], p15[2], "더 숙이면 더 내려간다")
+        self.assertGreater(p20[0], p15[0], "더 숙이면 조금 앞으로 나온다")
+        # 틸트축에서의 거리는 보존된다 (회전이므로)
+        for p in (p0, p15, p20):
+            r = math.hypot(p[0] - cp.CAMERA_TILT_PIVOT[0], p[2] - cp.CAMERA_TILT_PIVOT[2])
+            self.assertAlmostEqual(r, math.hypot(*cp.CAMERA_TILT_ARM[::2]), places=9)
+
+    def test_legacy_constant_was_derived_at_14_818deg(self):
+        """예전 상수가 **어느 각도의 값이었는지** 못 박아 둔다.
+
+        bev.py 주석의 14.818deg(joint -0.258631)에서 마이크로미터 단위로 일치한다.
+        우리 수집 데이터는 15.182deg 라 0.2 mm(1 m 에서 0.04 px) 어긋나 있었다 — 무시할
+        수준이지만, "이 상수는 모든 각도에 쓸 수 있다"는 오해를 막기 위한 기록이다.
+        """
+        p = cp.camera_position_for_pitch(math.radians(14.818))
+        self.assertAlmostEqual(p[0], cp.CAMERA_POSITION[0], places=6)
+        self.assertAlmostEqual(p[2], cp.CAMERA_POSITION[2], places=6)
+
+        used = cp.camera_position_for_pitch(math.radians(15.182))
+        self.assertLess(abs(used[2] - cp.CAMERA_POSITION[2]), 0.0005,
+                        "실제 수집 각도에서의 오차는 0.5 mm 미만이어야 한다")
 
     def test_point_left_of_axis_projects_left_of_center(self):
         """차량 좌측(+Y)의 점은 픽셀 u 가 CX 보다 작아야 한다(광학 +X = base -Y)."""

@@ -38,8 +38,34 @@ FY = FX  # Gazebo perspective camera, square pixel 가정
 CX = IMAGE_WIDTH / 2.0
 CY = IMAGE_HEIGHT / 2.0
 
-# 카메라 마운트 위치 (base_footprint 기준, m) — opencv/bev.py 의 SDF 오프셋 계산과 동일.
+# 카메라 마운트 (base_footprint 기준, m) — physicar model.sdf 의 운동학 체인 그대로.
+#
+#   base_footprint --(0.050, 0, 0.1195)--> camera_pan_joint
+#                  --(0.025, 0, 0.013)---> camera_tilt_joint      <- 여기서 틸트 회전
+#                  --(0.030, 0, 0.014)---> camera_link
+#
+# 광학 중심이 **틸트축에서 33 mm 떨어져 있어** 틸트하면 함께 호를 그린다. 각도만 돌리고
+# 위치를 고정하면 틀린다 — 틸트 0deg 와 15deg 사이에서 높이가 8.1 mm 차이 난다.
+CAMERA_TILT_PIVOT = (0.050 + 0.025, 0.0, 0.1195 + 0.013)
+CAMERA_TILT_ARM = (0.030, 0.0, 0.014)
+
+#: 기존 상수. 15deg 로 계산된 값이었다(2026-08-23 SDF 체인으로 검산, 오차 0.2 mm).
+#: 지금은 :func:`camera_position_for_pitch` 가 각도별로 계산하므로 참고용으로만 남긴다.
 CAMERA_POSITION = (0.107583, 0.0, 0.138362)
+
+
+def camera_position_for_pitch(pitch_down_rad):
+    """틸트 각도에 맞는 광학 중심 위치 ``(x, y, z)`` — base_footprint 기준.
+
+    왜 함수인가: 예전에는 상수 하나였는데 **그 값은 틸트 15deg 로 계산된 것**이었다.
+    우리 데이터가 전부 15deg 라 맞아떨어졌지만, 각도를 바꾸면 조용히 틀어진다
+    (20deg 에서 3.0 mm, 0deg 에서 8.1 mm). 각도는 노드 파라미터로 바꿀 수 있으므로
+    상수로 두면 언젠가 라벨이 이유 없이 나빠진다.
+    """
+    c, s = math.cos(pitch_down_rad), math.sin(pitch_down_rad)
+    ax, _, az = CAMERA_TILT_ARM
+    px, py, pz = CAMERA_TILT_PIVOT
+    return (px + ax * c + az * s, py, pz - ax * s + az * c)
 
 #: 실측 pan 이 이 값(rad)을 넘으면 투영이 부정확할 수 있다고 경고해야 한다.
 PAN_WARN_TOLERANCE_RAD = math.radians(1.0)
@@ -108,10 +134,11 @@ def world_to_base(world_point, vehicle_pose):
 def base_to_optical(base_point, pitch_down_rad):
     """base 좌표 점을 camera optical 좌표로."""
     rot = build_base_from_optical_axes(pitch_down_rad)
+    cam = camera_position_for_pitch(pitch_down_rad)
     relative = (
-        base_point[0] - CAMERA_POSITION[0],
-        base_point[1] - CAMERA_POSITION[1],
-        base_point[2] - CAMERA_POSITION[2],
+        base_point[0] - cam[0],
+        base_point[1] - cam[1],
+        base_point[2] - cam[2],
     )
     return _mat_transpose_mul(rot, relative)
 
