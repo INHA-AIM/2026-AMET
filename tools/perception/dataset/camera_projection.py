@@ -143,12 +143,69 @@ def base_to_optical(base_point, pitch_down_rad):
     return _mat_transpose_mul(rot, relative)
 
 
-def optical_to_pixel(optical_point):
-    """camera optical 좌표 점을 픽셀 ``(u, v)`` 로. 카메라 뒤에 있으면 ``None``."""
+# 시뮬 카메라는 **이상적인 핀홀이 아니다.** model.sdf 의 <distortion> 블록:
+#   k1=-0.045  k2=-0.0001  k3=0.001  p1=-0.0003  p2=-0.0001  center 0.5 0.5
+# 이걸 빼먹으면 화면 중심에서 멀수록 라벨이 안쪽으로 밀린다 — 가장자리에서 14 px 다.
+# (2026-08-23 실측으로 발견. 그 전까지 "왜곡 없는 핀홀"로 잘못 알고 있었다.)
+K1, K2, K3 = -0.045, -0.0001, 0.001
+P1, P2 = -0.0003, -0.0001
+
+#: 왜곡 모델을 적용할 최대 정규화 반경. 이미지 모서리가 r=1.49 다
+#: (hypot(240,180)/FX). 그 밖은 **외삽**이고, k3*r^6 항이 부호를 뒤집어
+#: r=5 에서 radial=15.4 가 되어 **화면 밖 물체를 중앙으로 끌어당긴다.**
+#: 가드 없이 돌렸다가 투영 박스가 41% 늘어난 적이 있다 (2026-08-23).
+MAX_DISTORT_RADIUS = 2.0
+
+#: SDF 계수를 그대로 쓰면 반경 오차의 **절반만** 사라진다(실측: 기울기 -0.060 -> -0.031,
+#: 콘과 신호등이 독립적으로 같은 값). 실효 왜곡이 SDF 값의 약 2 배라는 뜻이다.
+#: 원인(Gazebo 의 정규화 규약 등)은 미상이므로 **실측으로 보정한 배율**을 곱한다.
+#: 1.0 이면 SDF 값 그대로. 근거는 docs/perception-training-runbook.md 16.
+DISTORTION_GAIN = 2.07
+
+
+def apply_lens_distortion(x, y):
+    """정규화 좌표에 시뮬 렌즈 왜곡을 적용한다.
+
+    **나누는 방향**이다 — Gazebo 의 왜곡 플러그인은 주변부를 바깥으로 확대한다.
+    2026-08-23 에 신호등 하우징 1898 개로 세 모델을 대조해 정했다:
+
+        그대로(핀홀)          오차 중앙값 10.63 px
+        Brown 정방향 r*(1+..)            13.07 px   (더 나빠진다)
+        Brown 역방향 r/(1+..)             7.84 px   <- 채택
+
+    Args:
+        x, y: ``z`` 로 나눈 정규화 이미지 좌표.
+
+    Returns:
+        왜곡이 반영된 ``(x, y)``.
+    """
+    r2 = x * x + y * y
+    if r2 > MAX_DISTORT_RADIUS * MAX_DISTORT_RADIUS:
+        # 이미지 훨씬 바깥이다. 모델을 외삽하면 안 되고, 어차피 뒤에서 잘린다.
+        return (x, y)
+    radial = 1.0 + DISTORTION_GAIN * (K1 * r2 + K2 * r2 * r2 + K3 * r2 * r2 * r2)
+    if abs(radial) < 1e-9:      # 이론상 도달 불가. 0 나눗셈만 막는다.
+        return (x, y)
+    xd, yd = x / radial, y / radial
+    # 접선 성분은 크기가 1/1000 수준이라 반경 보정 뒤에 더한다.
+    xd += 2.0 * P1 * x * y + P2 * (r2 + 2.0 * x * x)
+    yd += P1 * (r2 + 2.0 * y * y) + 2.0 * P2 * x * y
+    return (xd, yd)
+
+
+def optical_to_pixel(optical_point, distort=True):
+    """camera optical 좌표 점을 픽셀 ``(u, v)`` 로. 카메라 뒤에 있으면 ``None``.
+
+    Args:
+        distort: ``False`` 면 이상적인 핀홀로 투영한다(왜곡 도입 전 동작 재현용).
+    """
     x, y, z = optical_point
     if z <= 1e-6:
         return None
-    return (FX * x / z + CX, FY * y / z + CY)
+    xn, yn = x / z, y / z
+    if distort:
+        xn, yn = apply_lens_distortion(xn, yn)
+    return (FX * xn + CX, FY * yn + CY)
 
 
 def world_to_pixel(world_point, vehicle_pose, pitch_down_rad):

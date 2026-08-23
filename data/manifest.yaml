@@ -425,3 +425,438 @@ datasets:
     traffic_light: 3224
   scenario: 여러 세션 통합 학습 세트
   environment: '필터: cone 6m, traffic_light 5m'
+- id: labels-20260821_123251_brightness_0.2
+  created_at: '2026-08-23T20:53:28'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123251_brightness_0.2/bag
+  artifact_path: data/sessions/20260821_123251_brightness_0.2/dataset
+  frame_count: 984
+  skipped_frame_count: 4
+  max_gap_ms: 100.0
+  pose_lag_ms: 69.69
+  class_counts:
+    cone: 2216
+    traffic_light: 458
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.2
+- id: labels-20260821_123430_brightness_0.6
+  created_at: '2026-08-23T20:53:29'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123430_brightness_0.6/bag
+  artifact_path: data/sessions/20260821_123430_brightness_0.6/dataset
+  frame_count: 907
+  skipped_frame_count: 8
+  max_gap_ms: 100.0
+  pose_lag_ms: 64.29
+  class_counts:
+    cone: 1979
+    traffic_light: 459
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.6
+- id: labels-20260821_123702_brightness_1.0
+  created_at: '2026-08-23T20:53:30'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123702_brightness_1.0/bag
+  artifact_path: data/sessions/20260821_123702_brightness_1.0/dataset
+  frame_count: 824
+  skipped_frame_count: 6
+  max_gap_ms: 100.0
+  pose_lag_ms: 82.64
+  class_counts:
+    cone: 2099
+    traffic_light: 272
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.0
+- id: labels-20260821_123828_brightness_1.5
+  created_at: '2026-08-23T20:53:31'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123828_brightness_1.5/bag
+  artifact_path: data/sessions/20260821_123828_brightness_1.5/dataset
+  frame_count: 825
+  skipped_frame_count: 8
+  max_gap_ms: 100.0
+  pose_lag_ms: 53.12
+  class_counts:
+    cone: 1918
+    traffic_light: 358
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.5
+- id: labels-20260821_124002_brightness_2.0
+  created_at: '2026-08-23T20:53:32'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_124002_brightness_2.0/bag
+  artifact_path: data/sessions/20260821_124002_brightness_2.0/dataset
+  frame_count: 624
+  skipped_frame_count: 3
+  max_gap_ms: 100.0
+  pose_lag_ms: 49.43
+  class_counts:
+    cone: 1340
+    traffic_light: 307
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_2.0
+- id: labels-20260822_193459_start_line_light
+  created_at: '2026-08-23T20:53:34'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193459_start_line_light/bag
+  artifact_path: data/sessions/20260822_193459_start_line_light/dataset
+  frame_count: 1506
+  skipped_frame_count: 9
+  max_gap_ms: 100.0
+  pose_lag_ms: 35.74
+  class_counts:
+    cone: 1478
+    traffic_light: 1489
+  scenario: 출발선 정지, 신호등 정면, 적/녹 토글
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 start_line_light, 정지 상태 + 전후진 소폭
+- id: labels-20260822_193918_offset_left
+  created_at: '2026-08-23T20:53:38'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193918_offset_left/bag
+  artifact_path: data/sessions/20260822_193918_offset_left/dataset
+  frame_count: 1982
+  skipped_frame_count: 20
+  max_gap_ms: 100.0
+  pose_lag_ms: 46.51
+  class_counts:
+    cone: 4240
+    traffic_light: 748
+  scenario: 반시계 1랩, 좌측(내벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_left
+- id: labels-20260822_194257_offset_right
+  created_at: '2026-08-23T20:53:40'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_194257_offset_right/bag
+  artifact_path: data/sessions/20260822_194257_offset_right/dataset
+  frame_count: 1735
+  skipped_frame_count: 9
+  max_gap_ms: 100.0
+  pose_lag_ms: 28.84
+  class_counts:
+    cone: 3548
+    traffic_light: 682
+  scenario: 반시계 1랩, 우측(외벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_right
+- id: training-cones_v5
+  created_at: '2026-08-23T20:53:45'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 라벨 필터링 (tools/perception/dataset/filter_labels.py)
+  source_bag: data/sessions/20260821_123251_brightness_0.2/dataset, data/sessions/20260821_123430_brightness_0.6/dataset,
+    data/sessions/20260821_123702_brightness_1.0/dataset, data/sessions/20260821_123828_brightness_1.5/dataset,
+    data/sessions/20260821_124002_brightness_2.0/dataset, data/sessions/20260822_193459_start_line_light/dataset,
+    data/sessions/20260822_193918_offset_left/dataset, data/sessions/20260822_194257_offset_right/dataset
+  artifact_path: data/training/cones_v5
+  frame_count: 9387
+  skipped_frame_count: 0
+  class_counts:
+    cone: 14116
+    traffic_light: 3406
+  scenario: 여러 세션 통합 학습 세트
+  environment: '필터: cone 6m, traffic_light 5m'
+- id: labels-20260821_123251_brightness_0.2
+  created_at: '2026-08-23T20:54:48'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123251_brightness_0.2/bag
+  artifact_path: data/sessions/20260821_123251_brightness_0.2/dataset
+  frame_count: 984
+  skipped_frame_count: 4
+  max_gap_ms: 100.0
+  pose_lag_ms: 69.69
+  class_counts:
+    cone: 1508
+    traffic_light: 335
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.2
+- id: labels-20260821_123430_brightness_0.6
+  created_at: '2026-08-23T20:54:50'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123430_brightness_0.6/bag
+  artifact_path: data/sessions/20260821_123430_brightness_0.6/dataset
+  frame_count: 907
+  skipped_frame_count: 8
+  max_gap_ms: 100.0
+  pose_lag_ms: 64.29
+  class_counts:
+    cone: 1275
+    traffic_light: 359
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.6
+- id: labels-20260821_123702_brightness_1.0
+  created_at: '2026-08-23T20:54:51'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123702_brightness_1.0/bag
+  artifact_path: data/sessions/20260821_123702_brightness_1.0/dataset
+  frame_count: 824
+  skipped_frame_count: 6
+  max_gap_ms: 100.0
+  pose_lag_ms: 82.64
+  class_counts:
+    cone: 1487
+    traffic_light: 239
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.0
+- id: labels-20260821_123828_brightness_1.5
+  created_at: '2026-08-23T20:54:52'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123828_brightness_1.5/bag
+  artifact_path: data/sessions/20260821_123828_brightness_1.5/dataset
+  frame_count: 825
+  skipped_frame_count: 8
+  max_gap_ms: 100.0
+  pose_lag_ms: 53.12
+  class_counts:
+    cone: 1224
+    traffic_light: 305
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.5
+- id: labels-20260821_124002_brightness_2.0
+  created_at: '2026-08-23T20:54:53'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_124002_brightness_2.0/bag
+  artifact_path: data/sessions/20260821_124002_brightness_2.0/dataset
+  frame_count: 624
+  skipped_frame_count: 3
+  max_gap_ms: 100.0
+  pose_lag_ms: 49.43
+  class_counts:
+    cone: 965
+    traffic_light: 257
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_2.0
+- id: labels-20260822_193459_start_line_light
+  created_at: '2026-08-23T20:54:55'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193459_start_line_light/bag
+  artifact_path: data/sessions/20260822_193459_start_line_light/dataset
+  frame_count: 1506
+  skipped_frame_count: 9
+  max_gap_ms: 100.0
+  pose_lag_ms: 35.74
+  class_counts:
+    cone: 60
+    traffic_light: 1489
+  scenario: 출발선 정지, 신호등 정면, 적/녹 토글
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 start_line_light, 정지 상태 + 전후진 소폭
+- id: labels-20260822_193918_offset_left
+  created_at: '2026-08-23T20:54:59'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193918_offset_left/bag
+  artifact_path: data/sessions/20260822_193918_offset_left/dataset
+  frame_count: 1982
+  skipped_frame_count: 20
+  max_gap_ms: 100.0
+  pose_lag_ms: 46.51
+  class_counts:
+    cone: 3123
+    traffic_light: 639
+  scenario: 반시계 1랩, 좌측(내벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_left
+- id: labels-20260822_194257_offset_right
+  created_at: '2026-08-23T20:55:01'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_194257_offset_right/bag
+  artifact_path: data/sessions/20260822_194257_offset_right/dataset
+  frame_count: 1735
+  skipped_frame_count: 9
+  max_gap_ms: 100.0
+  pose_lag_ms: 28.84
+  class_counts:
+    cone: 2475
+    traffic_light: 544
+  scenario: 반시계 1랩, 우측(외벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_right
+- id: training-cones_v5
+  created_at: '2026-08-23T20:55:06'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 라벨 필터링 (tools/perception/dataset/filter_labels.py)
+  source_bag: data/sessions/20260821_123251_brightness_0.2/dataset, data/sessions/20260821_123430_brightness_0.6/dataset,
+    data/sessions/20260821_123702_brightness_1.0/dataset, data/sessions/20260821_123828_brightness_1.5/dataset,
+    data/sessions/20260821_124002_brightness_2.0/dataset, data/sessions/20260822_193459_start_line_light/dataset,
+    data/sessions/20260822_193918_offset_left/dataset, data/sessions/20260822_194257_offset_right/dataset
+  artifact_path: data/training/cones_v5
+  frame_count: 9387
+  skipped_frame_count: 0
+  class_counts:
+    cone: 10795
+    traffic_light: 3215
+  scenario: 여러 세션 통합 학습 세트
+  environment: '필터: cone 6m, traffic_light 5m'
+- id: labels-20260821_123251_brightness_0.2
+  created_at: '2026-08-23T20:56:52'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123251_brightness_0.2/bag
+  artifact_path: data/sessions/20260821_123251_brightness_0.2/dataset
+  frame_count: 984
+  skipped_frame_count: 4
+  max_gap_ms: 100.0
+  pose_lag_ms: 69.69
+  class_counts:
+    cone: 1491
+    traffic_light: 329
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.2
+- id: labels-20260821_123430_brightness_0.6
+  created_at: '2026-08-23T20:56:53'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123430_brightness_0.6/bag
+  artifact_path: data/sessions/20260821_123430_brightness_0.6/dataset
+  frame_count: 907
+  skipped_frame_count: 8
+  max_gap_ms: 100.0
+  pose_lag_ms: 64.29
+  class_counts:
+    cone: 1251
+    traffic_light: 358
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.6
+- id: labels-20260821_123702_brightness_1.0
+  created_at: '2026-08-23T20:56:54'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123702_brightness_1.0/bag
+  artifact_path: data/sessions/20260821_123702_brightness_1.0/dataset
+  frame_count: 824
+  skipped_frame_count: 6
+  max_gap_ms: 100.0
+  pose_lag_ms: 82.64
+  class_counts:
+    cone: 1353
+    traffic_light: 237
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.0
+- id: labels-20260821_123828_brightness_1.5
+  created_at: '2026-08-23T20:56:55'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123828_brightness_1.5/bag
+  artifact_path: data/sessions/20260821_123828_brightness_1.5/dataset
+  frame_count: 825
+  skipped_frame_count: 8
+  max_gap_ms: 100.0
+  pose_lag_ms: 53.12
+  class_counts:
+    cone: 1179
+    traffic_light: 301
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.5
+- id: labels-20260821_124002_brightness_2.0
+  created_at: '2026-08-23T20:56:56'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_124002_brightness_2.0/bag
+  artifact_path: data/sessions/20260821_124002_brightness_2.0/dataset
+  frame_count: 624
+  skipped_frame_count: 3
+  max_gap_ms: 100.0
+  pose_lag_ms: 49.43
+  class_counts:
+    cone: 935
+    traffic_light: 250
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_2.0
+- id: labels-20260822_193459_start_line_light
+  created_at: '2026-08-23T20:56:59'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193459_start_line_light/bag
+  artifact_path: data/sessions/20260822_193459_start_line_light/dataset
+  frame_count: 1506
+  skipped_frame_count: 9
+  max_gap_ms: 100.0
+  pose_lag_ms: 35.74
+  class_counts:
+    cone: 52
+    traffic_light: 1479
+  scenario: 출발선 정지, 신호등 정면, 적/녹 토글
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 start_line_light, 정지 상태 + 전후진 소폭
+- id: labels-20260822_193918_offset_left
+  created_at: '2026-08-23T20:57:02'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193918_offset_left/bag
+  artifact_path: data/sessions/20260822_193918_offset_left/dataset
+  frame_count: 1982
+  skipped_frame_count: 20
+  max_gap_ms: 100.0
+  pose_lag_ms: 46.51
+  class_counts:
+    cone: 3022
+    traffic_light: 622
+  scenario: 반시계 1랩, 좌측(내벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_left
+- id: labels-20260822_194257_offset_right
+  created_at: '2026-08-23T20:57:05'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_194257_offset_right/bag
+  artifact_path: data/sessions/20260822_194257_offset_right/dataset
+  frame_count: 1735
+  skipped_frame_count: 9
+  max_gap_ms: 100.0
+  pose_lag_ms: 28.84
+  class_counts:
+    cone: 2402
+    traffic_light: 531
+  scenario: 반시계 1랩, 우측(외벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_right
+- id: training-cones_v6
+  created_at: '2026-08-23T20:57:09'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 603b31302e10a41a9e0ad2359b674ed384304c7c
+  source: S3 라벨 필터링 (tools/perception/dataset/filter_labels.py)
+  source_bag: data/sessions/20260821_123251_brightness_0.2/dataset, data/sessions/20260821_123430_brightness_0.6/dataset,
+    data/sessions/20260821_123702_brightness_1.0/dataset, data/sessions/20260821_123828_brightness_1.5/dataset,
+    data/sessions/20260821_124002_brightness_2.0/dataset, data/sessions/20260822_193459_start_line_light/dataset,
+    data/sessions/20260822_193918_offset_left/dataset, data/sessions/20260822_194257_offset_right/dataset
+  artifact_path: data/training/cones_v6
+  frame_count: 9387
+  skipped_frame_count: 0
+  class_counts:
+    cone: 10474
+    traffic_light: 3221
+  scenario: 여러 세션 통합 학습 세트
+  environment: '필터: cone 6m, traffic_light 5m'
