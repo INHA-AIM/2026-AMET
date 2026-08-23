@@ -69,6 +69,41 @@ CLASS_MAP = {
 
 DEFAULT_MAX_GAP_MS = 100.0
 
+#: ``--pose-lag-ms auto`` 의 기본. 카메라 경로가 pose 보다 늦게 bag 에 들어오는 만큼을
+#: header.stamp 로 직접 재서 보정한다. 숫자를 주면 그 값을 쓰고, 0 이면 예전 동작.
+DEFAULT_POSE_LAG_MS = "auto"
+
+
+def measure_camera_lag_ms(data):
+    """카메라가 pose 보다 얼마나 늦게 bag 에 도착하는지 잰다 (ms).
+
+    두 토픽 모두 같은 시뮬 시계로 ``header.stamp`` 를 달고 나오지만, bag 에 기록되는
+    시각은 각자의 경로 지연만큼 늦다. 카메라는 JPEG 인코딩 + gz 브리지 + DDS 를 거쳐
+    **50 ms 이상** 늦다(2026-08-23 실측: 두 세션에서 53.4 / 51.4 ms). pose 는 3~10 ms 다.
+
+    bag 수신 시각으로 매칭하면 이미지가 **미래의 pose** 와 짝지어진다. 직진에서는 티가
+    안 나지만 회전 중에는 모든 물체가 yaw_rate x lag 만큼 **거리와 무관하게** 밀린다 —
+    먼 물체일수록 박스 크기 대비 치명적이다.
+
+    Returns:
+        float: 보정할 지연(ms). 잴 수 없으면 0.0.
+    """
+    def offsets(items):
+        out = []
+        for bag_ns, msg in items:
+            header = getattr(msg, "header", None)
+            if header is None:
+                continue
+            h = int(header.stamp.sec) * 10 ** 9 + int(header.stamp.nanosec)
+            if h:
+                out.append((bag_ns - h) / 1e6)
+        return sorted(out)
+
+    cam, pose = offsets(data["camera"]), offsets(data["pose"])
+    if len(cam) < 10 or len(pose) < 10:
+        return 0.0
+    return cam[len(cam) // 2] - pose[len(pose) // 2]
+
 
 def read_bag_messages(bag_path):
     """bag 을 순차로 읽어 필요한 토픽의 메시지를 모은다.
@@ -223,7 +258,7 @@ def session_context(bag_path):
     return scenario, ", ".join(parts)
 
 
-def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad):
+def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_ms=0.0):
     bag_path = Path(bag_path)
     session_name = bag_path.parent.name if bag_path.name == "bag" else bag_path.name
 
@@ -251,10 +286,18 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad):
     skipped_decode = 0
     pan_warned = False
 
+    # 카메라 경로(JPEG 인코딩 + 브리지 + DDS)가 pose 폴링보다 느려서, bag 수신 시각으로
+    # 맞추면 이미지가 **더 늦은** pose 와 짝지어진다. 직진에서는 안 보이지만 회전 중에는
+    # 모든 물체가 yaw_rate*dt 만큼 거리와 무관하게 밀린다(2026-08-23 실측 12.1 px per rad/s).
+    if pose_lag_ms == "auto":
+        pose_lag_ms = measure_camera_lag_ms(data)
+        print(f"  카메라 경로 지연 실측: {pose_lag_ms:.1f} ms (pose 기준) — 매칭을 그만큼 앞당긴다")
+    lag_ns = int(float(pose_lag_ms) * 1e6)
     for stamp_ns, cam_msg in data["camera"]:
-        joint_msg, joint_gap = find_nearest(data["joint"], stamp_ns)
-        pose_msg, pose_gap = find_nearest(data["pose"], stamp_ns)
-        objects, objects_gap = find_nearest(data["objects"], stamp_ns)
+        ref_ns = stamp_ns - lag_ns
+        joint_msg, joint_gap = find_nearest(data["joint"], ref_ns)
+        pose_msg, pose_gap = find_nearest(data["pose"], ref_ns)
+        objects, objects_gap = find_nearest(data["objects"], ref_ns)
 
         if joint_msg is None or pose_msg is None or objects is None:
             skipped_gap += 1
@@ -348,6 +391,7 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad):
         "frame_count": frame_count,
         "skipped_frame_count": skipped_gap + skipped_decode,
         "max_gap_ms": max_gap_ms,
+        "pose_lag_ms": round(float(pose_lag_ms), 2),
         "class_counts": class_counts,
         "scenario": scenario,
         "environment": environment,
@@ -358,6 +402,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bag", help="세션 디렉터리(내부에 bag/ 포함) 또는 bag 디렉터리 자체")
     parser.add_argument("--output", help="출력 디렉터리 (기본: bag 상위 디렉터리/dataset)")
+    parser.add_argument(
+        "--pose-lag-ms", default=DEFAULT_POSE_LAG_MS,
+        help="카메라가 pose 보다 이만큼(ms) 늦게 도착한다고 보고 매칭을 앞당긴다. "
+             f"'auto' 면 header.stamp 로 직접 잰다 (기본 {DEFAULT_POSE_LAG_MS}). 0 이면 예전 동작",
+    )
     parser.add_argument(
         "--max-gap-ms", type=float, default=DEFAULT_MAX_GAP_MS,
         help=f"이 값(ms)을 넘는 매칭 간격이 있으면 프레임을 건너뜀 (기본 {DEFAULT_MAX_GAP_MS})",
@@ -376,7 +425,9 @@ def main():
 
     output_dir = Path(args.output).expanduser() if args.output else bag_path.parent / "dataset"
 
-    generate(bag_path, output_dir, args.max_gap_ms, math.radians(args.pan_warn_tolerance_deg))
+    generate(bag_path, output_dir, args.max_gap_ms,
+             math.radians(args.pan_warn_tolerance_deg),
+             args.pose_lag_ms if args.pose_lag_ms == "auto" else float(args.pose_lag_ms))
 
 
 if __name__ == "__main__":

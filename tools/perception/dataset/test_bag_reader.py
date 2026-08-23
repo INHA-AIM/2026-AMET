@@ -194,3 +194,48 @@ class GenerateLabelsIntegrationTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 gl.read_bag_messages(path)
         self.assertIn(gl.OBJECTS_TOPIC, str(cm.exception))
+
+
+class CameraLagTest(unittest.TestCase):
+    """카메라 경로 지연 실측 — 회전 중 라벨이 밀리는 것을 막는다."""
+
+    class _Msg:
+        def __init__(self, sec, nanosec):
+            self.header = type("H", (), {"stamp": type("S", (), {
+                "sec": sec, "nanosec": nanosec})()})()
+
+    def _data(self, cam_lag_ms, pose_lag_ms, n=20):
+        """header.stamp 는 같고 bag 수신 시각만 지연만큼 다른 데이터."""
+        import generate_labels as gl  # noqa: F401
+        mk = lambda lag: [
+            (i * 10**8 + int(lag * 1e6), self._Msg(i // 10, (i % 10) * 10**8))
+            for i in range(n)
+        ]
+        return {"camera": mk(cam_lag_ms), "pose": mk(pose_lag_ms)}
+
+    def test_measures_difference(self):
+        import generate_labels as gl
+        self.assertAlmostEqual(
+            gl.measure_camera_lag_ms(self._data(56.0, 3.0)), 53.0, places=3)
+
+    def test_zero_when_paths_match(self):
+        import generate_labels as gl
+        self.assertAlmostEqual(gl.measure_camera_lag_ms(self._data(5.0, 5.0)), 0.0, places=6)
+
+    def test_zero_when_too_few_samples(self):
+        import generate_labels as gl
+        self.assertEqual(gl.measure_camera_lag_ms(self._data(56.0, 3.0, n=5)), 0.0)
+
+    def test_ignores_messages_without_usable_stamp(self):
+        """header 가 없거나 stamp 가 0 인 메시지는 세지 않는다."""
+        import generate_labels as gl
+        d = self._data(56.0, 3.0)
+        d["camera"].append((10**9, object()))            # header 없음
+        d["camera"].append((10**9, self._Msg(0, 0)))      # stamp 0
+        self.assertAlmostEqual(gl.measure_camera_lag_ms(d), 53.0, places=3)
+
+    def test_median_resists_outliers(self):
+        import generate_labels as gl
+        d = self._data(56.0, 3.0)
+        d["camera"][0] = (d["camera"][0][0] + 10**9, d["camera"][0][1])   # 1초 튄 프레임
+        self.assertAlmostEqual(gl.measure_camera_lag_ms(d), 53.0, places=3)
