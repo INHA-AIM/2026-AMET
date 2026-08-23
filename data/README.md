@@ -90,6 +90,19 @@ cd data && tar -cf exports/amet_bags_$(date +%Y%m%d).tar \
   sessions/*/bag sessions/*/meta.json sessions/*/topics.txt
 ```
 
+세션이 늘어나면 **새로 녹화한 것만** 묶는 편이 낫다(이미 내려받은 것을 또 받지 않는다).
+
+| 압축 | 담긴 세션 | 크기 |
+|---|---|---:|
+| `amet_bags_20260823.tar` | 08-21 조도 5 + 08-22 정지/오프셋 3 (13 토픽) | 634 MB |
+| `amet_bags_20260823_detector_v12.tar` | 08-23 v12 손주행 4 (**18 토픽** — 검출기 출력 포함) | 789 MB |
+
+**옮기기 전에 세션이 쓸 만한지 확인한다** — 프레임 수만 정상인데 반 바퀴만 돈 세션이 있다.
+
+```bash
+python3 tools/perception/data_collection/session_report.py data/sessions/<세션>
+```
+
 받은 뒤 로컬에서:
 
 ```bash

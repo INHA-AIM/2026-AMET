@@ -13,6 +13,8 @@
 #   SCENARIO            시나리오 메모 (예: "콘 6개 예선배치, 시계방향 1랩")
 #   NOTES               자유 메모
 #   TAG                 세션 폴더명에 덧붙일 짧은 태그 (예: brightness_1.0)
+#   EXTRA_TOPICS        추가로 녹화할 토픽 (공백 구분). 인지 노드 출력까지 같이 담을 때 쓴다.
+#                       예: EXTRA_TOPICS="/amet/perception/state /amet_detector/debug/compressed"
 #   SKIP_LOCK_CHECK=1   카메라 자세 확인 건너뛰기 (권장하지 않음)
 set -euo pipefail
 
@@ -40,6 +42,14 @@ TOPICS=(
   /sim_truth_publisher/traffic_lights
   /sim_truth_publisher/world
 )
+
+# 인지 결과까지 같은 bag 에 담고 싶을 때 쓴다(검출기 디버그 이미지·진단 등). 없는 토픽은
+# rosbag2 가 기다리기만 하므로 무해하지만, 필수 목록에는 넣지 않는다 — 노드가 안 떠 있어도
+# 원본 수집은 되어야 한다.
+if [[ -n "${EXTRA_TOPICS:-}" ]]; then
+  # shellcheck disable=SC2206
+  TOPICS+=(${EXTRA_TOPICS})
+fi
 
 # 이게 없으면 라벨을 만들 수 없다. 없으면 녹화 자체를 거부한다.
 REQUIRED=(
