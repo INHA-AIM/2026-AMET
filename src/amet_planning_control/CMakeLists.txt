@@ -29,7 +29,12 @@ target_compile_features(control_node PUBLIC cxx_std_17)
 target_link_libraries(control_node amet_planning_control_core)
 ament_target_dependencies(control_node amet_msgs geometry_msgs nav_msgs rclcpp visualization_msgs)
 
-install(TARGETS control_node
+add_executable(collision_check_probe src/collision_check_probe.cpp)
+target_compile_features(collision_check_probe PUBLIC cxx_std_17)
+target_link_libraries(collision_check_probe amet_planning_control_core)
+ament_target_dependencies(collision_check_probe amet_msgs rclcpp)
+
+install(TARGETS control_node collision_check_probe
   DESTINATION lib/${PROJECT_NAME}
 )
 install(DIRECTORY src/CollisionCheck src/Control src/Planning src/Global

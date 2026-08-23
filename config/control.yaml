@@ -15,11 +15,12 @@ amet_planning_control:
 
     # Local planning
     candidate_path_count: 9
-    lateral_sample_spacing_m: 0.12
+    lateral_sample_spacing_m: 0.06
     planning_horizon_m: 0.80
     path_sample_spacing_m: 0.04
     center_offset_weight: 1.0
     smoothness_weight: 0.15
+    drivable_area_weight: 5.0
 
     # Vehicle geometry
     wheelbase_m: 0.18

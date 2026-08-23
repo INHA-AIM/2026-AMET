@@ -42,6 +42,14 @@ CAMERA_QOS = QoSProfile(
     reliability=QoSReliabilityPolicy.BEST_EFFORT,
 )
 
+# 판단제어는 경로와 주행 가능 격자의 최신 결과만 사용한다.
+# 과거 프레임을 쌓지 않되 최신 메시지는 신뢰성 있게 전달한다.
+PLANNING_QOS = QoSProfile(
+    history=QoSHistoryPolicy.KEEP_LAST,
+    depth=1,
+    reliability=QoSReliabilityPolicy.RELIABLE,
+)
+
 
 # ============================================================
 # 1. PhysiCar SIM camera parameters
@@ -2622,7 +2630,7 @@ def main():
     planning_lane_publisher = node.create_publisher(
         PlanningLaneResult,
         planning_lane_topic,
-        10
+        PLANNING_QOS
     )
     visualization_mode = str(
         node.declare_parameter(

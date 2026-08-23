@@ -46,11 +46,12 @@ amet_planning_control:
     odom_timeout_sec: 0.5                        # odom timeout
     # ===== 후보 경로 샘플링 =====
     candidate_path_count: 9                      # 홀수 후보 개수
-    lateral_sample_spacing_m: 0.12               # 횡방향 후보 간격
+    lateral_sample_spacing_m: 0.06               # 횡방향 후보 간격(9개 기준 최대 ±0.24m)
     planning_horizon_m: 0.80                     # 계획 거리
     path_sample_spacing_m: 0.04                  # 경로점 간격
     center_offset_weight: 1.0                    # 중앙선 이탈 비용
     smoothness_weight: 0.15                      # 곡률 변화 비용
+    drivable_area_weight: 5.0                    # 주행불가능 경로점 비율에 곱하는 비용
     # ===== Advanced Stanley 조향 제어 =====
     wheelbase_m: 0.18                            # 휠베이스
     control_point_offset_m: 0.0                  # 횡오차 계산점(base_link)

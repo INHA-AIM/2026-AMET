@@ -44,7 +44,7 @@ public:
     obstacle_diameter_max_ = declare_parameter<double>("cone_diameter_max", 0.40);
     min_cluster_points_ = declare_parameter<int>("min_cluster_points", 3);
     physical_obstacle_radius_ = declare_parameter<double>("physical_cone_radius", 0.12);
-    safety_radius_ = declare_parameter<double>("obstacle_radius", 0.22);
+    safety_radius_ = declare_parameter<double>("obstacle_radius", 0.17);
     lidar_x_offset_ = declare_parameter<double>("lidar_x_offset", 0.0);
     lidar_y_offset_ = declare_parameter<double>("lidar_y_offset", 0.0);
     lidar_yaw_offset_ = declare_parameter<double>("lidar_yaw_offset", 0.0);
@@ -297,7 +297,7 @@ private:
   double obstacle_diameter_max_{0.40};
   int min_cluster_points_{3};
   double physical_obstacle_radius_{0.12};
-  double safety_radius_{0.22};
+  double safety_radius_{0.17};
   double lidar_x_offset_{0.0};
   double lidar_y_offset_{0.0};
   double lidar_yaw_offset_{0.0};

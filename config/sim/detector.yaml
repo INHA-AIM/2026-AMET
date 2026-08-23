@@ -1,0 +1,17 @@
+amet_detector:
+  ros__parameters:
+    # 시뮬 카메라 내참. model.sdf 의 horizontal_fov=1.7453, 480x360 에서 유도.
+    # **실차와 다르다** — 같은 픽셀이 다른 각도·거리를 뜻하므로 프로파일을 꼭 맞춘다.
+    fx: 201.39
+    cx: 240.0
+    use_sim_time: true
+    imgsz: 320
+    conf: 0.35
+    # 12 px 미만 박스는 학습 검증도 안 되는 크기다(runbook 15.2). 판단에 쓰지 않는다.
+    min_box_px: 12.0
+    latency_log_period_sec: 5.0
+    # 신호등 색 판정. 시뮬 램프는 S≈254 로 극단적이고 잔디(S≈64,V≈119)를 배제해야 한다.
+    # 2026-08-23 스윕: (40,70)에서는 잔디가 이겨 판정의 절반이 YELLOW 였다.
+    lamp_min_saturation: 150
+    lamp_min_value: 150
+    traffic_confirm_frames: 3

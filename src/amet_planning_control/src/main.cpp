@@ -40,11 +40,12 @@ public:
     const int candidate_count = declare_parameter<int>("candidate_path_count", 9);
     if (candidate_count < 1) throw std::invalid_argument("candidate_path_count must be positive");
     planning_parameters_.candidate_path_count = static_cast<std::size_t>(candidate_count);
-    planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>("lateral_sample_spacing_m", 0.12);
+    planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>("lateral_sample_spacing_m", 0.06);
     planning_parameters_.planning_horizon_m = declare_parameter<float64>("planning_horizon_m", 0.80);
     planning_parameters_.path_sample_spacing_m = declare_parameter<float64>("path_sample_spacing_m", 0.04);
     planning_parameters_.center_offset_weight = declare_parameter<float64>("center_offset_weight", 1.0);
     planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
+    planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight", 5.0);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
@@ -103,6 +104,13 @@ private:
     state_.reference_lane.heading_rad = message->heading_rad;
     state_.reference_lane.has_corner = message->has_corner;
     state_.reference_lane.distance_to_corner_m = message->distance_to_corner_m;
+    state_.reference_lane.drivable_grid.resolution_m = message->drivable_resolution_m;
+    state_.reference_lane.drivable_grid.x_min_m = message->drivable_x_min_m;
+    state_.reference_lane.drivable_grid.y_min_m = message->drivable_y_min_m;
+    state_.reference_lane.drivable_grid.width = message->drivable_width;
+    state_.reference_lane.drivable_grid.height = message->drivable_height;
+    state_.reference_lane.drivable_grid.data.assign(
+      message->drivable_data.begin(), message->drivable_data.end());
     state_.reference_lane.path.clear();
     for (const auto & point : message->path) state_.reference_lane.path.push_back({point.x, point.y});
     last_lane_time_ = steady_clock_.now(); has_lane_ = true;

@@ -13,8 +13,31 @@ inline constexpr float64 c_PI = 3.14159265358979323846;
 inline constexpr float64 c_MIN_SEGMENT_LENGTH_SQUARED = 1.0e-10;
 inline constexpr float64 c_MIN_CURVATURE = 1.0e-9;
 
-struct Point2D {float64 x{0.0}; float64 y{0.0};};
-struct Obstacle2D {std::size_t id{0}; float64 x{0.0}; float64 y{0.0}; float64 radius{0.0};};
+// ==================== 기본 좌표·인지 구조체 ====================
+struct Point2D
+{
+  float64 x{0.0};
+  float64 y{0.0};
+};
+
+struct Obstacle2D
+{
+  std::size_t id{0};
+  float64 x{0.0};
+  float64 y{0.0};
+  float64 radius{0.0};
+};
+
+// 카메라가 base_link 좌표계로 제공하는 주행가능영역 격자 데이터.
+struct DrivableGrid
+{
+  float64 resolution_m{0.0};
+  float64 x_min_m{0.0};
+  float64 y_min_m{0.0};
+  std::size_t width{0};
+  std::size_t height{0};
+  std::vector<std::int8_t> data;
+};
 
 struct PlanningLane
 {
@@ -25,6 +48,7 @@ struct PlanningLane
   float64 heading_rad{0.0};
   bool has_corner{false};
   float64 distance_to_corner_m{0.0};
+  DrivableGrid drivable_grid;
 };
 
 struct SharedDrivingState
@@ -35,16 +59,19 @@ struct SharedDrivingState
   float64 measured_speed_mps{0.0};
 };
 
+// ==================== 플래닝 구조체 ====================
 struct PlanningParameters
 {
   std::size_t candidate_path_count{9};
-  float64 lateral_sample_spacing_m{0.12};
+  float64 lateral_sample_spacing_m{0.06};
   float64 planning_horizon_m{0.80};
   float64 path_sample_spacing_m{0.04};
   float64 center_offset_weight{1.0};
   float64 smoothness_weight{0.15};
+  float64 drivable_area_weight{5.0};
 };
 
+// ==================== 제어 구조체 ====================
 struct ControlParameters
 {
   float64 wheelbase_m{0.18};
@@ -77,6 +104,7 @@ struct CandidatePath
 {
   std::vector<Point2D> path;
   float64 lateral_offset_m{0.0};
+  float64 drivable_area_cost{0.0};
   float64 cost{0.0};
   bool collision{true};
 };
@@ -122,6 +150,7 @@ struct PathTarget
   bool valid{false}; Point2D point; float64 tangent_x{1.0}; float64 tangent_y{0.0};
 };
 
+// 플래닝과 제어가 함께 사용하는 공용 수학·경로 함수 선언.
 [[nodiscard]] bool IsFinite(float64 value) noexcept;
 [[nodiscard]] float64 ClampValue(float64 value, float64 minimum, float64 maximum);
 [[nodiscard]] float64 NormalizeAngle(float64 angle) noexcept;
