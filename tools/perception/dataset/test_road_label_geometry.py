@@ -12,6 +12,8 @@ from road_label_geometry import (
     derive_binary_mask,
     derive_multiclass_mask,
     diversity_key,
+    keep_largest_component,
+    local_route_segment_indices,
     project_route_bands,
     route_frame_metrics,
     snap_road_to_visible_boundaries,
@@ -27,6 +29,17 @@ def straight_route():
 
 
 class ProjectionTest(unittest.TestCase):
+    def test_local_arc_excludes_most_of_closed_route(self):
+        angles = np.linspace(0.0, 2.0 * math.pi, 121, endpoint=False)
+        center = np.column_stack((3.0 * np.cos(angles), 2.0 * np.sin(angles)))
+        radial = center / np.linalg.norm(center, axis=1, keepdims=True)
+        route = RouteGeometry("loop", center, center - radial * 0.35, center + radial * 0.35)
+        selected = local_route_segment_indices(
+            route, (3.0, 0.0, 0.0, math.pi / 2.0), behind_m=0.5, ahead_m=2.0
+        )
+        self.assertGreater(len(selected), 5)
+        self.assertLess(len(selected), len(route.center) // 2)
+
     def test_straight_track_projects_in_front_of_vehicle(self):
         route = straight_route()
         masks = project_route_bands(route, (0.0, 0.0, 0.0, 0.0), math.radians(15.0))
@@ -34,6 +47,9 @@ class ProjectionTest(unittest.TestCase):
         self.assertGreater(np.count_nonzero(masks["road_geometry"]), 1000)
         self.assertEqual(int(masks["road_geometry"][350, 240]), 255)
         self.assertGreater(np.count_nonzero(masks["crop_relevant_road"]), 0)
+        self.assertEqual(
+            np.count_nonzero(masks["road_geometry"] & masks["remote_route_ignore"]), 0
+        )
 
     def test_colour_proposals_are_restricted_to_route_bands(self):
         route = straight_route()
@@ -50,6 +66,14 @@ class ProjectionTest(unittest.TestCase):
 
 
 class DerivationTest(unittest.TestCase):
+    def test_largest_component_removes_remote_island(self):
+        mask = np.zeros((40, 60), np.uint8)
+        mask[10:40, 15:45] = 255
+        mask[2:5, 2:7] = 255
+        cleaned = keep_largest_component(mask)
+        self.assertEqual(np.count_nonzero(cleaned), 900)
+        self.assertEqual(int(cleaned[3, 3]), 0)
+
     def test_visible_white_edge_trims_small_geometry_overshoot(self):
         road = np.zeros((4, 40), np.uint8)
         road[:, 4:36] = 255

@@ -22,12 +22,15 @@ def paired_path(root: Path, image: Path, directory: str) -> Path:
     return root.joinpath(*parts).with_suffix(".png")
 
 
-def selected_images(directory: Path, limit: int) -> list[Path]:
+def selected_images(directory: Path, limit: int, include_stems: set[str] | None = None) -> list[Path]:
     images = sorted(path for path in directory.iterdir() if path.suffix.lower() in IMAGE_SUFFIXES)
     if limit <= 0 or len(images) <= limit:
         return images
     indices = np.linspace(0, len(images) - 1, limit, dtype=int)
-    return [images[int(index)] for index in indices]
+    selected = {images[int(index)] for index in indices}
+    if include_stems:
+        selected.update(path for path in images if path.stem in include_stems)
+    return sorted(selected)
 
 
 def overlay(frame: np.ndarray, road: np.ndarray, ignore: np.ndarray, label: str) -> np.ndarray:
@@ -60,6 +63,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", required=True, help="amet_road_binary.yaml")
     parser.add_argument("--limit-per-split", type=int, default=50)
+    parser.add_argument(
+        "--include-stems",
+        nargs="*",
+        default=[],
+        help="always render these review/regression stems in addition to sampled frames",
+    )
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
@@ -77,7 +86,7 @@ def main() -> None:
         image_directory = root / "images" / split
         output_directory = output_root / split
         output_directory.mkdir(parents=True)
-        images = selected_images(image_directory, args.limit_per_split)
+        images = selected_images(image_directory, args.limit_per_split, set(args.include_stems))
         for image_path in images:
             frame = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
             training_mask = cv2.imread(

@@ -56,9 +56,11 @@ python3 tools/perception/dataset/generate_road_labels.py \
   data/sessions/20260821_123251_brightness_0.2 --strict
 ```
 
-스크립트는 route의 inner/outer polygon을 프레임 pose와 tilt로 투영한다. 노란 점선과 흰
-외곽선은 route 주변 metric band 안에서만 HSV로 추출한다. 콘·신호등 투영 bbox는 `ignore`다.
-실행 직후 `data/manifest.yaml`이 바뀌므로 목록을 커밋한다.
+스크립트는 route의 inner/outer polygon을 프레임 pose와 tilt로 투영한다. `road_full` 양성은
+현재 route 기준 후방 0.75 m부터 전방 누적 경로거리 4.0 m까지다. 이 범위 밖에서 보이는
+반대편·이후 route는 같은 아스팔트를 background로 오학습하지 않도록 `ignore`로 둔다. 노란
+점선과 흰 외곽선은 local route 주변 metric band 안에서만 HSV로 추출하며 콘·신호등 투영
+bbox도 `ignore`다. 실행 직후 `data/manifest.yaml`이 바뀌므로 목록을 커밋한다.
 
 한 번에 전 세션을 만들 때:
 
@@ -111,6 +113,10 @@ git commit -m "data: road binary 학습셋 등록"
 python3 tools/perception/dataset/visualize_road_sem_dataset.py \
   --data data/training/road_binary_v1/amet_road_binary.yaml
 ```
+
+특정 hard frame을 표본 50장에 더해 항상 렌더링하려면 `--include-stems stem1 stem2 ...`를
+붙인다. 녹색은 현재 local road 양성이고, 멀리 보이는 반대편 route의 자홍색은 loss에서
+제외되는 `ignore`다.
 
 ## 4. 학습과 NCNN export
 

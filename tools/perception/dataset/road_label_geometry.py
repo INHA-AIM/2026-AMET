@@ -36,6 +36,8 @@ YELLOW_HIGH = np.array((52, 255, 255), dtype=np.uint8)
 WHITE_LOW = np.array((0, 0, 140), dtype=np.uint8)
 WHITE_HIGH = np.array((180, 80, 255), dtype=np.uint8)
 BOUNDARY_SNAP_MAX_PX = 20
+LOCAL_ROUTE_BEHIND_M = 0.75
+LOCAL_ROUTE_AHEAD_M = 4.0
 
 
 @dataclass(frozen=True)
@@ -110,11 +112,14 @@ def _fill_quads(
     pitch_down_rad: float,
     image_shape: tuple[int, int],
     x_range_m: tuple[float, float] | None = None,
+    segment_indices: Iterable[int] | None = None,
 ) -> np.ndarray:
     height, width = image_shape
     mask = np.zeros((height, width), dtype=np.uint8)
     count = min(len(left), len(right))
-    for index in range(count):
+    indices = range(count) if segment_indices is None else segment_indices
+    for index in indices:
+        index = int(index) % count
         following = (index + 1) % count
         quad = (left[index], left[following], right[following], right[index])
         if x_range_m is not None:
@@ -126,6 +131,60 @@ def _fill_quads(
         if pixels is not None:
             cv2.fillPoly(mask, [pixels], 255)
     return mask
+
+
+def local_route_segment_indices(
+    route: RouteGeometry,
+    vehicle_pose: tuple[float, float, float, float],
+    behind_m: float = LOCAL_ROUTE_BEHIND_M,
+    ahead_m: float = LOCAL_ROUTE_AHEAD_M,
+) -> list[int]:
+    """Return route segments near the ego pose by cumulative path distance.
+
+    Arc-distance selection retains an upcoming curve while excluding a
+    physically nearby opposite or future section of the closed track.  The
+    short section behind the nearest sample lets the polygon reach the image
+    bottom after near-plane clipping.
+    """
+
+    if behind_m < 0.0 or ahead_m <= 0.0:
+        raise ValueError("local route distances must satisfy behind >= 0 and ahead > 0")
+    count = len(route.center)
+    position = np.asarray(vehicle_pose[:2], dtype=np.float64)
+    delta = route.center - position
+    nearest = int(np.argmin(np.einsum("ij,ij->i", delta, delta)))
+    lengths = np.linalg.norm(np.roll(route.center, -1, axis=0) - route.center, axis=1)
+
+    selected: set[int] = set()
+    distance = 0.0
+    index = nearest
+    for _ in range(count):
+        if distance > ahead_m:
+            break
+        selected.add(index)
+        distance += float(lengths[index])
+        index = (index + 1) % count
+
+    distance = 0.0
+    index = (nearest - 1) % count
+    for _ in range(count):
+        if distance > behind_m:
+            break
+        selected.add(index)
+        distance += float(lengths[index])
+        index = (index - 1) % count
+    return sorted(selected)
+
+
+def keep_largest_component(mask: np.ndarray) -> np.ndarray:
+    """Discard projected islands without assuming road lies at bottom-centre."""
+
+    binary = (mask > 0).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    if count <= 1:
+        return np.zeros_like(mask, dtype=np.uint8)
+    largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    return np.where(labels == largest, 255, 0).astype(np.uint8)
 
 
 def _route_normals(route: RouteGeometry) -> np.ndarray:
@@ -143,7 +202,7 @@ def project_route_bands(
     pitch_down_rad: float,
     image_shape: tuple[int, int] = (cp.IMAGE_HEIGHT, cp.IMAGE_WIDTH),
 ) -> dict[str, np.ndarray]:
-    """Project road polygon and broad paint-search bands into an image."""
+    """Project the ego-local road and mark other visible route sections ignored."""
 
     normals = _route_normals(route)
     center_left = route.center + normals * CENTER_BAND_HALF_WIDTH_M
@@ -153,11 +212,41 @@ def project_route_bands(
     outer_left = route.outer + normals * BOUNDARY_BAND_HALF_WIDTH_M
     outer_right = route.outer - normals * BOUNDARY_BAND_HALF_WIDTH_M
 
-    road = _fill_quads(route.inner, route.outer, vehicle_pose, pitch_down_rad, image_shape)
-    center = _fill_quads(center_left, center_right, vehicle_pose, pitch_down_rad, image_shape)
+    local_segments = local_route_segment_indices(route, vehicle_pose)
+    full_road = _fill_quads(route.inner, route.outer, vehicle_pose, pitch_down_rad, image_shape)
+    road = _fill_quads(
+        route.inner,
+        route.outer,
+        vehicle_pose,
+        pitch_down_rad,
+        image_shape,
+        segment_indices=local_segments,
+    )
+    center = _fill_quads(
+        center_left,
+        center_right,
+        vehicle_pose,
+        pitch_down_rad,
+        image_shape,
+        segment_indices=local_segments,
+    )
     boundary = cv2.bitwise_or(
-        _fill_quads(inner_left, inner_right, vehicle_pose, pitch_down_rad, image_shape),
-        _fill_quads(outer_left, outer_right, vehicle_pose, pitch_down_rad, image_shape),
+        _fill_quads(
+            inner_left,
+            inner_right,
+            vehicle_pose,
+            pitch_down_rad,
+            image_shape,
+            segment_indices=local_segments,
+        ),
+        _fill_quads(
+            outer_left,
+            outer_right,
+            vehicle_pose,
+            pitch_down_rad,
+            image_shape,
+            segment_indices=local_segments,
+        ),
     )
     relevant = _fill_quads(
         route.inner,
@@ -166,12 +255,14 @@ def project_route_bands(
         pitch_down_rad,
         image_shape,
         x_range_m=(0.3, 1.0),
+        segment_indices=local_segments,
     )
     return {
         "road_geometry": road,
         "center_search": center,
         "boundary_search": boundary,
         "crop_relevant_road": relevant,
+        "remote_route_ignore": cv2.bitwise_and(full_road, cv2.bitwise_not(road)),
     }
 
 
@@ -256,6 +347,7 @@ def build_source_layers(frame_bgr: np.ndarray, projected: dict[str, np.ndarray])
     yellow = cv2.bitwise_and(cv2.inRange(hsv, YELLOW_LOW, YELLOW_HIGH), projected["center_search"])
     white = cv2.bitwise_and(cv2.inRange(hsv, WHITE_LOW, WHITE_HIGH), projected["boundary_search"])
     road = snap_road_to_visible_boundaries(projected["road_geometry"], white)
+    road = keep_largest_component(road)
     yellow = cv2.bitwise_and(yellow, road)
     white = cv2.bitwise_and(white, road)
     return {

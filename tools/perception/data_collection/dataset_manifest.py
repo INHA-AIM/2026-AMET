@@ -55,7 +55,7 @@ def get_collector():
 
 
 def append_entry(entry):
-    """docs/perception-workflow.md의 데이터 수집 컨벤션에 따라 manifest에 수집본 1건을 추가한다."""
+    """같은 id는 최신 산출물로 교체하고, 새 id는 목록 끝에 추가한다."""
     try:
         if MANIFEST_PATH.exists():
             with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
@@ -64,8 +64,17 @@ def append_entry(entry):
             manifest = {}
 
         manifest.setdefault("schema_version", 1)
-        manifest.setdefault("datasets", [])
-        manifest["datasets"].append(entry)
+        datasets = manifest.setdefault("datasets", [])
+        matches = [
+            index for index, current in enumerate(datasets)
+            if current.get("id") == entry["id"]
+        ]
+        if matches:
+            datasets[matches[0]] = entry
+            for index in reversed(matches[1:]):
+                del datasets[index]
+        else:
+            datasets.append(entry)
 
         with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
             yaml.safe_dump(manifest, f, allow_unicode=True, sort_keys=False)

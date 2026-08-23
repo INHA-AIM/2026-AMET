@@ -36,6 +36,8 @@ from road_label_geometry import (  # noqa: E402
     BOUNDARY_BAND_HALF_WIDTH_M,
     BOUNDARY_SNAP_MAX_PX,
     CENTER_BAND_HALF_WIDTH_M,
+    LOCAL_ROUTE_AHEAD_M,
+    LOCAL_ROUTE_BEHIND_M,
     RouteGeometry,
     build_source_layers,
     project_route_bands,
@@ -140,7 +142,7 @@ def write_schema(
     stats: dict,
 ) -> None:
     schema = {
-        "schema_version": 1,
+        "schema_version": 2,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "git_commit": dataset_manifest.get_git_commit(),
         "world_id": world_payload.get("world_id"),
@@ -150,10 +152,10 @@ def write_schema(
         "image_width": int(camera_shape[1]),
         "image_height": int(camera_shape[0]),
         "layers": {
-            "road_full": "physical track surface including yellow and full white boundary paint",
+            "road_full": "ego-local track surface including yellow and full white boundary paint",
             "center_marking_yellow": "visible yellow center paint; overlaps road_full",
             "outer_boundary_white": "visible left/right outer white paint; overlaps road_full",
-            "ignore": "projected cone/light boxes and uncertain pixels; training ID 255",
+            "ignore": "non-local visible route, projected cone/light boxes and uncertain pixels; training ID 255",
         },
         "derived": {
             "binary": "road = road_full",
@@ -163,6 +165,8 @@ def write_schema(
             "center_search_half_width_m": CENTER_BAND_HALF_WIDTH_M,
             "boundary_search_half_width_m": BOUNDARY_BAND_HALF_WIDTH_M,
             "visible_boundary_snap_max_px": BOUNDARY_SNAP_MAX_PX,
+            "local_route_behind_m": LOCAL_ROUTE_BEHIND_M,
+            "local_route_ahead_m": LOCAL_ROUTE_AHEAD_M,
             "lens_distortion_gain": cp.DISTORTION_GAIN,
         },
         "stats": stats,
@@ -248,8 +252,14 @@ def generate(
             image_path.write_bytes(bytes(camera_message.data))
         projected = project_route_bands(route, vehicle_pose, pitch_down_rad, image_shape)
         layers = build_source_layers(frame, projected)
-        layers["ignore"] = object_ignore_mask(
-            objects, image_shape, vehicle_pose, pitch_down_rad, offsets, visual
+        remote_route_ignore = cv2.bitwise_and(
+            projected["remote_route_ignore"], cv2.bitwise_not(layers["road_full"])
+        )
+        layers["ignore"] = cv2.bitwise_or(
+            remote_route_ignore,
+            object_ignore_mask(
+                objects, image_shape, vehicle_pose, pitch_down_rad, offsets, visual
+            ),
         )
         if not np.any(layers["road_full"]):
             empty_road += 1
@@ -326,7 +336,7 @@ def generate(
             "created_at": datetime.now().isoformat(timespec="seconds"),
             "collector": dataset_manifest.get_collector(),
             "git_commit": dataset_manifest.get_git_commit(),
-            "source": "route projection + geometry-constrained paint masks",
+            "source": "ego-local route projection + ignored remote route + geometry-constrained paint masks",
             "source_bag": dataset_manifest.rel_path(bag_path),
             "artifact_path": dataset_manifest.rel_path(layer_root),
             "frame_count": frame_index,

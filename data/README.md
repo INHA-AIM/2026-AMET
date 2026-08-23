@@ -52,8 +52,9 @@
 
 ## 라벨/수집을 돌렸으면 매니페스트를 바로 커밋한다
 
-`generate_labels.py` 와 `collect_*.py` 는 실행할 때마다 `data/manifest.yaml` 에 한 줄을
-추가한다. 이 파일은 **Git 추적 대상**이라, 커밋하지 않고 두면 다음 사람이
+`generate_labels.py` 와 `collect_*.py` 는 실행할 때마다 `data/manifest.yaml` 에 항목을
+기록한다. 같은 `id`의 재생성 산출물은 기존 항목을 최신 내용으로 교체한다. 이 파일은
+**Git 추적 대상**이라, 커밋하지 않고 두면 다음 사람이
 
 ```
 error: cannot pull with rebase: You have unstaged changes.
