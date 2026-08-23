@@ -5,8 +5,8 @@
 
 ## 지금 할 일
 
-**라벨 파이프라인을 다섯 번 고치고 검출기까지 붙였다(2026-08-24).** 남은 것은
-**Pi 실측**과 **road(C1/C2/C3) 선택**이다.
+**검출기 배포와 binary road Sem 실험 경로까지 붙였다(2026-08-24).** 남은 것은
+**Pi 실측**과 **road Sem 라벨 생성·학습·채택 평가**다.
 
 | 무엇 | 어디 | 상태 |
 |---|---|---|
@@ -16,6 +16,8 @@
 | 학습 세트 (폐기) | `cones_v1` — 신호등 라벨이 박스 하나만큼 아래로 | **쓰지 말 것** |
 | **배포 모델** | `models/object_detection/v12_refined/best_ncnn_model/` | **현재** |
 | 검출기 노드 | `amet_perception/detector_node.py` + `amet_bringup/launch/detector.launch.py` | 완료 |
+| road source layer/학습 도구 | `generate_road_labels.py` + `build_road_sem_dataset.py` | 구현·샘플 검증 완료 |
+| road runtime | `road_sem_node.py` + 독립 `road_sem.launch.py` | shadow 준비, **모델 미학습** |
 
 계보와 각 단계의 근거는 [학습 runbook 맨 앞 "현재 상태"](docs/perception-training-runbook.md).
 중간 산출물 `cones_v4`~`v8` 은 삭제했다 — 문서 번호 절에 나오면 그 시점 기록이다.
@@ -53,8 +55,9 @@
    스레드 1 에서 21 ms 였다(s2-runbook §6.6). `OMP_WAIT_POLICY=passive` 가 안전망이다
 3. **신호등 인식 상한 실측** — 학습은 2 m 까지지만 실제 검출 상한은 재봐야 안다.
    보고 임계를 4 px 로 열어 뒀고 rqt 디버그 이미지에 크기·거리가 찍힌다(s2-runbook §7)
-4. **road 선택 (C1/C2/C3)** — 지연이 예상보다 여유 있어 학습 road 도 후보로 남아 있다.
-   C2/C3 는 연산량 동률이고 C3 는 road 검출 실패가 이진적이다(학습 runbook §10)
+4. **binary road Sem 학습·평가** — 초기 구성은 `Sem road + 기존 HSV centerline + CV road
+   fallback`으로 결정했다. 공통 launch는 아직 바꾸지 않았다. 자동라벨부터 shadow 활성화까지
+   [road Sem runbook](docs/perception-road-sem-runbook.md)을 따른다
 5. **원태 신호등 노드와 통합** — `opencv/traffic_light.py`. 고정 ROI(`x≥300`)를 bbox 로
    바꾸고 그쪽을 fallback 으로. 판제 인터페이스 합의가 먼저다
 6. **콘 라벨을 원뿔 실루엣으로** — collision 직육면체로 만들어서 0.8 m 에서 폭 1.21~1.25배

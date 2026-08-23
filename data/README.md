@@ -22,6 +22,12 @@
 `captures/` 는 [`collect_video.py`](../tools/perception/data_collection/collect_video.py) /
 [`collect_frames.py`](../tools/perception/data_collection/collect_frames.py) 가 채운다.
 
+도로 semantic 학습은 별도 겹침 layer를 보존한다.
+[`generate_road_labels.py`](../tools/perception/dataset/generate_road_labels.py) →
+[`build_road_sem_dataset.py`](../tools/perception/dataset/build_road_sem_dataset.py) 순서이며,
+라벨 정의·검수·실차 반복은
+[`perception-road-sem-runbook.md`](../docs/perception-road-sem-runbook.md)가 정본이다.
+
 세션 안에 `bag` 과 `dataset` 을 같이 두는 이유: 라벨이 어느 bag·어느 코드에서 나왔는지 붙어
 있어야 재현이 된다. 학습용으로 **합친** 세트만 `data/training/` 으로 뺀다.
 

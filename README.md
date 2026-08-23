@@ -172,6 +172,7 @@ push하여 Codespace에만 존재하는 변경 사항을 남기지 않습니다.
 - [인지 파트 개발 지침](docs/perception-workflow.md)
 - [인지 학습 파이프라인 입문](docs/perception-primer.md) — 학습 모델이 처음이라면
 - [S2 수집 실증 runbook](docs/perception-s2-runbook.md) — 시뮬에서 처음 돌릴 때
+- [Binary Road Sem runbook](docs/perception-road-sem-runbook.md) — 자동라벨·학습·shadow·sim2real
 - [시뮬레이터 및 실차 운영 지침](docs/operations.md)
 
 ## 차선 검출 코드

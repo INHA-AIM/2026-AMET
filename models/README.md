@@ -17,6 +17,11 @@ models/
         model.ncnn.bin
         model.ncnn.param
         metadata.yaml
+  road_segmentation/
+    v1_binary/
+      weights/best.pt
+      best_ncnn_model/
+      evaluation.json
 ```
 
 - 모델 버전과 실험은 상위 디렉터리로 구분하고, 각 학습 실행의 최상 checkpoint 이름은
@@ -27,3 +32,5 @@ models/
   HSV 후처리하므로 detector 클래스에 포함하지 않는다.
 - NCNN 디렉터리 이름은 Ultralytics 형식 인식을 위해 반드시 `*_ncnn_model`로 끝낸다.
 - 추가하거나 교체한 파일은 `manifest.yaml`에 경로와 SHA-256 checksum을 기록한다.
+- road 모델은 `evaluate_road_sem.py`의 주행 gate와 PT/NCNN parity를 모두 통과한 경우에만
+  `register_road_sem_model.py`로 등록한다. **현재 등록 모델이 없으면 CV road가 정본**이다.
