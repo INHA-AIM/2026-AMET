@@ -265,7 +265,7 @@ git pull
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
 
 ros2 launch amet_bringup detector.launch.py profile:=sim \
-  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
 ```
 
 **모델은 Git 에 들어 있다.** `git pull` 만 하면 된다 — 따로 파일을 옮길 필요 없다
@@ -317,7 +317,7 @@ bag 을 격리 도메인(`ROS_DOMAIN_ID=42`)에서 재생하고 같은 bag 의 �
 
 ```bash
 ROS_DOMAIN_ID=42 ros2 launch amet_bringup detector.launch.py profile:=sim \
-  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
 ROS_DOMAIN_ID=42 ros2 bag record -o /tmp/det /amet/perception/state /amet_detector/latency </dev/null &
 ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
 ```
@@ -374,6 +374,10 @@ ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
 
 ### 6.4 권고
 
+> ✅ **네 항목 모두 반영됐다 (2026-08-24, 커밋 `1a45561`).** 1·2·3 은 `detector_node` 에,
+> 4 는 해상도별 export 로. 다만 스레드를 고친 뒤 imgsz 이득이 작아져(§6.6) 4 는
+> 우선순위가 내려갔다.
+
 1. **거리는 지면 가정으로 바꾸거나 LiDAR 를 쓴다.** `/lidar_obstacle_detector` 가 이미 돌고
    있으니, 검출기는 방위·클래스, 거리는 LiDAR 가 맡는 조합이 가장 정확하다
 2. **시작할 때 더미 프레임으로 워밍업한다.** 11.5 초 공백은 도전 1회에서 치명적이다
@@ -395,6 +399,9 @@ ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
 
 #### ① `min_box_px` 가 클래스 공통이라 신호등을 2.4 m 에서 잘라낸다
 
+> ✅ **해결됨 (2026-08-24).** 클래스별로 나눴고, 지금은 **검출 보고 임계를 더 낮춰**
+> (light 4 px) 인식 상한을 관찰할 수 있게 열어 뒀다. 신뢰 게이트는 따로다 — §7.
+
 `detector_node` 는 `height < min_box_px` 를 클래스 구분 없이 버린다(`min_box_px: 12.0`).
 핀홀 환산(`d = fx·H/h`, 시뮬 `fx=201.39`)으로 보면 같은 12 px 이 클래스마다 전혀 다른 거리다.
 
@@ -413,6 +420,9 @@ ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
 학습셋을 만들었으니 그 값에 맞추면 된다 — **cone 12 px(6.4 m), traffic_light 6 px(4.75 m)**.
 
 #### ② 라벨 박스가 하우징보다 두껍다 — 모델은 라벨을 충실히 재현한 것
+
+> ✅ **해결됨 (2026-08-24).** 패널 기하로 재생성하고(학습 runbook §24) 보이는 픽셀로
+> 정제했다(§25). 폭 여유 42% → 2%, 가로 중심 어긋남 4.59 px → 0.00 px.
 
 신호등 라벨은 **collision 박스**(0.0326 × 0.08 × 0.1415)로 만들지만, 눈에 보이는 패널은
 훨씬 얇다 — SDF `visual`: body 0.008 × 0.08 × 0.1422(pitch −10°), 램프가 x 로 ~0.0126 까지
@@ -435,12 +445,12 @@ bag 에 기록된다 — `/sim_truth_publisher/traffic_lights` 의 `panel`:
 ```bash
 # 1) 정량 검증 — 격리 도메인에서 bag 재생 + 같은 bag 정답과 대조 (§6.3)
 ROS_DOMAIN_ID=42 ros2 launch amet_bringup detector.launch.py profile:=sim \
-  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
 ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
 
 # 2) 육안 확인 — VNC 화면(:1)에 뷰어를 띄우고 웹 UI 로 손주행
 ros2 launch amet_bringup detector.launch.py profile:=sim debug_image:=true \
-  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
 DISPLAY=:1 ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
 #   브라우저에서 <코드스페이스 주소>/vnc/ 로 접속
 ```
@@ -518,3 +528,137 @@ PhysiCar 스택·판제·제어가 같은 4 코어를 나눠 쓴다** — 즉 �
 > 주최측 공유 Codespace 에서는 320 ms 가 된다. 프로파일 기본값을 바꾸든, 실행할 때
 > `-p ncnn_threads:=1` 로 덮든 하나는 해야 한다.
 
+
+## 7. 신호등 인식 거리 상한 재기 + 게이트 구조 (2026-08-24)
+
+학습은 2 m 까지만 했지만 **실제로 어디까지 검출되는지는 재봐야 안다.** 그래서 검출 보고에는
+제한을 걸지 않고, 신뢰 여부만 따로 게이트한다.
+
+### 7.1 게이트 세 겹
+
+| 게이트 | 기본값 | 무엇을 막나 |
+|---|---:|---|
+| `min_box_px_light` | **4 px (7.1 m)** | 사실상 없음 — **rqt 로 상한을 보려고 열어 뒀다** |
+| `traffic_color_min_px` | 25 px (1.1 m) | 색을 믿지 않는다. 정답 대조에서 15~25 px 는 정답률 35.8% |
+| `traffic_confirm_min_px` | 30 px (0.95 m) | 래치를 걸지 않는다. **되돌릴 수 없으므로 가장 엄격** |
+
+박스가 25 px 미만이면 **"보이지만 색은 모름"** 이다. 진단에 `color_gate: too_small` 로 남는다 —
+"신호등이 아예 안 보임"(`no_light_detected`)과 다르고 대응도 다르다.
+
+### 7.2 rqt 로 상한 읽기
+
+```bash
+ros2 launch amet_bringup detector.launch.py profile:=sim \
+  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model \
+  -p ncnn_threads:=1          # 이 컨테이너는 실효 1 코어다 (§6.6)
+
+ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
+```
+
+디버그 이미지는 **모든 검출**을 그리고 박스마다 `클래스 conf 크기px 거리m` 을 찍는다.
+
+* **굵은 실선** — 보고 게이트 통과 (판단에 쓰임)
+* **어두운 가는 선** — 통과 못 함 (검출은 됐지만 안 씀)
+
+신호등에서 뒤로 물러나며 **박스가 몇 px 에서 사라지는지**를 보면 그게 상한이다.
+숫자가 필요하면 진단 토픽을 본다:
+
+```bash
+ros2 topic echo /amet_detector/traffic_diag
+# {"visible":true,"box_h_px":41.2,"est_range_m":0.69,"det_conf":0.93,
+#  "led_pixels":268,"led_fraction":0.31,"ratios":{"RED":0.0,"GREEN":0.97,"YELLOW":0.02},
+#  "reason":"ok","color_gate":"pass","state":"GREEN","confirmed":true,"green_flag":true}
+```
+
+`reason` 이 왜 UNKNOWN 인지 말해 준다 — `no_lit_pixels`(임계가 높다) /
+`colors_ambiguous`(배경이 들어온다) / `box_below_color_gate`(작다) 는 대응이 각각 다르다.
+**실차 재보정은 이걸 보고 10 분이면 된다.**
+
+### 7.3 출발 신호
+
+`/traffic_light/green_flag` (Bool, **latched**) — 원태 노드와 같은 토픽 이름이라 어느 쪽이
+돌든 판제 코드는 그대로다. TRANSIENT_LOCAL 이라 늦게 구독해도 놓치지 않는다.
+
+래치 조건은 **세 개를 모두** 통과해야 한다: 색 신뢰 크기(25 px) + 확정 크기(30 px) +
+연속 3 프레임 GREEN. 잘못된 GO 는 10 초 패널티이고 래치는 되돌릴 수 없다.
+정답 대조 1972 프레임에서 **`RED→GREEN` 오판은 0 건**이었다.
+
+> YELLOW 는 남겨 둔다. 시뮬에 실제로 있고(red 287 / green 1483 / **yellow 15**)
+> green→yellow→red 전환에 나타난다. 출발 판단은 GREEN 만 보므로 무해하다 —
+> 악영향이 관찰되면 그때 뺀다.
+
+## 8. 지연 대책 — 환경을 스스로 읽는다 (2026-08-24)
+
+§6.6 에서 원인이 **NCNN 스레드 수 × 대기 정책**으로 확정됐다. 문제는 **차량에서 가용 코어를
+미리 알 수 없다**는 것이다 — PhysiCar 스택·판제·제어가 같이 돌고 부하가 시시각각 변한다.
+그래서 설정값을 박지 않고 실행 시점에 센다.
+
+### 8.1 `ncnn_threads: 0` — 자동
+
+`cpu_budget.effective_cpus()` 가 세 가지를 보고 **가장 작은 값**을 쓴다.
+
+| 근거 | 무엇을 잡나 |
+|---|---|
+| `sched_getaffinity` | `taskset`·cpuset 으로 묶인 경우 |
+| cgroup v2 `cpu.max` / v1 `cpu.cfs_quota_us` | 컨테이너 CPU 할당량 |
+| `os.cpu_count()` | 물리 코어 |
+
+부하(load average)는 **보지 않는다** — 변동이 커서 스레드 수를 흔들면 오히려 나쁘다.
+상한을 정확히 아는 것이 목적이고, 그보다 적게 쓸지는 정책이다.
+
+숫자를 직접 주면 그걸 쓰되, **가용 코어보다 많으면 경고한다.**
+
+```text
+[WARN] ncnn_threads=4 가 가용 코어 1 보다 많다 — 스핀 대기로 수 배 느려질 수 있다
+       (근거 {'os_cpu_count': 8, 'affinity': 8, 'cgroup_limit': 1.0, 'chosen': 1})
+```
+
+이 경고가 뜨면 §6.6 의 320 ms 상황이다. `ncnn_threads: 0` 으로 두면 안 뜬다.
+
+### 8.2 `OMP_WAIT_POLICY=passive` — 안전망
+
+launch 파일이 설정한다. **OpenMP 는 라이브러리 로드 시점에 이 값을 읽으므로** 프로세스가
+시작된 뒤에는 못 바꾼다 — `ros2 run` 으로 직접 띄우면 빠지고, 노드가 경고를 낸다.
+
+| 스레드 / 실효 코어 | active (기본) | **passive** |
+|---|---:|---:|
+| 4 / 1 | 320~360 ms | **33.5 ms** |
+| 1 / 1 | 21.4 ms | 22.5 ms |
+
+**맞을 때 손해가 1 ms, 틀렸을 때 이득이 290 ms 다.** 비대칭이 커서 기본으로 깐다.
+스레드 자동 감지가 틀릴 여지(예: cgroup 없이 부하만 높은 경우)를 덮는 보험이다.
+
+```bash
+# 끄고 비교하려면
+ros2 launch amet_bringup detector.launch.py profile:=sim omp_wait_policy:=active
+```
+
+### 8.3 확인 방법
+
+`~/latency` JSON 에 적용된 값이 함께 나온다 — 설정이 실제로 먹었는지 여기서 본다.
+
+```json
+{"processed_fps": 14.8, "keep_ratio": 0.99, "total_ms_median": 22.1,
+ "ncnn_threads": 4, "omp_wait_policy": "passive", "budget_ms": 66.7}
+```
+
+### 8.4 라즈베리 파이에서 예상되는 것
+
+Pi 5 는 **Cortex-A76 4 코어**다. 이 두 대책이 다루는 것과 다루지 못하는 것을 구분해 둔다.
+
+| | 대책이 있나 |
+|---|---|
+| 컨테이너·cpuset 으로 코어가 묶임 | ✅ 자동 감지 |
+| 다른 노드가 코어를 점유 (부하) | ⚠️ **감지 못 한다** — cgroup 이 없으면 4 로 보인다. `passive` 가 완화하지만 근본 해결은 스레드를 2~3 으로 낮추는 것 |
+| A76 이 x86 보다 느림 | ❌ 대책 없음 — 실측만이 답 |
+
+그래서 08-25 실측은 **반드시 다른 노드를 모두 띄운 상태**에서 한다.
+한가한 Pi 에서 잰 값은 대회 상황을 대표하지 못한다.
+
+확인 순서:
+
+1. `ncnn_threads: 0` 으로 띄우고 로그의 자동 감지 값을 본다 (4 로 나올 가능성이 높다)
+2. `processed_fps` 가 14 이상인가
+3. 14 미만이면 `ncnn_threads` 를 3 → 2 → 1 로 낮추며 다시 본다
+4. 그래도 모자라면 해상도 export 를 바꾼다(`detect-cones_v10_256_ncnn_model` 등).
+   **`imgsz` 파라미터만 바꾸는 것은 효과가 없다** — 입력 크기가 export 에 박혀 있다

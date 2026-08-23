@@ -108,3 +108,48 @@ class StateFilterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClassifyDetailTest(unittest.TestCase):
+    """실차에서 임계를 다시 잡으려면 '왜 UNKNOWN 인가'를 알아야 한다."""
+
+    def _call(self, hsv):
+        from amet_perception.traffic_light_color import classify_detail
+        return classify_detail(np.zeros_like(hsv), hsv=hsv)
+
+    def test_ok_reports_ratios(self):
+        state, conf, d = self._call(hsv_patch(60, 254, 252))
+        self.assertEqual(state, GREEN)
+        self.assertEqual(d["reason"], "ok")
+        self.assertGreater(d["ratios"]["GREEN"], 0.9)
+        self.assertGreater(d["led_pixels"], 0)
+
+    def test_unlit_reports_no_lit_pixels(self):
+        """임계가 높아서인지 색이 섞여서인지 구분돼야 대응이 갈린다."""
+        _, _, d = self._call(hsv_patch(0, 5, 20))
+        self.assertEqual(d["reason"], "no_lit_pixels")
+        self.assertEqual(d["led_pixels"], 0)
+
+    def test_ambiguous_reports_colors_ambiguous(self):
+        img = hsv_patch(60, 254, 252, size=10)
+        img.reshape(-1, 3)[:50] = (0, 254, 252)
+        _, _, d = self._call(img)
+        self.assertEqual(d["reason"], "colors_ambiguous")
+        self.assertGreater(d["ratios"]["RED"], 0.3)
+
+    def test_tiny_box_reports_box_too_small(self):
+        _, _, d = self._call(hsv_patch(60, 254, 252, size=4))
+        self.assertEqual(d["reason"], "box_too_small")
+
+    def test_detail_is_json_serialisable(self):
+        """진단 토픽으로 그대로 나간다."""
+        import json
+        _, _, d = self._call(hsv_patch(60, 254, 252))
+        json.loads(json.dumps(d))
+
+    def test_classify_matches_classify_detail(self):
+        from amet_perception.traffic_light_color import classify, classify_detail
+        img = hsv_patch(0, 254, 252)
+        a = classify(np.zeros_like(img), hsv=img)
+        b = classify_detail(np.zeros_like(img), hsv=img)
+        self.assertEqual(a, b[:2])

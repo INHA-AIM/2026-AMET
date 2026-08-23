@@ -17,8 +17,15 @@ amet_detector:
     #   12 px -> cone 6.4 m,  traffic_light 2.4 m
     #    6 px -> cone 12.8 m, traffic_light 4.75 m
     # 학습 거리 한계(filter_labels)에 맞춘다.
+    # 검출 **보고** 임계. 낮게 둔다 — 어디까지 검출되는지 rqt 로 보려면 자르면 안 된다.
     min_box_px_cone: 12.0
-    min_box_px_light: 6.0
+    min_box_px_light: 4.0
+
+    # 신뢰 게이트는 따로다. 정답 대조(n=1972): 25~40 px 96.5%, 15~25 px 35.8%.
+    traffic_color_min_px: 25.0
+    # 래치는 되돌릴 수 없다. 가장 엄격하게 — 잘못된 GO 는 10 초 패널티.
+    traffic_confirm_min_px: 30.0
+    latch_green_flag: true
 
     # 신호등 색 판정. 시뮬 램프는 S≈254 로 극단적이고 잔디(S≈64,V≈119)를 배제해야 한다.
     # **08-25 에 실차 프레임으로 반드시 다시 잡는다** — AWB·IR-cut 부재로 더 흐릴 수 있다.
@@ -28,8 +35,8 @@ amet_detector:
 
     latency_log_period_sec: 5.0
 
-    # NCNN 스레드 수. 0 이면 NCNN 기본값(머신 코어 수 기반).
-    # **가용 코어보다 많으면 오히려 느려진다** — 20코어 머신을 4코어로 제한해 재보니
-    # 스레드 10 에서 66 ms, 스레드 4 에서 7.3 ms 였다(9배).
-    # Pi 5 는 4 코어다. 판제·제어와 나눠 쓰려면 2~3 으로 낮추는 것을 검토한다.
-    ncnn_threads: 4
+    # NCNN 스레드 수. **0 이면 가용 코어를 직접 세서 맞춘다** — 컨테이너 제한과
+    # taskset 까지 본다(cpu_budget.py). 차량에서는 다른 노드와 코어를 나눠 쓰므로
+    # 자동값보다 적게 주고 싶을 수 있다. 그때만 숫자를 넣는다.
+    # 가용 코어보다 많으면 스핀 대기로 15 배까지 느려진다(s2-runbook 6.6).
+    ncnn_threads: 0

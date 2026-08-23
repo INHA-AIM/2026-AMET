@@ -324,8 +324,9 @@ tiny 6.5% · clipped(화면 경계에서 잘림) 2.2% 가 빠진다. 박스가 �
 # 기준을 바꿔 보며 통계만 확인
 python3 tools/perception/dataset/filter_labels.py --dry-run --cone-max-distance 8
 
-# 학습 세트 생성 → data/training/cones_v1/ (이미지는 하드링크, 용량 추가 없음)
-python3 tools/perception/dataset/filter_labels.py --name cones_v1
+# 학습 세트 생성 → data/training/<이름>/ (이미지는 하드링크, 용량 추가 없음)
+# 현재 쓰는 세트는 cones_v12 다 — 학습 runbook 맨 앞 "현재 상태" 참고
+python3 tools/perception/dataset/filter_labels.py --name cones_v12 --light-max-distance 2.0
 ```
 
 판정 로직은 [`filter_labels.py`](../tools/perception/dataset/filter_labels.py) 의 순수 함수

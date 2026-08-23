@@ -54,6 +54,24 @@ Unknown perception values are governed by the validity/detection fields. Model
 tensors, segmentation masks, and framework-specific outputs must remain private
 to the perception package.
 
+### Camera detector topics
+
+`amet_perception/detector_node` fills the `cone_*` and `traffic_*` fields of
+`PerceptionState`. It does **not** touch `road_*` — that belongs to the OpenCV
+BEV path.
+
+| Topic | Type | Contract |
+|---|---|---|
+| `/traffic_light/green_flag` | `std_msgs/Bool` | **Latched start signal.** Latency-insensitive: `TRANSIENT_LOCAL`, so a late subscriber still receives it. Goes `true` once and never returns to `false`. The same topic name is used by `opencv/traffic_light.py`, so consumers do not care which node runs. |
+| `/amet_detector/traffic_diag` | `std_msgs/String` (JSON) | Diagnostic only. Box height, estimated range, lit-pixel count, per-colour ratios, and the reason a state is `UNKNOWN`. Used to retune thresholds on the vehicle. |
+| `/amet_detector/latency` | `std_msgs/String` (JSON) | Diagnostic only. `processed_fps` is the trustworthy figure; `dropped_in_callback` under-reports because `sensor_data` QoS discards inside the middleware. |
+| `/amet_detector/debug/compressed` | `sensor_msgs/CompressedImage` | Diagnostic only. Draws **every** detection with size and range so the usable range can be read off the image. |
+
+`traffic_confirmed` is deliberately conservative — it requires a minimum box
+size for colour (25 px) and for confirmation (30 px) plus three consecutive
+consistent frames. A false GO costs 10 seconds; withholding confirmation only
+makes planning wait.
+
 `/amet/perception/planning_lane` uses
 `amet_msgs/msg/PlanningLaneResult`. Its path is ordered near-to-far in the
 vehicle base frame, where +x is forward and +y is left.
