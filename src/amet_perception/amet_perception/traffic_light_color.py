@@ -108,6 +108,60 @@ def crop_center_x(image, fraction=CENTER_CROP_X):
     return image[:, start:start + keep]
 
 
+def classify_detail(roi_bgr, hsv=None, min_saturation=LED_MIN_SATURATION,
+                    min_value=LED_MIN_VALUE):
+    """:func:`classify` 와 같되 **판정 근거**를 함께 준다.
+
+    실차에서 임계를 다시 잡으려면 "왜 UNKNOWN 인가"를 알아야 한다 — 램프 화소가 없어서인지
+    (임계가 높다), 색이 섞여서인지(배경이 들어온다), 박스가 작아서인지. 그 셋은 대응이 다르다.
+
+    Returns:
+        ``(state, confidence, detail)``. ``detail`` 은 JSON 으로 내보낼 수 있는 dict:
+        ``reason``, ``led_pixels``, ``led_fraction``, ``ratios``(색별), ``roi_px``.
+    """
+    detail = {"reason": "", "led_pixels": 0, "led_fraction": 0.0,
+              "ratios": {}, "roi_px": 0}
+    if roi_bgr is None or roi_bgr.size == 0:
+        detail["reason"] = "empty_roi"
+        return UNKNOWN, 0.0, detail
+    height, width = roi_bgr.shape[:2]
+    if height * width < MIN_BOX_PIXELS:
+        detail["reason"] = "box_too_small"
+        detail["roi_px"] = height * width
+        return UNKNOWN, 0.0, detail
+
+    if hsv is None:
+        if cv2 is None:
+            raise RuntimeError("cv2 가 없으면 hsv 를 직접 넘겨야 한다")
+        hsv = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2HSV)
+    hsv = crop_center_x(hsv)
+    area = hsv.shape[0] * hsv.shape[1]
+    detail["roi_px"] = area
+    hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+
+    led = (sat >= min_saturation) & (val >= min_value)
+    led_count = int(led.sum())
+    detail["led_pixels"] = led_count
+    detail["led_fraction"] = round(led_count / area, 4) if area else 0.0
+    if led_count < MIN_LED_PIXELS or led_count < MIN_LED_FRACTION * area:
+        detail["reason"] = "no_lit_pixels"
+        return UNKNOWN, 0.0, detail
+
+    ratios = {state: float((_hue_mask(hue, ranges) & led).sum()) / led_count
+              for state, ranges in HUE_RANGES.items()}
+    detail["ratios"] = {NAMES[k]: round(v, 3) for k, v in ratios.items()}
+    ranked = sorted(ratios.items(), key=lambda kv: kv[1], reverse=True)
+    (best, top), (_, second) = ranked[0], ranked[1]
+    if top < MIN_RATIO:
+        detail["reason"] = "ratio_too_low"
+        return UNKNOWN, 0.0, detail
+    if (top - second) < MIN_MARGIN:
+        detail["reason"] = "colors_ambiguous"
+        return UNKNOWN, 0.0, detail
+    detail["reason"] = "ok"
+    return best, top, detail
+
+
 def classify(roi_bgr, hsv=None, min_saturation=LED_MIN_SATURATION,
              min_value=LED_MIN_VALUE):
     """``(state, confidence)`` — state 는 위 상수, confidence 는 0~1.
@@ -119,33 +173,11 @@ def classify(roi_bgr, hsv=None, min_saturation=LED_MIN_SATURATION,
     판정하지 못하면 ``(UNKNOWN, 0.0)``. **애매하면 Unknown 을 내는 쪽으로 기운다** —
     잘못된 GO 는 10 초 패널티이고, Unknown 이면 판제가 기다리면 된다.
     """
-    if roi_bgr is None or roi_bgr.size == 0:
-        return UNKNOWN, 0.0
-    height, width = roi_bgr.shape[:2]
-    area = height * width
-    if area < MIN_BOX_PIXELS:
-        return UNKNOWN, 0.0
+    state, confidence, _ = classify_detail(roi_bgr, hsv=hsv,
+                                           min_saturation=min_saturation,
+                                           min_value=min_value)
+    return state, confidence
 
-    if hsv is None:
-        if cv2 is None:
-            raise RuntimeError("cv2 가 없으면 hsv 를 직접 넘겨야 한다")
-        hsv = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2HSV)
-    hsv = crop_center_x(hsv)
-    area = hsv.shape[0] * hsv.shape[1]
-    hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-
-    led = (sat >= min_saturation) & (val >= min_value)
-    led_count = int(led.sum())
-    if led_count < MIN_LED_PIXELS or led_count < MIN_LED_FRACTION * area:
-        return UNKNOWN, 0.0
-
-    ratios = {state: float((_hue_mask(hue, ranges) & led).sum()) / led_count
-              for state, ranges in HUE_RANGES.items()}
-    ranked = sorted(ratios.items(), key=lambda kv: kv[1], reverse=True)
-    (best, top), (_, second) = ranked[0], ranked[1]
-    if top < MIN_RATIO or (top - second) < MIN_MARGIN:
-        return UNKNOWN, 0.0
-    return best, top
 
 
 class StateFilter:

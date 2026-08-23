@@ -518,3 +518,61 @@ PhysiCar 스택·판제·제어가 같은 4 코어를 나눠 쓴다** — 즉 �
 > 주최측 공유 Codespace 에서는 320 ms 가 된다. 프로파일 기본값을 바꾸든, 실행할 때
 > `-p ncnn_threads:=1` 로 덮든 하나는 해야 한다.
 
+
+## 7. 신호등 인식 거리 상한 재기 + 게이트 구조 (2026-08-24)
+
+학습은 2 m 까지만 했지만 **실제로 어디까지 검출되는지는 재봐야 안다.** 그래서 검출 보고에는
+제한을 걸지 않고, 신뢰 여부만 따로 게이트한다.
+
+### 7.1 게이트 세 겹
+
+| 게이트 | 기본값 | 무엇을 막나 |
+|---|---:|---|
+| `min_box_px_light` | **4 px (7.1 m)** | 사실상 없음 — **rqt 로 상한을 보려고 열어 뒀다** |
+| `traffic_color_min_px` | 25 px (1.1 m) | 색을 믿지 않는다. 정답 대조에서 15~25 px 는 정답률 35.8% |
+| `traffic_confirm_min_px` | 30 px (0.95 m) | 래치를 걸지 않는다. **되돌릴 수 없으므로 가장 엄격** |
+
+박스가 25 px 미만이면 **"보이지만 색은 모름"** 이다. 진단에 `color_gate: too_small` 로 남는다 —
+"신호등이 아예 안 보임"(`no_light_detected`)과 다르고 대응도 다르다.
+
+### 7.2 rqt 로 상한 읽기
+
+```bash
+ros2 launch amet_bringup detector.launch.py profile:=sim \
+  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model \
+  -p ncnn_threads:=1          # 이 컨테이너는 실효 1 코어다 (§6.6)
+
+ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
+```
+
+디버그 이미지는 **모든 검출**을 그리고 박스마다 `클래스 conf 크기px 거리m` 을 찍는다.
+
+* **굵은 실선** — 보고 게이트 통과 (판단에 쓰임)
+* **어두운 가는 선** — 통과 못 함 (검출은 됐지만 안 씀)
+
+신호등에서 뒤로 물러나며 **박스가 몇 px 에서 사라지는지**를 보면 그게 상한이다.
+숫자가 필요하면 진단 토픽을 본다:
+
+```bash
+ros2 topic echo /amet_detector/traffic_diag
+# {"visible":true,"box_h_px":41.2,"est_range_m":0.69,"det_conf":0.93,
+#  "led_pixels":268,"led_fraction":0.31,"ratios":{"RED":0.0,"GREEN":0.97,"YELLOW":0.02},
+#  "reason":"ok","color_gate":"pass","state":"GREEN","confirmed":true,"green_flag":true}
+```
+
+`reason` 이 왜 UNKNOWN 인지 말해 준다 — `no_lit_pixels`(임계가 높다) /
+`colors_ambiguous`(배경이 들어온다) / `box_below_color_gate`(작다) 는 대응이 각각 다르다.
+**실차 재보정은 이걸 보고 10 분이면 된다.**
+
+### 7.3 출발 신호
+
+`/traffic_light/green_flag` (Bool, **latched**) — 원태 노드와 같은 토픽 이름이라 어느 쪽이
+돌든 판제 코드는 그대로다. TRANSIENT_LOCAL 이라 늦게 구독해도 놓치지 않는다.
+
+래치 조건은 **세 개를 모두** 통과해야 한다: 색 신뢰 크기(25 px) + 확정 크기(30 px) +
+연속 3 프레임 GREEN. 잘못된 GO 는 10 초 패널티이고 래치는 되돌릴 수 없다.
+정답 대조 1972 프레임에서 **`RED→GREEN` 오판은 0 건**이었다.
+
+> YELLOW 는 남겨 둔다. 시뮬에 실제로 있고(red 287 / green 1483 / **yellow 15**)
+> green→yellow→red 전환에 나타난다. 출발 판단은 GREEN 만 보므로 무해하다 —
+> 악영향이 관찰되면 그때 뺀다.

@@ -34,7 +34,8 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
-from std_msgs.msg import String
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import Bool, String
 
 from amet_msgs.msg import PerceptionState
 from amet_perception import traffic_light_color as tlc
@@ -66,15 +67,24 @@ class DetectorNode(Node):
         # d = fx*H/h 로 12 px 은 cone 6.4 m 이지만 traffic_light 는 2.4 m 다 —
         # 공통 임계를 쓰면 신호등이 2.4 m 밖에서 검출돼도 버려진다.
         # 값은 filter_labels 의 학습 거리 한계에 맞춘다.
+        # **검출 보고 임계**. 낮게 둔다 — 어디까지 검출되는지 진단으로 보려면 자르면 안 된다.
+        # 신뢰 여부는 아래 두 게이트가 따로 판단한다.
         self._min_box_px = {
             CLASS_CONE: float(p("min_box_px_cone", 12.0).value),      # 6.4 m
-            CLASS_LIGHT: float(p("min_box_px_light", 6.0).value),     # 4.75 m
+            CLASS_LIGHT: float(p("min_box_px_light", 4.0).value),     # 7.1 m — 보고만
         }
+        # **색을 믿을 최소 크기.** 정답 대조(n=1972): 25~40 px 96.5%, 15~25 px 35.8%.
+        # 이보다 작으면 신호등이 보인다는 것만 알리고 색은 UNKNOWN 으로 둔다.
+        self._color_min_px = float(p("traffic_color_min_px", 25.0).value)
+        # **확정(래치)에 요구하는 최소 크기.** 잘못된 GO 는 10 초 패널티다.
+        self._confirm_min_px = float(p("traffic_confirm_min_px", 30.0).value)
         # 신호등 색 판정 임계. **시뮬 기준값**이라 실차에서 반드시 다시 잡는다
         # (traffic_light_color 모듈 주석 참고).
         self._lamp_sat = int(p("lamp_min_saturation", tlc.LED_MIN_SATURATION).value)
         self._lamp_val = int(p("lamp_min_value", tlc.LED_MIN_VALUE).value)
         self._light_filter = tlc.StateFilter(int(p("traffic_confirm_frames", 3).value))
+        self._latch_green = bool(p("latch_green_flag", True).value)
+        self._green_flag = False
         self._publish_debug = bool(p("publish_debug_image", False).value)
         self._log_period = float(p("latency_log_period_sec", 5.0).value)
 
@@ -115,6 +125,15 @@ class DetectorNode(Node):
 
         self._pub = self.create_publisher(PerceptionState, "/amet/perception/state", 10)
         self._pub_latency = self.create_publisher(String, "~/latency", 5)
+        # 판제가 쓰는 단발 출발 신호. 원태 노드와 **같은 토픽 이름**이라 어느 쪽이 돌든
+        # 소비자 코드가 그대로다. 래치되므로 늦게 붙어도 놓치지 않게 TRANSIENT_LOCAL.
+        self._pub_green = self.create_publisher(
+            Bool, "/traffic_light/green_flag",
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE))
+        self._pub_green.publish(Bool(data=False))
+        # 실차에서 임계를 다시 잡고 **검출 거리 상한을 보려면** 근거가 필요하다.
+        self._pub_diag = self.create_publisher(String, "~/traffic_diag", 5)
         self._pub_debug = (self.create_publisher(CompressedImage, "~/debug/compressed", 2)
                            if self._publish_debug else None)
         self.create_subscription(CompressedImage, "/camera/image_raw/compressed",
@@ -239,23 +258,54 @@ class DetectorNode(Node):
                                        else self._range_from_height(height, CONE_HEIGHT_M))
             state.cone_confidence = float(conf)
 
+        diag = {"visible": best_light is not None}
         if best_light is not None:
             height, conf, box = best_light
             x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
             x1, y1 = int(box[2]), int(box[3])
-            lamp, purity = tlc.classify(frame[y0:y1, x0:x1],
-                                        min_saturation=self._lamp_sat,
-                                        min_value=self._lamp_val)
-            state.traffic_state = lamp
-            state.traffic_confidence = float(conf * purity)
+            diag.update(box_h_px=round(height, 1),
+                        est_range_m=round(self._range_from_height(height, LIGHT_HEIGHT_M), 2),
+                        det_conf=round(float(conf), 3))
+            if height >= self._color_min_px:
+                lamp, purity, detail = tlc.classify_detail(
+                    frame[y0:y1, x0:x1],
+                    min_saturation=self._lamp_sat, min_value=self._lamp_val)
+                state.traffic_state = lamp
+                state.traffic_confidence = float(conf * purity)
+                diag.update(detail)
+                diag["color_gate"] = "pass"
+            else:
+                # 보이기는 하는데 색을 믿을 크기가 아니다. 판제 입장에서 "안 보임" 과
+                # 다르므로 진단에 남긴다 — PerceptionState 로는 구분이 안 된다.
+                lamp = tlc.UNKNOWN
+                diag["color_gate"] = f"too_small(<{self._color_min_px:.0f}px)"
+                diag["reason"] = "box_below_color_gate"
         else:
             lamp = tlc.UNKNOWN
+            diag["reason"] = "no_light_detected"
 
-        # 확정은 연속 프레임을 요구한다. 잘못된 GO 는 10 초 패널티이고, 확정을 미루는
-        # 손해는 판제가 기다리는 것뿐이다. 신호등이 안 보이면 UNKNOWN 이 들어가 초기화된다.
+        # 확정은 연속 프레임을 요구한다. 신호등이 안 보이면 UNKNOWN 이 들어가 초기화된다.
         confirmed = self._light_filter.update(lamp)
+        big_enough = (best_light is not None
+                      and best_light[0] >= self._confirm_min_px)
         state.traffic_confirmed = bool(confirmed != tlc.UNKNOWN
-                                       and confirmed == state.traffic_state)
+                                       and confirmed == state.traffic_state
+                                       and big_enough)
+        diag["state"] = tlc.NAMES[state.traffic_state]
+        diag["confirmed"] = bool(state.traffic_confirmed)
+
+        # 래치: 한 번 GREEN 이 확정되면 유지한다. 되돌릴 수 없으므로 조건이 가장 엄격하다
+        # — 색 신뢰 크기 + 확정 크기 + 연속 프레임을 모두 통과해야 한다.
+        if (self._latch_green and not self._green_flag
+                and state.traffic_confirmed
+                and state.traffic_state == PerceptionState.TRAFFIC_GREEN):
+            self._green_flag = True
+            self._pub_green.publish(Bool(data=True))
+            self.get_logger().info(
+                f"GREEN 확정 — 출발 신호 발행 (박스 {best_light[0]:.0f}px, "
+                f"conf {state.traffic_confidence:.2f})")
+        diag["green_flag"] = self._green_flag
+        self._pub_diag.publish(String(data=json.dumps(diag)))
 
         self._pub.publish(state)
         t3 = time.perf_counter()
@@ -265,16 +315,39 @@ class DetectorNode(Node):
             self._publish_debug_image(frame, result, msg.header)
 
     def _publish_debug_image(self, frame, result, header):
+        """**거리 제한 없이 모든 검출**을 그린다 — 인식 상한을 눈으로 확인하려면 자르면 안 된다.
+
+        박스마다 크기(px)와 추정 거리를 찍는다. 게이트를 통과한 것은 굵은 실선,
+        통과 못 한 것(너무 작아 판단에 쓰지 않는 것)은 가는 선이다 —
+        "검출은 되는데 안 쓰는" 구간이 어디부터인지 바로 보인다.
+        """
         import cv2
 
         annotated = frame.copy()
         for cls, conf, box in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist(),
                                   result.boxes.xyxy.tolist()):
-            colour = (0, 200, 0) if int(cls) == CLASS_CONE else (0, 160, 255)
+            cls = int(cls)
+            height = box[3] - box[1]
+            used = height >= self._min_box_px.get(cls, 12.0)
+            if cls == CLASS_CONE:
+                colour, real = (80, 220, 80), CONE_HEIGHT_M
+                name = "cone"
+            else:
+                colour, real = (60, 170, 255), LIGHT_HEIGHT_M
+                name = "light"
+            if not used:
+                colour = tuple(c // 2 for c in colour)      # 게이트 미통과는 어둡게
+            ground = self._range_from_ground(box[3])
+            dist = ground if math.isfinite(ground) else self._range_from_height(height, real)
             cv2.rectangle(annotated, (int(box[0]), int(box[1])),
-                          (int(box[2]), int(box[3])), colour, 2)
-            cv2.putText(annotated, f"{conf:.2f}", (int(box[0]), max(10, int(box[1]) - 4)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, colour, 1)
+                          (int(box[2]), int(box[3])), colour, 2 if used else 1)
+            cv2.putText(annotated, f"{name} {conf:.2f} {height:.0f}px {dist:.1f}m",
+                        (int(box[0]), max(9, int(box[1]) - 3)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.32, colour, 1, cv2.LINE_AA)
+        cv2.putText(annotated,
+                    f"green_flag={self._green_flag}  color>={self._color_min_px:.0f}px",
+                    (4, frame.shape[0] - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.35,
+                    (0, 255, 255), 1, cv2.LINE_AA)
         out = CompressedImage()
         out.header = header
         out.format = "jpeg"

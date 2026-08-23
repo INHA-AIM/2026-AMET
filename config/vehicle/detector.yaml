@@ -17,8 +17,15 @@ amet_detector:
     #   12 px -> cone 6.4 m,  traffic_light 2.4 m
     #    6 px -> cone 12.8 m, traffic_light 4.75 m
     # 학습 거리 한계(filter_labels)에 맞춘다.
+    # 검출 **보고** 임계. 낮게 둔다 — 어디까지 검출되는지 rqt 로 보려면 자르면 안 된다.
     min_box_px_cone: 12.0
-    min_box_px_light: 6.0
+    min_box_px_light: 4.0
+
+    # 신뢰 게이트는 따로다. 정답 대조(n=1972): 25~40 px 96.5%, 15~25 px 35.8%.
+    traffic_color_min_px: 25.0
+    # 래치는 되돌릴 수 없다. 가장 엄격하게 — 잘못된 GO 는 10 초 패널티.
+    traffic_confirm_min_px: 30.0
+    latch_green_flag: true
 
     # 신호등 색 판정. 시뮬 램프는 S≈254 로 극단적이고 잔디(S≈64,V≈119)를 배제해야 한다.
     # **08-25 에 실차 프레임으로 반드시 다시 잡는다** — AWB·IR-cut 부재로 더 흐릴 수 있다.
