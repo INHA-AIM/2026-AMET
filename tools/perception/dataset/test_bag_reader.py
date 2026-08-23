@@ -239,3 +239,49 @@ class CameraLagTest(unittest.TestCase):
         d = self._data(56.0, 3.0)
         d["camera"][0] = (d["camera"][0][0] + 10**9, d["camera"][0][1])   # 1초 튄 프레임
         self.assertAlmostEqual(gl.measure_camera_lag_ms(d), 53.0, places=3)
+
+
+class PoseInterpolationTest(unittest.TestCase):
+    """pose 최근접 대신 보간 — 21 Hz 양자화(±24 ms)가 회전 중 ±9.7 px 를 만든다."""
+
+    @staticmethod
+    def _pose(x, y, yaw):
+        import math
+        q = type("Q", (), {"z": math.sin(yaw/2), "w": math.cos(yaw/2)})()
+        pos = type("P", (), {"x": x, "y": y, "z": 0.0})()
+        return type("PS", (), {"pose": type("Pp", (), {"position": pos, "orientation": q})()})()
+
+    def _items(self):
+        return [(0, self._pose(0.0, 0.0, 0.0)), (10**8, self._pose(1.0, 2.0, 1.0))]
+
+    def test_midpoint_is_halfway(self):
+        import generate_labels as gl
+        (x, y, _, yaw), gap = gl.interpolate_vehicle_pose(self._items(), 5 * 10**7)
+        self.assertAlmostEqual(x, 0.5, places=6)
+        self.assertAlmostEqual(y, 1.0, places=6)
+        self.assertAlmostEqual(yaw, 0.5, places=6)
+        self.assertEqual(gap, 0.0, "두 샘플 사이면 간격 위반이 아니다")
+
+    def test_endpoints_exact(self):
+        import generate_labels as gl
+        for t, want in ((0, 0.0), (10**8, 1.0)):
+            (x, *_), _ = gl.interpolate_vehicle_pose(self._items(), t)
+            self.assertAlmostEqual(x, want, places=6)
+
+    def test_outside_range_reports_gap(self):
+        import generate_labels as gl
+        _, gap = gl.interpolate_vehicle_pose(self._items(), -2 * 10**8)
+        self.assertAlmostEqual(gap, 200.0, places=3)
+
+    def test_yaw_wraps_the_short_way(self):
+        """+pi 근처에서 -pi 로 넘어갈 때 반대로 한 바퀴 돌면 안 된다."""
+        import generate_labels as gl, math
+        items = [(0, self._pose(0,0, math.pi - 0.1)), (10**8, self._pose(0,0, -math.pi + 0.1))]
+        (_, _, _, yaw), _ = gl.interpolate_vehicle_pose(items, 5 * 10**7)
+        self.assertAlmostEqual(abs(yaw), math.pi, places=3)
+
+    def test_empty_is_safe(self):
+        import generate_labels as gl
+        pose, gap = gl.interpolate_vehicle_pose([], 0)
+        self.assertIsNone(pose)
+        self.assertEqual(gap, float("inf"))

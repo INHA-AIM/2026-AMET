@@ -191,6 +191,45 @@ def extract_pan_rad(joint_msg):
     return joint_msg.position[joint_msg.name.index(PAN_JOINT_NAME)]
 
 
+def interpolate_vehicle_pose(items, stamp_ns):
+    """``stamp_ns`` 시점의 차량 pose 를 **선형 보간**해서 ``(x, y, z, yaw)`` 로 준다.
+
+    왜 최근접이 아니라 보간인가: pose 는 약 21 Hz(주기 47 ms)다. 최근접을 쓰면 최대
+    ±24 ms 의 양자화 오차가 남고, **2 rad/s 로 돌 때 ±9.7 px** 이다 — 관측된 가로 산포
+    (σ≈10 px)와 같은 크기다. 게다가 지연 보정(``--pose-lag-ms``)이 샘플 간격보다 작으면
+    같은 샘플이 다시 선택돼 **보정이 통째로 무시된다**(2026-08-23 에 실제로 그랬다:
+    지연 28.8 ms 세션에서 v3 와 v4 라벨이 완전히 동일했다).
+
+    yaw 는 ±pi 경계를 넘을 수 있으므로 차이를 정규화해서 보간한다.
+
+    Returns:
+        ``((x, y, z, yaw), gap_ms)``. 두 샘플 사이면 ``gap_ms`` 는 0 이고, 양 끝
+        바깥이면 가장 가까운 샘플까지의 거리다(호출자가 ``max_gap_ms`` 로 거른다).
+    """
+    if not items:
+        return None, float("inf")
+    stamps = [it[0] for it in items]
+    i = bisect.bisect_left(stamps, stamp_ns)
+    if i == 0 or i >= len(items):
+        j = 0 if i == 0 else len(items) - 1
+        return pose_tuple(items[j][1]), abs(stamps[j] - stamp_ns) / 1e6
+    (t0, m0), (t1, m1) = items[i - 1], items[i]
+    span = t1 - t0
+    a = 0.0 if span <= 0 else (stamp_ns - t0) / span
+    p0, p1 = pose_tuple(m0), pose_tuple(m1)
+    dyaw = (p1[3] - p0[3] + math.pi) % (2 * math.pi) - math.pi
+    return (p0[0] + a * (p1[0] - p0[0]),
+            p0[1] + a * (p1[1] - p0[1]),
+            p0[2] + a * (p1[2] - p0[2]),
+            p0[3] + a * dyaw), 0.0
+
+
+def pose_tuple(msg):
+    """PoseStamped -> ``(x, y, z, yaw)``."""
+    return (msg.pose.position.x, msg.pose.position.y, msg.pose.position.z,
+            quaternion_to_yaw(msg.pose.orientation.z, msg.pose.orientation.w))
+
+
 def quaternion_to_yaw(qz, qw):
     """roll/pitch=0 (이 레포 전역 평지 가정) 인 쿼터니언에서 yaw 를 뽑는다."""
     return 2.0 * math.atan2(qz, qw)
@@ -296,10 +335,10 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
     for stamp_ns, cam_msg in data["camera"]:
         ref_ns = stamp_ns - lag_ns
         joint_msg, joint_gap = find_nearest(data["joint"], ref_ns)
-        pose_msg, pose_gap = find_nearest(data["pose"], ref_ns)
+        vehicle_pose, pose_gap = interpolate_vehicle_pose(data["pose"], ref_ns)
         objects, objects_gap = find_nearest(data["objects"], ref_ns)
 
-        if joint_msg is None or pose_msg is None or objects is None:
+        if joint_msg is None or vehicle_pose is None or objects is None:
             skipped_gap += 1
             continue
         if max(joint_gap, pose_gap, objects_gap) > max_gap_ms:
@@ -321,10 +360,10 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
 
         pitch_down_rad = cp.tilt_joint_to_pitch_down_rad(tilt_rad)
         vehicle_pose = (
-            pose_msg.pose.position.x,
-            pose_msg.pose.position.y,
-            pose_msg.pose.position.z,
-            quaternion_to_yaw(pose_msg.pose.orientation.z, pose_msg.pose.orientation.w),
+            vehicle_pose[0],
+            vehicle_pose[1],
+            vehicle_pose[2],
+            vehicle_pose[3],
         )
 
         # 원본 바이트 검증 + 실제 해상도 확인 (재인코딩은 하지 않는다 — collect_frames.py 와 동일 원칙).
