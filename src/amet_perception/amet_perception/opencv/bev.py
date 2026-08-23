@@ -750,9 +750,8 @@ def render_color_bev_path(frame, result, map_x, map_y):
         borderValue=0
     )
 
-    # 왼쪽: 주행 가능 도로와 노란 점선을 남긴 컬러 BEV.
+    # 왼쪽: 원본 컬러 BEV와 최종 경로.
     # 오른쪽: 검출 결과를 바로 검증하기 위한 흰색 이진 마스크.
-    color_bev[drivable_bev == 0] = 0
     drivable_view = cv2.cvtColor(
         drivable_bev,
         cv2.COLOR_GRAY2BGR
