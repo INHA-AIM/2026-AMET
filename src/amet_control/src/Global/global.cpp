@@ -122,26 +122,6 @@ PathTarget FindLookaheadPathTarget(
   return target;
 }
 
-float64 DynamicLookaheadDistance(
-  float64 speed_mps,
-  float64 minimum_lookahead_m,
-  float64 maximum_lookahead_m,
-  float64 speed_gain_sec)
-{
-  if (!IsFinite(speed_mps) || !IsFinite(minimum_lookahead_m) ||
-    !IsFinite(maximum_lookahead_m) || !IsFinite(speed_gain_sec) ||
-    minimum_lookahead_m <= 0.0 || maximum_lookahead_m < minimum_lookahead_m ||
-    speed_gain_sec < 0.0)
-  {
-    throw std::invalid_argument("invalid dynamic lookahead input");
-  }
-
-  return ClampValue(
-    minimum_lookahead_m + std::abs(speed_mps) * speed_gain_sec,
-    minimum_lookahead_m,
-    maximum_lookahead_m);
-}
-
 float64 InterpolateStanleyGain(
   float64 speed_mps,
   float64 minimum_speed_mps,
@@ -196,4 +176,3 @@ std::string_view ControlStatusMessage(ControlStatus status) noexcept
 }
 
 }  // namespace amet_control
-

@@ -39,16 +39,9 @@ public:
     parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.06);
     parameters_.corner_slow_distance_m = declare_parameter<float64>(
       "corner_slow_distance_m", 0.65);
-    parameters_.lookahead_min_m = declare_parameter<float64>("lookahead_min_m", 0.12);
-    parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 0.40);
-    parameters_.lookahead_speed_gain_sec = declare_parameter<float64>(
-      "lookahead_speed_gain_sec", 1.0);
-    parameters_.corner_lookahead_m = declare_parameter<float64>(
-      "corner_lookahead_m", 0.06);
+    parameters_.lookahead_m = declare_parameter<float64>("lookahead_m", 0.12);
     parameters_.enable_corner_shortcut = declare_parameter<bool>(
       "enable_corner_shortcut", true);
-    parameters_.corner_shortcut_lookahead_m = declare_parameter<float64>(
-      "corner_shortcut_lookahead_m", 0.25);
     parameters_.corner_shortcut_stanley_gain_scale = declare_parameter<float64>(
       "corner_shortcut_stanley_gain_scale", 0.40);
     parameters_.minimum_confidence = declare_parameter<float64>("minimum_confidence", 0.50);

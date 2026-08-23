@@ -106,7 +106,7 @@ TEST(AdvancedStanley, CornerReducesCommandedSpeed)
   EXPECT_DOUBLE_EQ(command.linear_velocity_mps, parameters.corner_speed_mps);
   EXPECT_DOUBLE_EQ(
     command.lookahead_distance_m,
-    parameters.corner_shortcut_lookahead_m);
+    parameters.lookahead_m);
   EXPECT_NEAR(
     command.stanley_gain,
     amet_control::InterpolateStanleyGain(
@@ -119,7 +119,7 @@ TEST(AdvancedStanley, CornerReducesCommandedSpeed)
     1.0e-12);
 }
 
-TEST(AdvancedStanley, LookaheadGrowsWithMeasuredSpeed)
+TEST(AdvancedStanley, StraightLookaheadIsIndependentOfMeasuredSpeed)
 {
   const auto parameters = TestParameters();
   const auto slow = amet_control::AdvancedStanleyControl(
@@ -129,8 +129,8 @@ TEST(AdvancedStanley, LookaheadGrowsWithMeasuredSpeed)
 
   ASSERT_TRUE(slow.valid());
   ASSERT_TRUE(fast.valid());
-  EXPECT_DOUBLE_EQ(slow.lookahead_distance_m, parameters.lookahead_min_m);
-  EXPECT_GT(fast.lookahead_distance_m, slow.lookahead_distance_m);
+  EXPECT_DOUBLE_EQ(slow.lookahead_distance_m, parameters.lookahead_m);
+  EXPECT_DOUBLE_EQ(fast.lookahead_distance_m, parameters.lookahead_m);
 }
 
 TEST(AdvancedStanley, CloseCornerShortcutAimsAtFarWaypoint)
@@ -148,9 +148,9 @@ TEST(AdvancedStanley, CloseCornerShortcutAimsAtFarWaypoint)
     lane, 0.10, 0.10, 0.0, 0.1, parameters);
 
   ASSERT_TRUE(command.valid());
-  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.corner_shortcut_lookahead_m);
+  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.lookahead_m);
   EXPECT_NEAR(command.target_point.x, 0.23, 1e-12);
-  EXPECT_NEAR(command.target_point.y, 0.22, 1e-12);
+  EXPECT_NEAR(command.target_point.y, 0.09, 1e-12);
   EXPECT_NEAR(
     command.heading_error_rad,
     std::atan2(command.target_point.y, command.target_point.x),
@@ -175,8 +175,8 @@ TEST(AdvancedStanley, CornerShortcutCanBeDisabled)
     lane, 0.10, 0.10, 0.0, 0.1, parameters);
 
   ASSERT_TRUE(command.valid());
-  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.corner_lookahead_m);
-  EXPECT_NEAR(command.target_point.y, 0.03, 1e-12);
+  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.lookahead_m);
+  EXPECT_NEAR(command.target_point.y, 0.09, 1e-12);
   EXPECT_NEAR(command.heading_error_rad, amet_control::c_PI / 2.0, 1e-12);
 }
 

@@ -32,13 +32,6 @@ TEST(GlobalCalculation, ClosestProjectionUsesForwardPath)
   EXPECT_EQ(projection.segment_index, 0U);
 }
 
-TEST(GlobalCalculation, DynamicLookaheadGrowsWithSpeedAndIsClamped)
-{
-  EXPECT_NEAR(amet_control::DynamicLookaheadDistance(0.0, 0.12, 0.40, 1.0), 0.12, 1e-12);
-  EXPECT_NEAR(amet_control::DynamicLookaheadDistance(0.10, 0.12, 0.40, 1.0), 0.22, 1e-12);
-  EXPECT_NEAR(amet_control::DynamicLookaheadDistance(1.0, 0.12, 0.40, 1.0), 0.40, 1e-12);
-}
-
 TEST(GlobalCalculation, LookaheadTargetFollowsPathAroundCorner)
 {
   const std::vector<amet_control::Point2D> path = {
@@ -66,4 +59,3 @@ TEST(GlobalCalculation, BicycleModelUsesConfiguredWheelbase)
     (void)amet_control::BicycleYawRate(0.1, 0.1, 0.0),
     std::invalid_argument);
 }
-

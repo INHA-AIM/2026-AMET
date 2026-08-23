@@ -40,11 +40,7 @@ void ValidateControlParameters(const ControlParameters & parameters)
   RequireNonNegative(parameters.cruise_speed_mps, "cruise_speed_mps");
   RequireNonNegative(parameters.corner_speed_mps, "corner_speed_mps");
   RequireNonNegative(parameters.corner_slow_distance_m, "corner_slow_distance_m");
-  RequirePositive(parameters.lookahead_min_m, "lookahead_min_m");
-  RequirePositive(parameters.lookahead_max_m, "lookahead_max_m");
-  RequireNonNegative(parameters.lookahead_speed_gain_sec, "lookahead_speed_gain_sec");
-  RequirePositive(parameters.corner_lookahead_m, "corner_lookahead_m");
-  RequirePositive(parameters.corner_shortcut_lookahead_m, "corner_shortcut_lookahead_m");
+  RequirePositive(parameters.lookahead_m, "lookahead_m");
   RequireNonNegative(
     parameters.corner_shortcut_stanley_gain_scale,
     "corner_shortcut_stanley_gain_scale");
@@ -70,12 +66,6 @@ void ValidateControlParameters(const ControlParameters & parameters)
   }
   if (parameters.gain_speed_max_mps <= parameters.gain_speed_min_mps) {
     throw std::invalid_argument("gain_speed_max_mps must exceed gain_speed_min_mps");
-  }
-  if (parameters.lookahead_max_m < parameters.lookahead_min_m) {
-    throw std::invalid_argument("lookahead_max_m must be at least lookahead_min_m");
-  }
-  if (parameters.corner_lookahead_m > parameters.lookahead_max_m) {
-    throw std::invalid_argument("corner_lookahead_m must not exceed lookahead_max_m");
   }
   if (parameters.corner_shortcut_stanley_gain_scale > 1.0) {
     throw std::invalid_argument("corner_shortcut_stanley_gain_scale must be in [0, 1]");
@@ -121,20 +111,9 @@ ControlCommand AdvancedStanleyControl(
     return StopCommand(ControlStatus::kInvalidPath);
   }
 
-  float64 lookahead_distance = DynamicLookaheadDistance(
-    actual_speed_mps,
-    parameters.lookahead_min_m,
-    parameters.lookahead_max_m,
-    parameters.lookahead_speed_gain_sec);
   const bool corner_active =
     lane.has_corner && lane.distance_to_corner_m <= parameters.corner_slow_distance_m;
-  if (corner_active) {
-    if (parameters.enable_corner_shortcut) {
-      lookahead_distance = parameters.corner_shortcut_lookahead_m;
-    } else {
-      lookahead_distance = std::min(lookahead_distance, parameters.corner_lookahead_m);
-    }
-  }
+  const float64 lookahead_distance = parameters.lookahead_m;
   const PathTarget target = FindLookaheadPathTarget(lane.path, projection, lookahead_distance);
   if (!target.valid) {
     return StopCommand(ControlStatus::kInvalidPath);

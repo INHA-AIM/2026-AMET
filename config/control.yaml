@@ -26,10 +26,11 @@ amet_control:
     minimum_confidence: 0.0
 
     # Path preview / waypoint
-    lookahead_min_m: 0.12
-    lookahead_max_m: 0.40
-    lookahead_speed_gain_sec: 0.0
-    corner_lookahead_m: 0.3
+    lookahead_m: 0.12
+
+    # Corner handling changes the target heading and CTE gain, but not LD.
+    enable_corner_shortcut: true
+    corner_shortcut_stanley_gain_scale: 0.40
 
     # Advanced Stanley
     stanley_gain_low_speed: 1.4

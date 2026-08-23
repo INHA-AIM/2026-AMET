@@ -40,12 +40,8 @@ struct ControlParameters
   float64 cruise_speed_mps{0.10};
   float64 corner_speed_mps{0.06};
   float64 corner_slow_distance_m{0.65};
-  float64 lookahead_min_m{0.12};
-  float64 lookahead_max_m{0.40};
-  float64 lookahead_speed_gain_sec{1.0};
-  float64 corner_lookahead_m{0.06};
+  float64 lookahead_m{0.12};
   bool enable_corner_shortcut{true};
-  float64 corner_shortcut_lookahead_m{0.25};
   float64 corner_shortcut_stanley_gain_scale{0.40};
   float64 minimum_confidence{0.50};
   float64 stanley_gain_low_speed{1.4};
@@ -118,11 +114,6 @@ struct PathTarget
   const std::vector<Point2D> & path,
   const PathProjection & projection,
   float64 lookahead_distance_m);
-[[nodiscard]] float64 DynamicLookaheadDistance(
-  float64 speed_mps,
-  float64 minimum_lookahead_m,
-  float64 maximum_lookahead_m,
-  float64 speed_gain_sec);
 [[nodiscard]] float64 InterpolateStanleyGain(
   float64 speed_mps,
   float64 minimum_speed_mps,
