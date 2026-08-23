@@ -200,7 +200,7 @@ BEV_HEIGHT = int(
 )
 PATH_BEV_WINDOW = "AMET Color BEV + Path"
 VISUALIZATION_MODE_OFF = "off"
-VISUALIZATION_MODE_BEV = "bev"
+VISUALIZATION_MODE_GUI = "gui"
 
 # ============================================================
 # 5. Connected Component parameters
@@ -2177,18 +2177,18 @@ class YellowCenterlineDetector:
 
 
 def consume_cli_visualization_mode():
-    """Consume an optional ``off``/``bev`` positional argument before ROS."""
+    """Consume an optional ``off``/``gui`` positional argument before ROS."""
 
     if len(sys.argv) < 2:
-        return VISUALIZATION_MODE_BEV
+        return VISUALIZATION_MODE_GUI
 
     requested_mode = sys.argv[1].strip().lower()
     if requested_mode not in (
         VISUALIZATION_MODE_OFF,
-        VISUALIZATION_MODE_BEV
+        VISUALIZATION_MODE_GUI
     ):
         # --ros-args 등 ROS 2 인자는 수정하지 않는다.
-        return VISUALIZATION_MODE_BEV
+        return VISUALIZATION_MODE_GUI
 
     del sys.argv[1]
     return requested_mode
@@ -2216,31 +2216,21 @@ def main():
         ).value
     ).strip().lower()
 
-    # 기존 실행 명령과의 호환성을 유지한다.
-    legacy_show_path_bev = bool(
-        node.declare_parameter(
-            "show_path_bev",
-            True
-        ).value
-    )
-    if not legacy_show_path_bev:
-        visualization_mode = VISUALIZATION_MODE_OFF
-
     if visualization_mode not in (
         VISUALIZATION_MODE_OFF,
-        VISUALIZATION_MODE_BEV
+        VISUALIZATION_MODE_GUI
     ):
         raise RuntimeError(
-            "visualization_mode must be 'off' or 'bev'"
+            "visualization_mode must be 'off' or 'gui'"
         )
 
-    show_path_bev = (
-        visualization_mode == VISUALIZATION_MODE_BEV
+    show_gui = (
+        visualization_mode == VISUALIZATION_MODE_GUI
     )
     color_bev_map_x = None
     color_bev_map_y = None
 
-    if show_path_bev:
+    if show_gui:
         color_bev_map_x, color_bev_map_y = build_color_bev_map()
         cv2.namedWindow(
             PATH_BEV_WINDOW,
@@ -2267,7 +2257,7 @@ def main():
         f"visualization={visualization_mode.upper()}"
     )
 
-    if not show_path_bev:
+    if not show_gui:
         node.get_logger().info(
             "Timing mode: visualization calculations are disabled "
             "(no remap/imshow/waitKey)"
@@ -2317,7 +2307,7 @@ def main():
                 make_planning_lane_message(result)
             )
 
-            if show_path_bev:
+            if show_gui:
                 visualization_started_at = time.perf_counter()
                 color_bev = render_color_bev_path(
                     frame,
@@ -2373,7 +2363,7 @@ def main():
                     f"dropped={dropped_frames}"
                 )
 
-                if show_path_bev:
+                if show_gui:
                     average_visualization_ms = (
                         1000.0
                         * visualization_time_total_sec
@@ -2410,7 +2400,7 @@ def main():
     except KeyboardInterrupt:
         node.get_logger().info("Ctrl+C detected")
     finally:
-        if show_path_bev:
+        if show_gui:
             cv2.destroyWindow(PATH_BEV_WINDOW)
         node.destroy_node()
         rclpy.shutdown()
