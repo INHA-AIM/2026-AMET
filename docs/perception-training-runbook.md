@@ -36,6 +36,25 @@
 | `cones_v11` | + 신호등 패널 기하 | 미학습(§24) |
 | **`cones_v12`** | **+ 신호등 색 정제** | **현재(§25)** |
 
+### 학습 산출물 위치
+
+전부 **`<워크스페이스>/runs/detect/<이름>/`** 에 있다. 새 학습도 자동으로 여기 저장된다
+(ultralytics `runs_dir` 설정을 워크스페이스로 바꿔 뒀다 — `~/.config/Ultralytics/settings.json`).
+
+```text
+runs/detect/
+  baseline  aug_hsv          # cones_v1 (폐기 라벨)
+  v3_control                 # 라벨 보정 전 대조군
+  v8_aug  v9_aug             # 중간
+  v9_imgsz256                # imgsz 비교
+  v10_light2m                # 신호등 2 m
+  v12_refined                # 현재 배포본
+```
+
+> 한동안 `external/ultralytics-ultralytics/runs/` 아래로 저장됐다. **거기는 남의 레포
+> 클론이라** 재클론하면 사라지고 그쪽 git 상태도 더럽힌다. 2026-08-24 에 전부 옮겼다.
+> 각 실행의 `args.yaml` 에 116 개 하이퍼파라미터가 그대로 있으므로 옮겨도 정보 손실은 없다.
+
 ## 0. 가져갈 것
 
 > **아래는 2026-08-22 시점 기록이다.** 그 뒤 라벨 파이프라인이 여러 번 바뀌었고
