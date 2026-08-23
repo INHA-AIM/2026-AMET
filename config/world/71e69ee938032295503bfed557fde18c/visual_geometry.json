@@ -9,15 +9,45 @@
     "값 출처: /sim_truth_publisher/traffic_lights 의 panel(px, pz, pitch, lamp_r).",
     "콘은 collision 이 보이는 메시와 맞아서 여기 넣지 않는다(offset 0).",
     "",
-    "offset 은 모델 원점 -> 박스 중심(모델 좌표계), pitch 는 y 축 회전이다."
+    "offset 은 모델 원점 -> 박스 중심(모델 좌표계), pitch 는 y 축 회전이다.",
+    "",
+    "by_type 은 이름 대신 objects 토픽의 type 으로 맞춘다 — 콘을 재배치해도 유지된다.",
+    "콘은 collision 이 직육면체지만 보이는 메쉬는 원뿔이다. 8 꼭짓점을 투영하면",
+    "위쪽 모서리가 실루엣 밖으로 나가 박스가 최대 1.96 배 넓어진다(측면 0.8 m).",
+    "shape=cone 은 밑면 원 + 꼭짓점을 투영한다. pose 기준이 중심이 아니라 **바닥**이라",
+    "offset 으로 -size.z/2 만큼 내린다 (objects 의 콘 z 는 0.19 = 박스 중심)."
   ],
   "world": "custom_71e69ee938032295503bfed557fde18c",
   "models": {
     "light1": {
-      "offset": [0.00751, 0.0, 0.07206],
-      "size": [0.008, 0.08, 0.1422],
+      "offset": [
+        0.00751,
+        0.0,
+        0.07206
+      ],
+      "size": [
+        0.008,
+        0.08,
+        0.1422
+      ],
       "pitch": -0.1745,
       "source": "traffic_lights topic panel + SDF visual body"
+    }
+  },
+  "by_type": {
+    "object": {
+      "shape": "cone",
+      "offset": [
+        0.0,
+        0.0,
+        -0.19
+      ],
+      "size": [
+        0.18,
+        0.18,
+        0.38
+      ],
+      "source": "collision 치수 + 보이는 메쉬가 원뿔"
     }
   }
 }

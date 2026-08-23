@@ -333,15 +333,21 @@ def load_visual_geometry(world_id):
     if not path.exists():
         return {}
     raw = json.loads(path.read_text(encoding="utf-8"))
-    out = {}
-    for name, entry in raw.get("models", {}).items():
+
+    def parse(entry):
         sx, sy, sz = entry["size"]
-        out[name] = {
+        return {
             "offset": tuple(entry["offset"]),
             "size": {"x": sx, "y": sy, "z": sz},
             "pitch": float(entry.get("pitch", 0.0)),
+            "shape": entry.get("shape", "box"),
         }
-    return out
+
+    # 이름별(신호등)과 type 별(콘) 둘 다 지원한다. type 별이면 콘을 재배치해도 유지된다.
+    return {
+        "by_name": {n: parse(e) for n, e in raw.get("models", {}).items()},
+        "by_type": {t: parse(e) for t, e in raw.get("by_type", {}).items()},
+    }
 
 
 def session_context(bag_path):
@@ -388,10 +394,12 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
     offsets = load_collision_offsets(world_payload)
     world_id = (world_payload or {}).get("world_id", "")
     visual = load_visual_geometry(world_id)
-    if visual:
-        print("  보이는 메시 기하 적용: " + ", ".join(
-            f"{k} size={tuple(round(x, 4) for x in v['size'].values())} "
-            f"pitch={v['pitch']:.4f}" for k, v in sorted(visual.items())))
+    if visual and (visual["by_name"] or visual["by_type"]):
+        parts = [f"{k} {v['shape']} size={tuple(round(x, 4) for x in v['size'].values())}"
+                 for k, v in sorted(visual["by_name"].items())]
+        parts += [f"type:{k} {v['shape']} size={tuple(round(x, 4) for x in v['size'].values())}"
+                  for k, v in sorted(visual["by_type"].items())]
+        print("  보이는 메시 기하 적용: " + ", ".join(parts))
     nonzero = {k: v for k, v in offsets.items() if any(v)}
     if nonzero:
         print("  박스 중심 보정: " + ", ".join(f"{k} {tuple(v)}" for k, v in sorted(nonzero.items())))
@@ -481,15 +489,18 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
 
             # 보이는 메시 기하가 있으면 collision 대신 그걸 쓴다(신호등 패널).
             # 없으면 collision 박스 + 중심 오프셋 — 예전 동작이다.
-            vis = visual.get(obj.get("name"))
+            vis = (visual.get("by_name", {}).get(obj.get("name"))
+                   or visual.get("by_type", {}).get(obj.get("type")))
             if vis is not None:
                 pose = cp.apply_center_offset(pose, vis["offset"])
                 pose = dict(pose, pitch=vis["pitch"])
                 size = vis["size"]
+                shape = vis["shape"]
             else:
+                shape = "box"
                 # 시뮬 API pose 는 모델 원점 -> 박스 중심으로 옮긴다 (콘은 오프셋 0).
                 pose = cp.apply_center_offset(pose, offsets.get(obj.get("name")))
-            bbox = cp.project_object_bbox(pose, size, vehicle_pose, pitch_down_rad)
+            bbox = cp.project_object_bbox(pose, size, vehicle_pose, pitch_down_rad, shape=shape)
             if bbox is None:
                 continue
 

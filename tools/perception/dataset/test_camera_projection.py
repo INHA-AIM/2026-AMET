@@ -174,3 +174,52 @@ class BboxToYoloTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConeSilhouetteTest(unittest.TestCase):
+    """콘 collision 은 직육면체지만 보이는 메쉬는 원뿔이다."""
+
+    POSE = {"x": 1.0, "y": 0.0, "z": 0.0, "yaw": 0.0}
+    SIZE = {"x": 0.18, "y": 0.18, "z": 0.38}
+
+    def test_base_is_square_not_circle(self):
+        """밑판은 정사각이다. 원으로 모델링하면 대각선에서 1.41 배 좁아진다
+        — 실측에서 렌더 대비 0.79 배로 과보정됐다."""
+        pts = cp.cone_silhouette_world(self.POSE, self.SIZE)
+        base = [p for p in pts if abs(p[2]) < 1e-9]
+        self.assertEqual(len(base), 4, "밑판은 네 점")
+        xs = sorted(p[0] for p in base)
+        self.assertAlmostEqual(xs[-1] - xs[0], 0.18, places=6)
+
+    def test_apex_on_axis_at_full_height(self):
+        pts = cp.cone_silhouette_world(self.POSE, self.SIZE)
+        apex = max(pts, key=lambda p: p[2])
+        self.assertAlmostEqual(apex[2], 0.38, places=6)
+        self.assertAlmostEqual(apex[0], 1.0, places=6)
+        self.assertAlmostEqual(apex[1], 0.0, places=6)
+
+    def test_base_rotates_with_yaw(self):
+        pts = cp.cone_silhouette_world(dict(self.POSE, yaw=math.pi / 4), self.SIZE)
+        base = [p for p in pts if abs(p[2]) < 1e-9]
+        xs = sorted(p[0] for p in base)
+        self.assertAlmostEqual(xs[-1] - xs[0], 0.18 * math.sqrt(2), places=5,
+                               msg="45도면 대각선이 폭이 된다")
+
+    def test_cone_box_is_narrower_than_cuboid(self):
+        """측면 근거리에서 가장 크게 갈린다 — 회피 판단이 일어나는 상황이다."""
+        veh = (0.0, 0.0, 0.0, 0.0)
+        pitch = cp.tilt_joint_to_pitch_down_rad(-0.26497)
+        centre = {"x": 0.8, "y": 0.3, "z": 0.19, "yaw": 0.0}
+        base = {"x": 0.8, "y": 0.3, "z": 0.0, "yaw": 0.0}
+        box = cp.project_object_bbox(centre, self.SIZE, veh, pitch)
+        cone = cp.project_object_bbox(base, self.SIZE, veh, pitch, shape="cone")
+        self.assertIsNotNone(box)
+        self.assertIsNotNone(cone)
+        self.assertLess(cone[2] - cone[0], (box[2] - box[0]) * 0.85)
+
+    def test_default_shape_is_box(self):
+        veh = (0.0, 0.0, 0.0, 0.0)
+        pitch = cp.tilt_joint_to_pitch_down_rad(-0.26497)
+        a = cp.project_object_bbox(self.POSE, self.SIZE, veh, pitch)
+        b = cp.project_object_bbox(self.POSE, self.SIZE, veh, pitch, shape="box")
+        self.assertEqual(a, b)

@@ -279,7 +279,47 @@ def object_box_corners_world(pose, size):
     return corners
 
 
-def project_object_bbox(pose, size, vehicle_pose, pitch_down_rad):
+#: 원뿔 밑면을 몇 각형으로 근사할지. 16 이면 폭 오차가 반지름의 0.2% 미만이다.
+CONE_BASE_SEGMENTS = 16
+
+
+def cone_silhouette_world(pose, size, segments=CONE_BASE_SEGMENTS):
+    """**원뿔**의 실루엣을 만드는 world 점들 — 밑면 원 + 꼭짓점.
+
+    콘의 collision 은 0.18×0.18×0.38 **직육면체**지만 보이는 메쉬는 원뿔이다.
+    8 꼭짓점을 투영하면 위쪽 모서리가 실루엣 밖으로 나가 박스가 넓어진다.
+    2026-08-24 실측(틸트 15°):
+
+        거리 0.8 m 정면    폭 1.44 배      0.8 m 측면 0.3 m   폭 **1.96 배**
+        거리 1.5 m 측면    폭 1.44 배      3.0 m 측면 0.3 m   폭 1.21 배
+
+    **측면 근거리가 가장 심한데 그게 정확히 회피 판단이 일어나는 상황이다.**
+    신호등 패널(runbook §24)과 같은 구조의 문제이고 해법도 같다 — 보이는 형상을 투영한다.
+
+    Args:
+        pose: ``{"x","y","z","yaw"}`` — 밑면 **중심**의 world pose (``z`` 는 지면 높이).
+            직육면체 경로와 달리 중심이 아니라 **바닥**이 기준이다.
+        size: ``{"x","y","z"}`` — 밑면 지름과 높이. 반지름은 ``x/2``.
+
+    Returns:
+        list: ``(x, y, z)`` 점 목록 — 밑면 ``segments`` 개 + 꼭짓점 1 개.
+    """
+    # 밑판은 **정사각**이다(collision 과 같은 0.18×0.18). 원으로 모델링하면 대각선
+    # 방향에서 1.41 배 좁아진다 — 2026-08-24 실측에서 렌더 대비 0.79 배로 과보정됐다.
+    hx, hy = size["x"] / 2.0, size["y"] / 2.0
+    ox, oy, oz, yaw = pose["x"], pose["y"], pose["z"], pose.get("yaw", 0.0)
+    c, s_ = math.cos(yaw), math.sin(yaw)
+    points = []
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            lx, ly = sx * hx, sy * hy
+            points.append((ox + lx * c - ly * s_, oy + lx * s_ + ly * c, oz))
+    # 원뿔 몸통: 위로 갈수록 좁아지므로 실루엣은 밑판과 꼭짓점으로 결정된다.
+    points.append((ox, oy, oz + size["z"]))
+    return points
+
+
+def project_object_bbox(pose, size, vehicle_pose, pitch_down_rad, shape="box"):
     """물체를 이미지에 투영해 픽셀 bbox ``(u_min, v_min, u_max, v_max)`` 를 얻는다.
 
     카메라 앞(광축 기준 z>0)에 있는 꼭짓점만 사용한다. 물체 중심이 카메라 뒤에
@@ -288,6 +328,11 @@ def project_object_bbox(pose, size, vehicle_pose, pitch_down_rad):
 
     Returns:
         ``(u_min, v_min, u_max, v_max)`` 또는 보이지 않으면 ``None``.
+
+    Args:
+        shape: ``"box"`` (기본) 또는 ``"cone"``. 콘은 collision 이 직육면체지만 보이는
+            메쉬가 원뿔이라 8 꼭짓점을 쓰면 박스가 최대 **1.96 배** 넓어진다
+            (:func:`cone_silhouette_world` 참고).
     """
     center_optical = base_to_optical(
         world_to_base((pose["x"], pose["y"], pose["z"]), vehicle_pose), pitch_down_rad
@@ -295,7 +340,8 @@ def project_object_bbox(pose, size, vehicle_pose, pitch_down_rad):
     if center_optical[2] <= 1e-6:
         return None
 
-    corners_world = object_box_corners_world(pose, size)
+    corners_world = (cone_silhouette_world(pose, size) if shape == "cone"
+                     else object_box_corners_world(pose, size))
     pixels = []
     for corner in corners_world:
         base_point = world_to_base(corner, vehicle_pose)
