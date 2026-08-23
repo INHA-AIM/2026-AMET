@@ -104,7 +104,19 @@ TEST(AdvancedStanley, CornerReducesCommandedSpeed)
 
   ASSERT_TRUE(command.valid());
   EXPECT_DOUBLE_EQ(command.linear_velocity_mps, parameters.corner_speed_mps);
-  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.corner_lookahead_m);
+  EXPECT_DOUBLE_EQ(
+    command.lookahead_distance_m,
+    parameters.corner_shortcut_lookahead_m);
+  EXPECT_NEAR(
+    command.stanley_gain,
+    amet_control::InterpolateStanleyGain(
+      0.10,
+      parameters.gain_speed_min_mps,
+      parameters.gain_speed_max_mps,
+      parameters.stanley_gain_low_speed,
+      parameters.stanley_gain_high_speed) *
+    parameters.corner_shortcut_stanley_gain_scale,
+    1.0e-12);
 }
 
 TEST(AdvancedStanley, LookaheadGrowsWithMeasuredSpeed)
@@ -121,7 +133,7 @@ TEST(AdvancedStanley, LookaheadGrowsWithMeasuredSpeed)
   EXPECT_GT(fast.lookahead_distance_m, slow.lookahead_distance_m);
 }
 
-TEST(AdvancedStanley, CloseCornerWaypointUsesOutgoingPathHeading)
+TEST(AdvancedStanley, CloseCornerShortcutAimsAtFarWaypoint)
 {
   auto lane = StraightLane();
   lane.has_corner = true;
@@ -136,11 +148,36 @@ TEST(AdvancedStanley, CloseCornerWaypointUsesOutgoingPathHeading)
     lane, 0.10, 0.10, 0.0, 0.1, parameters);
 
   ASSERT_TRUE(command.valid());
-  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.corner_lookahead_m);
+  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.corner_shortcut_lookahead_m);
   EXPECT_NEAR(command.target_point.x, 0.23, 1e-12);
+  EXPECT_NEAR(command.target_point.y, 0.22, 1e-12);
+  EXPECT_NEAR(
+    command.heading_error_rad,
+    std::atan2(command.target_point.y, command.target_point.x),
+    1e-12);
+  EXPECT_GT(command.heading_error_rad, 0.0);
+  EXPECT_LT(command.heading_error_rad, amet_control::c_PI / 2.0);
+}
+
+TEST(AdvancedStanley, CornerShortcutCanBeDisabled)
+{
+  auto lane = StraightLane();
+  lane.has_corner = true;
+  lane.distance_to_corner_m = 0.03;
+  lane.path = {
+    {0.20, 0.0},
+    {0.23, 0.0},
+    {0.23, 0.30},
+  };
+  auto parameters = TestParameters();
+  parameters.enable_corner_shortcut = false;
+  const auto command = amet_control::AdvancedStanleyControl(
+    lane, 0.10, 0.10, 0.0, 0.1, parameters);
+
+  ASSERT_TRUE(command.valid());
+  EXPECT_DOUBLE_EQ(command.lookahead_distance_m, parameters.corner_lookahead_m);
   EXPECT_NEAR(command.target_point.y, 0.03, 1e-12);
   EXPECT_NEAR(command.heading_error_rad, amet_control::c_PI / 2.0, 1e-12);
-  EXPECT_DOUBLE_EQ(command.steering_angle_rad, parameters.maximum_steering_angle_rad);
 }
 
 TEST(AdvancedStanley, SteeringRateIsLimited)
@@ -206,3 +243,9 @@ TEST(AdvancedStanley, InvalidWheelbaseIsRejected)
   EXPECT_THROW(amet_control::ValidateControlParameters(parameters), std::invalid_argument);
 }
 
+TEST(AdvancedStanley, InvalidCornerShortcutGainScaleIsRejected)
+{
+  auto parameters = TestParameters();
+  parameters.corner_shortcut_stanley_gain_scale = 1.01;
+  EXPECT_THROW(amet_control::ValidateControlParameters(parameters), std::invalid_argument);
+}

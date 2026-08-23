@@ -45,6 +45,12 @@ public:
       "lookahead_speed_gain_sec", 1.0);
     parameters_.corner_lookahead_m = declare_parameter<float64>(
       "corner_lookahead_m", 0.06);
+    parameters_.enable_corner_shortcut = declare_parameter<bool>(
+      "enable_corner_shortcut", true);
+    parameters_.corner_shortcut_lookahead_m = declare_parameter<float64>(
+      "corner_shortcut_lookahead_m", 0.25);
+    parameters_.corner_shortcut_stanley_gain_scale = declare_parameter<float64>(
+      "corner_shortcut_stanley_gain_scale", 0.40);
     parameters_.minimum_confidence = declare_parameter<float64>("minimum_confidence", 0.50);
     parameters_.stanley_gain_low_speed = declare_parameter<float64>(
       "stanley_gain_low_speed", 1.4);
@@ -261,4 +267,3 @@ int main(int argc, char * argv[])
   rclcpp::shutdown();
   return 0;
 }
-

@@ -11,10 +11,10 @@ AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크�
                                       |
 /odom --------------------------------+
                                       v
-                       amet_planning_control -> /cmd_vel
+                                amet_control -> /cmd_vel
 ```
 
-주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_planning_control`만 발행합니다. 시뮬레이터와
+주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_control`만 발행합니다. 시뮬레이터와
 실차 프로필을 포함한 모든 환경에서 차량 동작은 기본적으로 비활성화되어 있습니다.
 
 ## Docker로 빠르게 시작하기
@@ -173,3 +173,29 @@ push하여 Codespace에만 존재하는 변경 사항을 남기지 않습니다.
 - [인지 학습 파이프라인 입문](docs/perception-primer.md) — 학습 모델이 처음이라면
 - [S2 수집 실증 runbook](docs/perception-s2-runbook.md) — 시뮬에서 처음 돌릴 때
 - [시뮬레이터 및 실차 운영 지침](docs/operations.md)
+
+## 차선 검출 코드
+
+source /opt/ros/jazzy/setup.bash
+
+colcon build --symlink-install \
+ --packages-up-to amet_perception
+
+source /opt/ros/jazzy/setup.bash
+source ~/physicar_ws/install/setup.bash
+
+python3 -m amet_perception.opencv.bev
+
+## 전역 경로 추종 코드
+
+source /opt/ros/jazzy/setup.bash
+
+colcon build --symlink-install \
+ --packages-up-to amet_planning_control
+
+source /opt/ros/jazzy/setup.bash
+source ~/physicar_ws/install/setup.bash
+
+ros2 run amet_planning_control control_node \
+ --ros-args \
+ --params-file config/control.yaml

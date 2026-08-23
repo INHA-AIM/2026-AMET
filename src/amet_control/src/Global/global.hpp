@@ -44,6 +44,9 @@ struct ControlParameters
   float64 lookahead_max_m{0.40};
   float64 lookahead_speed_gain_sec{1.0};
   float64 corner_lookahead_m{0.06};
+  bool enable_corner_shortcut{true};
+  float64 corner_shortcut_lookahead_m{0.25};
+  float64 corner_shortcut_stanley_gain_scale{0.40};
   float64 minimum_confidence{0.50};
   float64 stanley_gain_low_speed{1.4};
   float64 stanley_gain_high_speed{0.1};
@@ -135,4 +138,3 @@ struct PathTarget
 }  // namespace amet_control
 
 #endif  // AMET_CONTROL__GLOBAL__GLOBAL_HPP_
-

@@ -44,6 +44,10 @@ void ValidateControlParameters(const ControlParameters & parameters)
   RequirePositive(parameters.lookahead_max_m, "lookahead_max_m");
   RequireNonNegative(parameters.lookahead_speed_gain_sec, "lookahead_speed_gain_sec");
   RequirePositive(parameters.corner_lookahead_m, "corner_lookahead_m");
+  RequirePositive(parameters.corner_shortcut_lookahead_m, "corner_shortcut_lookahead_m");
+  RequireNonNegative(
+    parameters.corner_shortcut_stanley_gain_scale,
+    "corner_shortcut_stanley_gain_scale");
   RequireNonNegative(parameters.stanley_gain_low_speed, "stanley_gain_low_speed");
   RequireNonNegative(parameters.stanley_gain_high_speed, "stanley_gain_high_speed");
   RequireNonNegative(parameters.gain_speed_min_mps, "gain_speed_min_mps");
@@ -72,6 +76,9 @@ void ValidateControlParameters(const ControlParameters & parameters)
   }
   if (parameters.corner_lookahead_m > parameters.lookahead_max_m) {
     throw std::invalid_argument("corner_lookahead_m must not exceed lookahead_max_m");
+  }
+  if (parameters.corner_shortcut_stanley_gain_scale > 1.0) {
+    throw std::invalid_argument("corner_shortcut_stanley_gain_scale must be in [0, 1]");
   }
 }
 
@@ -119,8 +126,14 @@ ControlCommand AdvancedStanleyControl(
     parameters.lookahead_min_m,
     parameters.lookahead_max_m,
     parameters.lookahead_speed_gain_sec);
-  if (lane.has_corner && lane.distance_to_corner_m <= parameters.corner_slow_distance_m) {
-    lookahead_distance = std::min(lookahead_distance, parameters.corner_lookahead_m);
+  const bool corner_active =
+    lane.has_corner && lane.distance_to_corner_m <= parameters.corner_slow_distance_m;
+  if (corner_active) {
+    if (parameters.enable_corner_shortcut) {
+      lookahead_distance = parameters.corner_shortcut_lookahead_m;
+    } else {
+      lookahead_distance = std::min(lookahead_distance, parameters.corner_lookahead_m);
+    }
   }
   const PathTarget target = FindLookaheadPathTarget(lane.path, projection, lookahead_distance);
   if (!target.valid) {
@@ -134,13 +147,22 @@ ControlCommand AdvancedStanleyControl(
     projection.tangent_y * (projection.x - parameters.control_point_offset_m);
   command.lookahead_distance_m = lookahead_distance;
   command.target_point = target.point;
-  command.heading_error_rad = NormalizeAngle(std::atan2(target.tangent_y, target.tangent_x));
+  if (corner_active && parameters.enable_corner_shortcut) {
+    command.heading_error_rad = NormalizeAngle(std::atan2(
+      target.point.y,
+      target.point.x - parameters.control_point_offset_m));
+  } else {
+    command.heading_error_rad = NormalizeAngle(std::atan2(target.tangent_y, target.tangent_x));
+  }
   command.stanley_gain = InterpolateStanleyGain(
     actual_speed_mps,
     parameters.gain_speed_min_mps,
     parameters.gain_speed_max_mps,
     parameters.stanley_gain_low_speed,
     parameters.stanley_gain_high_speed);
+  if (corner_active && parameters.enable_corner_shortcut) {
+    command.stanley_gain *= parameters.corner_shortcut_stanley_gain_scale;
+  }
 
   const float64 lateral_correction = std::atan2(
     command.stanley_gain * command.cross_track_error_m,
@@ -162,7 +184,7 @@ ControlCommand AdvancedStanleyControl(
 
   float64 desired_speed = std::min(
     parameters.cruise_speed_mps, parameters.maximum_speed_mps);
-  if (lane.has_corner && lane.distance_to_corner_m <= parameters.corner_slow_distance_m) {
+  if (corner_active) {
     desired_speed = std::min(desired_speed, parameters.corner_speed_mps);
   }
 
@@ -203,4 +225,3 @@ ControlCommand AdvancedStanleyControl(
 }
 
 }  // namespace amet_control
-

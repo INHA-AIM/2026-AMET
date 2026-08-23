@@ -28,8 +28,8 @@ amet_control:
     # Path preview / waypoint
     lookahead_min_m: 0.12
     lookahead_max_m: 0.40
-    lookahead_speed_gain_sec: 1.0
-    corner_lookahead_m: 0.006
+    lookahead_speed_gain_sec: 0.0
+    corner_lookahead_m: 0.3
 
     # Advanced Stanley
     stanley_gain_low_speed: 1.4
@@ -87,7 +87,7 @@ amet_planning_control:
     # Path preview / waypoint
     lookahead_min_m: 0.12
     lookahead_max_m: 0.40
-    lookahead_speed_gain_sec: 1.0
+    lookahead_speed_gain_sec: 0.0
     # 0.006 m = 6 mm. Increase this if steering becomes noisy.
     corner_lookahead_m: 0.006
 
