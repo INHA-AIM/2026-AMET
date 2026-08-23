@@ -129,7 +129,12 @@ bool IsPathCollision(
       return true;
     }
     for (const auto & point : path) {
-      if (IsCollision(obstacle)) {
+      // IsCollision()은 base_link 원점에 놓인 차량과 장애물의 거리를 검사하므로,
+      // 후보 경로점을 임시 원점으로 삼은 상대 장애물 좌표를 전달한다.
+      Obstacle2D relative_obstacle = obstacle;
+      relative_obstacle.x -= point.x;
+      relative_obstacle.y -= point.y;
+      if (IsCollision(relative_obstacle)) {
         return true;
       }
     }

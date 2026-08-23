@@ -18,6 +18,15 @@ TEST(Planning, RejectsEveryPathWhenObstacleCoversLattice)
   const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
   EXPECT_FALSE(r.valid()); EXPECT_EQ(r.status, PlanningStatus::kNoSafePath);
 }
+TEST(Planning, RejectsBlockedCenterAndSelectsLateralPath)
+{
+  const Obstacle2D o{0U, 0.6, 0.0, 0.05};
+  const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
+  ASSERT_TRUE(r.valid());
+  EXPECT_NE(r.selected_lateral_offset_m, 0.0);
+  ASSERT_EQ(r.candidates.size(), 9U);
+  EXPECT_TRUE(r.candidates[4].collision);
+}
 TEST(Planning, CandidateCountMustBeOdd)
 {
   PlanningParameters p; p.candidate_path_count = 8;
