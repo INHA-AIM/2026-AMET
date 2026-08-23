@@ -1,0 +1,189 @@
+"""ROS-independent road-semantic post-processing and BEV metrics."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+
+@dataclass(frozen=True)
+class BevGeometry:
+    x_min_m: float = 0.15
+    x_max_m: float = 2.00
+    y_min_m: float = -0.50
+    y_max_m: float = 0.50
+    resolution_m: float = 0.005
+
+    @property
+    def height(self) -> int:
+        return int(round((self.x_max_m - self.x_min_m) / self.resolution_m))
+
+    @property
+    def width(self) -> int:
+        return int(round((self.y_max_m - self.y_min_m) / self.resolution_m))
+
+
+def restore_crop_mask(mask: np.ndarray, crop_top: int, full_shape=(360, 480)) -> np.ndarray:
+    """Resize model class-map to the cropped camera region and restore full frame."""
+
+    height, width = full_shape
+    if crop_top < 0 or crop_top >= height:
+        raise ValueError("crop_top must be inside the full image")
+    restored = np.zeros((height, width), dtype=np.uint8)
+    resized = cv2.resize(
+        (mask > 0).astype(np.uint8) * 255,
+        (width, height - crop_top),
+        interpolation=cv2.INTER_NEAREST,
+    )
+    restored[crop_top:] = resized
+    return restored
+
+
+def keep_vehicle_connected(
+    mask: np.ndarray,
+    seed_x_ratio=(0.25, 0.75),
+    seed_y_min_ratio=0.82,
+    min_area=200,
+) -> np.ndarray:
+    """Keep road components touching the broad bottom-centre vehicle seed."""
+
+    binary = (mask > 0).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    height, width = binary.shape
+    x0, x1 = int(width * seed_x_ratio[0]), int(width * seed_x_ratio[1])
+    y0 = int(height * seed_y_min_ratio)
+    seeds = np.unique(labels[y0:, x0:x1])
+    valid = [index for index in seeds if index and stats[index, cv2.CC_STAT_AREA] >= min_area]
+    if not valid:
+        return np.zeros_like(mask, dtype=np.uint8)
+    return np.where(np.isin(labels, valid), 255, 0).astype(np.uint8)
+
+
+def _apply_distortion(x: np.ndarray, y: np.ndarray, gain: float) -> tuple[np.ndarray, np.ndarray]:
+    if gain == 0.0:
+        return x, y
+    k1, k2, k3, p1, p2 = -0.045, -0.0001, 0.001, -0.0003, -0.0001
+    r2 = x * x + y * y
+    radial = 1.0 + gain * (k1 * r2 + k2 * r2**2 + k3 * r2**3)
+    safe = np.abs(radial) > 1.0e-9
+    xd = np.where(safe, x / radial, x)
+    yd = np.where(safe, y / radial, y)
+    xd += 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
+    yd += p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
+    return xd, yd
+
+
+def build_metric_bev_map(
+    fx: float,
+    fy: float,
+    cx: float,
+    cy: float,
+    camera_x_m: float,
+    camera_z_m: float,
+    pitch_down_rad: float,
+    image_shape=(360, 480),
+    geometry=BevGeometry(),
+    distortion_gain: float = 0.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Map metric BEV cells to source image pixels for ``cv2.remap``."""
+
+    x = geometry.x_max_m - (np.arange(geometry.height) + 0.5) * geometry.resolution_m
+    y = geometry.y_max_m - (np.arange(geometry.width) + 0.5) * geometry.resolution_m
+    base_x = x[:, None] - camera_x_m
+    base_y = y[None, :]
+    base_z = -camera_z_m
+    sine, cosine = np.sin(pitch_down_rad), np.cos(pitch_down_rad)
+    optical_x = -np.broadcast_to(base_y, (geometry.height, geometry.width))
+    optical_y = -sine * base_x - cosine * base_z
+    optical_z = cosine * base_x - sine * base_z
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xn, yn = optical_x / optical_z, optical_y / optical_z
+    xn, yn = _apply_distortion(xn, yn, distortion_gain)
+    image_u, image_v = fx * xn + cx, fy * yn + cy
+    height, width = image_shape
+    valid = (
+        (optical_z > 1.0e-6)
+        & np.isfinite(image_u)
+        & np.isfinite(image_v)
+        & (image_u >= 0)
+        & (image_u < width)
+        & (image_v >= 0)
+        & (image_v < height)
+    )
+    return (
+        np.where(valid, image_u, -1).astype(np.float32),
+        np.where(valid, image_v, -1).astype(np.float32),
+    )
+
+
+def mask_to_bev(mask: np.ndarray, map_x: np.ndarray, map_y: np.ndarray) -> np.ndarray:
+    return cv2.remap(
+        mask,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_NEAREST,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
+
+
+def row_bounds(bev: np.ndarray, row: int, geometry=BevGeometry()) -> tuple[float, float] | None:
+    columns = np.flatnonzero(bev[row] > 0)
+    if columns.size == 0:
+        return None
+    # Image columns run +y on the left toward -y on the right.
+    left = geometry.y_max_m - (columns.min() + 0.5) * geometry.resolution_m
+    right = geometry.y_max_m - (columns.max() + 0.5) * geometry.resolution_m
+    return float(right), float(left)
+
+
+def row_for_x(x_m: float, geometry=BevGeometry()) -> int:
+    return int(np.clip(round((geometry.x_max_m - x_m) / geometry.resolution_m - 0.5), 0, geometry.height - 1))
+
+
+def validate_drivable_bev(
+    bev: np.ndarray,
+    min_width_m: float = 0.4,
+    max_width_m: float = 1.1,
+    sample_x=(0.2, 0.3, 0.4, 0.5, 0.6),
+    geometry=BevGeometry(),
+) -> tuple[bool, str, dict]:
+    widths = []
+    for x_m in sample_x:
+        bounds = row_bounds(bev, row_for_x(x_m, geometry), geometry)
+        if bounds is not None:
+            widths.append(bounds[1] - bounds[0])
+    detail = {"sample_widths_m": [round(value, 3) for value in widths]}
+    if not np.any(bev):
+        return False, "empty", detail
+    if len(widths) < 3:
+        return False, "insufficient_near_rows", detail
+    median = float(np.median(widths))
+    detail["median_width_m"] = round(median, 3)
+    if not min_width_m <= median <= max_width_m:
+        return False, "implausible_width", detail
+    return True, "ok", detail
+
+
+def boundary_error_samples(
+    prediction: np.ndarray,
+    target: np.ndarray,
+    lookahead=(0.3, 0.5, 0.75, 1.0),
+    geometry=BevGeometry(),
+) -> list[dict]:
+    samples = []
+    for x_m in lookahead:
+        row = row_for_x(x_m, geometry)
+        pred, truth = row_bounds(prediction, row, geometry), row_bounds(target, row, geometry)
+        if pred is None or truth is None:
+            continue
+        samples.append({
+            "x_m": x_m,
+            "right_error_m": pred[0] - truth[0],
+            "left_error_m": pred[1] - truth[1],
+            "right_outward_m": max(0.0, truth[0] - pred[0]),
+            "left_outward_m": max(0.0, pred[1] - truth[1]),
+        })
+    return samples

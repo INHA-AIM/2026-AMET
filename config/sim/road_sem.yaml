@@ -1,0 +1,15 @@
+amet_road_sem:
+  ros__parameters:
+    use_sim_time: true
+    camera_topic: /camera/image_raw/compressed
+    output_topic: /amet/perception/planning_lane_sem
+    crop_top_px: 72
+    input_height: 192
+    input_width: 320
+    # Metric BEV is imported from opencv/bev.py so path and road use one map.
+    min_road_width_m: 0.4
+    max_road_width_m: 1.1
+    cv_fallback_enabled: true
+    publish_debug_image: true
+    latency_log_period_sec: 5.0
+    ncnn_threads: 2
