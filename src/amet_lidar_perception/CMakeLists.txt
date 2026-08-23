@@ -17,7 +17,7 @@ find_package(visualization_msgs REQUIRED)
 add_library(amet_lidar_core STATIC
   src/geometry.cpp
   src/clustering.cpp
-  src/obstacle_tracker.cpp
+  src/obstacle_detector.cpp
 )
 target_compile_features(amet_lidar_core PUBLIC cxx_std_17)
 target_include_directories(amet_lidar_core PUBLIC
@@ -52,8 +52,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_geometry amet_lidar_core)
   ament_add_gtest(test_clustering test/test_clustering.cpp)
   target_link_libraries(test_clustering amet_lidar_core)
-  ament_add_gtest(test_obstacle_tracker test/test_obstacle_tracker.cpp)
-  target_link_libraries(test_obstacle_tracker amet_lidar_core)
+  ament_add_gtest(test_obstacle_detector test/test_obstacle_detector.cpp)
+  target_link_libraries(test_obstacle_detector amet_lidar_core)
 endif()
 
 ament_export_include_directories(include)

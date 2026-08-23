@@ -1,9 +1,6 @@
 #include "amet_lidar_perception/clustering.hpp"
 
-#include <algorithm>
 #include <cmath>
-
-#include "amet_lidar_perception/geometry.hpp"
 
 namespace amet_lidar_perception
 {
@@ -27,10 +24,6 @@ std::vector<std::vector<std::size_t>> BreakpointClustering(
 
   for (std::size_t index = 0; index < ranges.size(); ++index) {
     if (!IsValidRange(ranges[index], min_valid_range, max_valid_range)) {
-      if (!current.empty()) {
-        clusters.push_back(std::move(current));
-        current.clear();
-      }
       continue;
     }
     if (!current.empty()) {
@@ -53,8 +46,7 @@ std::vector<std::vector<std::size_t>> BreakpointClustering(
     const bool full_scan = std::abs(covered_angle - kTwoPi) <= kFullScanTolerance;
     const auto & first = clusters.front();
     const auto & last = clusters.back();
-    const bool touches_boundaries = first.front() == 0U && last.back() == ranges.size() - 1U;
-    if (full_scan && touches_boundaries &&
+    if (full_scan &&
       std::abs(static_cast<double>(ranges[first.front()] - ranges[last.back()])) <= range_threshold)
     {
       std::vector<std::size_t> merged = last;
@@ -64,20 +56,6 @@ std::vector<std::vector<std::size_t>> BreakpointClustering(
     }
   }
   return clusters;
-}
-
-std::vector<std::vector<Point2D>> FilterConeCandidates(
-  const std::vector<std::vector<Point2D>> & clusters,
-  double cone_diameter_min, double cone_diameter_max)
-{
-  std::vector<std::vector<Point2D>> candidates;
-  for (const auto & cluster : clusters) {
-    const double width = ClusterWidth(cluster);
-    if (width >= cone_diameter_min && width <= cone_diameter_max) {
-      candidates.push_back(cluster);
-    }
-  }
-  return candidates;
 }
 
 }  // namespace amet_lidar_perception

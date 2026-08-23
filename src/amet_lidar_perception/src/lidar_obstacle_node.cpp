@@ -10,10 +10,9 @@
 
 #include "amet_lidar_perception/clustering.hpp"
 #include "amet_lidar_perception/geometry.hpp"
-#include "amet_lidar_perception/obstacle_tracker.hpp"
+#include "amet_lidar_perception/obstacle_detector.hpp"
 #include "amet_msgs/msg/obstacle.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
-#include "builtin_interfaces/msg/duration.hpp"
 #include "builtin_interfaces/msg/time.hpp"
 #include "geometry_msgs/msg/point.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -33,27 +32,22 @@ public:
     const auto scan_topic = declare_parameter<std::string>("scan_topic", "/scan");
     const auto output_topic = declare_parameter<std::string>("output_topic", "/obstacles");
     publish_debug_markers_ = declare_parameter<bool>("publish_debug_markers", true);
-    debug_show_stale_tracks_ = declare_parameter<bool>("debug_show_stale_tracks", false);
     debug_marker_lifetime_sec_ = declare_parameter<double>("debug_marker_lifetime_sec", 0.25);
     const auto debug_topic = declare_parameter<std::string>(
       "debug_markers_topic", "/lidar/debug_markers");
     range_threshold_ = declare_parameter<double>("range_threshold", 0.10);
     min_valid_range_ = declare_parameter<double>("min_valid_range", 0.10);
     max_valid_range_ = declare_parameter<double>("max_valid_range", 5.00);
-    cone_diameter_min_ = declare_parameter<double>("cone_diameter_min", 0.10);
-    cone_diameter_max_ = declare_parameter<double>("cone_diameter_max", 0.40);
-    physical_cone_radius_ = declare_parameter<double>("physical_cone_radius", 0.12);
-    obstacle_radius_ = declare_parameter<double>("obstacle_radius", 0.22);
-    association_distance_ = declare_parameter<double>("association_distance", 0.30);
-    confirm_hit_count_ = declare_parameter<int>("confirm_hit_count", 3);
-    miss_timeout_sec_ = declare_parameter<double>("miss_timeout_sec", 1.00);
+    obstacle_diameter_min_ = declare_parameter<double>("cone_diameter_min", 0.10);
+    obstacle_diameter_max_ = declare_parameter<double>("cone_diameter_max", 0.40);
+    min_cluster_points_ = declare_parameter<int>("min_cluster_points", 3);
+    physical_obstacle_radius_ = declare_parameter<double>("physical_cone_radius", 0.12);
+    safety_radius_ = declare_parameter<double>("obstacle_radius", 0.22);
     lidar_x_offset_ = declare_parameter<double>("lidar_x_offset", 0.0);
     lidar_y_offset_ = declare_parameter<double>("lidar_y_offset", 0.0);
     lidar_yaw_offset_ = declare_parameter<double>("lidar_yaw_offset", 0.0);
 
     ValidateParameters();
-    tracker_ = std::make_unique<ObstacleTracker>(
-      association_distance_, confirm_hit_count_, miss_timeout_sec_, obstacle_radius_);
     publisher_ = create_publisher<amet_msgs::msg::ObstacleArray>(
       output_topic, rclcpp::QoS(rclcpp::KeepLast(10)).reliable());
     if (publish_debug_markers_) {
@@ -64,7 +58,7 @@ public:
       std::bind(&LidarObstacleNode::OnScan, this, std::placeholders::_1));
 
     RCLCPP_INFO(
-      get_logger(), "lidar obstacle detector ready: scan=%s output=%s debug=%s frame=base_link",
+      get_logger(), "stateless lidar obstacle detector ready: scan=%s output=%s debug=%s",
       scan_topic.c_str(), output_topic.c_str(),
       publish_debug_markers_ ? debug_topic.c_str() : "disabled");
   }
@@ -73,17 +67,16 @@ private:
   void ValidateParameters() const
   {
     const bool finite = std::isfinite(range_threshold_) && std::isfinite(min_valid_range_) &&
-      std::isfinite(max_valid_range_) && std::isfinite(cone_diameter_min_) &&
-      std::isfinite(cone_diameter_max_) && std::isfinite(physical_cone_radius_) &&
-      std::isfinite(obstacle_radius_) && std::isfinite(association_distance_) &&
-      std::isfinite(miss_timeout_sec_) && std::isfinite(lidar_x_offset_) &&
+      std::isfinite(max_valid_range_) && std::isfinite(obstacle_diameter_min_) &&
+      std::isfinite(obstacle_diameter_max_) && std::isfinite(physical_obstacle_radius_) &&
+      std::isfinite(safety_radius_) && std::isfinite(lidar_x_offset_) &&
       std::isfinite(lidar_y_offset_) && std::isfinite(lidar_yaw_offset_) &&
       std::isfinite(debug_marker_lifetime_sec_);
     if (!finite || range_threshold_ <= 0.0 || min_valid_range_ < 0.0 ||
-      max_valid_range_ <= min_valid_range_ || cone_diameter_min_ < 0.0 ||
-      cone_diameter_max_ < cone_diameter_min_ || physical_cone_radius_ <= 0.0 ||
-      obstacle_radius_ < physical_cone_radius_ || association_distance_ <= 0.0 ||
-      confirm_hit_count_ < 1 || miss_timeout_sec_ <= 0.0 || debug_marker_lifetime_sec_ <= 0.0)
+      max_valid_range_ <= min_valid_range_ || obstacle_diameter_min_ < 0.0 ||
+      obstacle_diameter_max_ < obstacle_diameter_min_ || min_cluster_points_ < 1 ||
+      physical_obstacle_radius_ <= 0.0 || safety_radius_ < physical_obstacle_radius_ ||
+      debug_marker_lifetime_sec_ <= 0.0)
     {
       throw std::invalid_argument("invalid lidar obstacle detector parameters");
     }
@@ -116,32 +109,27 @@ private:
       clusters.push_back(std::move(points));
     }
 
-    const auto candidates = FilterConeCandidates(
-      clusters, cone_diameter_min_, cone_diameter_max_);
+    const auto candidates = FilterObstacleCandidates(
+      clusters, obstacle_diameter_min_, obstacle_diameter_max_,
+      static_cast<std::size_t>(min_cluster_points_));
     const Point2D lidar_origin{lidar_x_offset_, lidar_y_offset_};
-    std::vector<Point2D> detections;
-    detections.reserve(candidates.size());
-    for (const auto & candidate : candidates) {
-      detections.push_back(EstimateClusterCenter(candidate, lidar_origin, physical_cone_radius_));
-    }
+    const auto obstacles = DetectObstacles(
+      clusters, lidar_origin, physical_obstacle_radius_, safety_radius_,
+      obstacle_diameter_min_, obstacle_diameter_max_,
+      static_cast<std::size_t>(min_cluster_points_));
 
-    const double stamp_sec = static_cast<double>(scan->header.stamp.sec) +
-      static_cast<double>(scan->header.stamp.nanosec) * 1e-9;
-    const auto tracked = tracker_->Update(detections, stamp_sec);
     if (publish_debug_markers_) {
-      PublishDebugMarkers(scan->header.stamp, clusters, candidates, detections);
+      PublishDebugMarkers(scan->header.stamp, clusters, candidates, obstacles);
     }
     amet_msgs::msg::ObstacleArray output;
     output.header.stamp = scan->header.stamp;
     output.header.frame_id = "base_link";
-    output.obstacles.reserve(tracked.size());
-    for (const auto & item : tracked) {
+    output.obstacles.reserve(obstacles.size());
+    for (const auto & item : obstacles) {
       amet_msgs::msg::Obstacle obstacle;
-      obstacle.id = item.id;
       obstacle.x = static_cast<float>(item.x);
       obstacle.y = static_cast<float>(item.y);
       obstacle.radius = static_cast<float>(item.radius);
-      obstacle.confidence = static_cast<float>(item.confidence);
       output.obstacles.push_back(obstacle);
     }
     publisher_->publish(output);
@@ -159,9 +147,9 @@ private:
     marker.type = type;
     marker.action = visualization_msgs::msg::Marker::ADD;
     marker.pose.orientation.w = 1.0;
-    const auto lifetime_nanoseconds = static_cast<int64_t>(debug_marker_lifetime_sec_ * 1e9);
-    marker.lifetime.sec = static_cast<int32_t>(lifetime_nanoseconds / 1000000000LL);
-    marker.lifetime.nanosec = static_cast<uint32_t>(lifetime_nanoseconds % 1000000000LL);
+    const auto lifetime_ns = static_cast<int64_t>(debug_marker_lifetime_sec_ * 1e9);
+    marker.lifetime.sec = static_cast<int32_t>(lifetime_ns / 1000000000LL);
+    marker.lifetime.nanosec = static_cast<uint32_t>(lifetime_ns % 1000000000LL);
     return marker;
   }
 
@@ -169,7 +157,7 @@ private:
     const builtin_interfaces::msg::Time & stamp,
     const std::vector<std::vector<Point2D>> & clusters,
     const std::vector<std::vector<Point2D>> & candidates,
-    const std::vector<Point2D> & detections)
+    const std::vector<DetectedObstacle> & obstacles)
   {
     visualization_msgs::msg::MarkerArray message;
     auto clear = BaseMarker(stamp, "clear", 0, visualization_msgs::msg::Marker::POINTS);
@@ -204,7 +192,6 @@ private:
       points.scale.y = 0.045;
       points.color.r = 1.0F;
       points.color.g = 0.8F;
-      points.color.b = 0.0F;
       points.color.a = 1.0F;
       Point2D mean;
       for (const auto & point : candidate) {
@@ -229,62 +216,43 @@ private:
       label.color.r = 1.0F;
       label.color.g = 0.8F;
       label.color.a = 1.0F;
-      std::ostringstream width;
-      width.precision(2);
-      width << std::fixed << "w=" << ClusterWidth(candidate) << "m";
-      label.text = width.str();
+      std::ostringstream text;
+      text.precision(2);
+      text << std::fixed << "points=" << candidate.size() << " w=" <<
+        ClusterWidth(candidate) << "m";
+      label.text = text.str();
       message.markers.push_back(std::move(label));
       ++marker_id;
     }
 
     marker_id = 0;
-    for (const auto & detection : detections) {
-      auto marker = BaseMarker(
-        stamp, "04_estimated_centers", marker_id++, visualization_msgs::msg::Marker::SPHERE);
-      marker.pose.position.x = detection.x;
-      marker.pose.position.y = detection.y;
-      marker.pose.position.z = 0.06;
-      marker.scale.x = 0.08;
-      marker.scale.y = 0.08;
-      marker.scale.z = 0.08;
-      marker.color.r = 1.0F;
-      marker.color.g = 0.35F;
-      marker.color.a = 1.0F;
-      message.markers.push_back(std::move(marker));
-    }
+    for (const auto & obstacle : obstacles) {
+      auto center = BaseMarker(
+        stamp, "04_centers", marker_id, visualization_msgs::msg::Marker::SPHERE);
+      center.pose.position.x = obstacle.x;
+      center.pose.position.y = obstacle.y;
+      center.pose.position.z = 0.06;
+      center.scale.x = 0.08;
+      center.scale.y = 0.08;
+      center.scale.z = 0.08;
+      center.color.r = 1.0F;
+      center.color.g = 0.25F;
+      center.color.a = 1.0F;
+      message.markers.push_back(std::move(center));
 
-    for (const auto & track : tracker_->DebugTracks()) {
-      if (!debug_show_stale_tracks_ && track.miss_count > 0) {
-        continue;
-      }
       auto area = BaseMarker(
-        stamp, "05_track_safety_area", track.id, visualization_msgs::msg::Marker::CYLINDER);
-      area.pose.position.x = track.position.x;
-      area.pose.position.y = track.position.y;
+        stamp, "05_safety_areas", marker_id, visualization_msgs::msg::Marker::CYLINDER);
+      area.pose.position.x = obstacle.x;
+      area.pose.position.y = obstacle.y;
       area.pose.position.z = 0.01;
-      area.scale.x = obstacle_radius_ * 2.0;
-      area.scale.y = obstacle_radius_ * 2.0;
+      area.scale.x = obstacle.radius * 2.0;
+      area.scale.y = obstacle.radius * 2.0;
       area.scale.z = 0.02;
       area.color.r = 1.0F;
-      area.color.g = track.confirmed ? 0.05F : 0.75F;
-      area.color.b = 0.0F;
-      area.color.a = track.confirmed ? 0.35F : 0.20F;
+      area.color.g = 0.05F;
+      area.color.a = 0.35F;
       message.markers.push_back(std::move(area));
-
-      auto label = BaseMarker(
-        stamp, "06_track_labels", track.id, visualization_msgs::msg::Marker::TEXT_VIEW_FACING);
-      label.pose.position.x = track.position.x;
-      label.pose.position.y = track.position.y;
-      label.pose.position.z = 0.22;
-      label.scale.z = 0.12;
-      label.color.r = 1.0F;
-      label.color.g = 1.0F;
-      label.color.b = 1.0F;
-      label.color.a = 1.0F;
-      label.text = "id=" + std::to_string(track.id) + " hit=" +
-        std::to_string(track.hit_count) + " miss=" + std::to_string(track.miss_count) +
-        (track.confirmed ? " CONFIRMED" : " pending");
-      message.markers.push_back(std::move(label));
+      ++marker_id;
     }
     debug_publisher_->publish(message);
   }
@@ -292,20 +260,16 @@ private:
   double range_threshold_{0.10};
   double min_valid_range_{0.10};
   double max_valid_range_{5.00};
-  double cone_diameter_min_{0.10};
-  double cone_diameter_max_{0.40};
-  double physical_cone_radius_{0.12};
-  double obstacle_radius_{0.22};
-  double association_distance_{0.30};
-  int confirm_hit_count_{3};
-  double miss_timeout_sec_{1.00};
+  double obstacle_diameter_min_{0.10};
+  double obstacle_diameter_max_{0.40};
+  int min_cluster_points_{3};
+  double physical_obstacle_radius_{0.12};
+  double safety_radius_{0.22};
   double lidar_x_offset_{0.0};
   double lidar_y_offset_{0.0};
   double lidar_yaw_offset_{0.0};
   bool publish_debug_markers_{true};
-  bool debug_show_stale_tracks_{false};
   double debug_marker_lifetime_sec_{0.25};
-  std::unique_ptr<ObstacleTracker> tracker_;
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr subscription_;
   rclcpp::Publisher<amet_msgs::msg::ObstacleArray>::SharedPtr publisher_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr debug_publisher_;
