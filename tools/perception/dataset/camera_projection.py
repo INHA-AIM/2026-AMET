@@ -245,7 +245,9 @@ def object_box_corners_world(pose, size):
     """물체의 3D 바운딩박스 8개 꼭짓점을 world 좌표로.
 
     Args:
-        pose: ``{"x","y","z","yaw"}`` — 물체 중심의 world pose.
+        pose: ``{"x","y","z","yaw"}`` (선택: ``"pitch"``) — 물체 중심의 world pose.
+            ``pitch`` 는 물체 좌표계 y 축 회전이다 — 신호등 패널이 뒤로 10deg 기울어
+            있어서 필요하다(``config/world/<id>/visual_geometry.json``).
             (``sim_truth_publisher`` 가 재발행하는 값 그대로. 콘은 ``current`` 를
             우선한다 — 밀렸을 수 있으므로 프레임마다 다시 읽어야 한다.)
         size: ``{"x","y","z"}`` — 물체의 전체 크기(폭/깊이/높이). ``pose`` 는 박스의
@@ -258,16 +260,21 @@ def object_box_corners_world(pose, size):
     hx, hy, hz = size["x"] / 2.0, size["y"] / 2.0, size["z"] / 2.0
     ox, oy, oz, yaw = pose["x"], pose["y"], pose["z"], pose["yaw"]
     c, s = math.cos(yaw), math.sin(yaw)
+    # 신호등 패널은 뒤로 10deg 기울어 있다(SDF visual pitch). 콘은 0 이다.
+    pitch = float(pose.get("pitch", 0.0))
+    cp, sp = math.cos(pitch), math.sin(pitch)
 
     corners = []
     for sx in (-1, 1):
         for sy in (-1, 1):
             for sz in (-1, 1):
                 lx, ly, lz = sx * hx, sy * hy, sz * hz
-                # 물체 yaw 만큼 world 에서 회전 (roll/pitch=0 가정, 이 레포 전역 컨벤션).
-                wx = ox + lx * c - ly * s
-                wy = oy + lx * s + ly * c
-                wz = oz + lz
+                # 물체 좌표계에서 pitch(y 축) 먼저, 그 다음 yaw(z 축).
+                px = lx * cp + lz * sp
+                pz = -lx * sp + lz * cp
+                wx = ox + px * c - ly * s
+                wy = oy + px * s + ly * c
+                wz = oz + pz
                 corners.append((wx, wy, wz))
     return corners
 

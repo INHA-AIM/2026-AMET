@@ -298,6 +298,7 @@ def load_collision_offsets(world_payload):
     ``extract_world_offsets.py`` 가 월드 SDF 에서 만든다. 없으면 보정 없이(예전 동작)
     진행하되 경고한다.
 
+
     Returns:
         dict: ``{모델이름: (dx, dy, dz)}``. 표가 없으면 빈 dict.
     """
@@ -315,6 +316,31 @@ def load_collision_offsets(world_payload):
     data = json.loads(path.read_text(encoding="utf-8"))
     return {name: tuple(entry.get("offset", (0, 0, 0)))
             for name, entry in data.get("models", {}).items()}
+
+def load_visual_geometry(world_id):
+    """``config/world/<id>/visual_geometry.json`` — **보이는 메시** 기준 박스 기하.
+
+    ``objects`` 토픽의 ``size`` 는 collision 박스다. 신호등은 그게 하우징보다 4 배 두꺼워
+    (0.0326 vs 0.008) 정면에서 박스가 눈에 띄게 넓어진다. 이 표가 있으면 그 물체는
+    collision 대신 여기 값을 쓴다.
+
+    Returns:
+        dict: ``{모델이름: {"offset": (dx,dy,dz), "size": {...}, "pitch": rad}}``.
+        파일이 없으면 빈 dict — 예전 동작(collision 기준)으로 돌아간다.
+    """
+    path = REPO_ROOT / "config" / "world" / world_id / "visual_geometry.json"
+    if not path.exists():
+        return {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    out = {}
+    for name, entry in raw.get("models", {}).items():
+        sx, sy, sz = entry["size"]
+        out[name] = {
+            "offset": tuple(entry["offset"]),
+            "size": {"x": sx, "y": sy, "z": sz},
+            "pitch": float(entry.get("pitch", 0.0)),
+        }
+    return out
 
 
 def session_context(bag_path):
@@ -358,6 +384,12 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
 
     world_payload = data["world"][0][1] if data["world"] else None
     offsets = load_collision_offsets(world_payload)
+    world_id = (world_payload or {}).get("world_id", "")
+    visual = load_visual_geometry(world_id)
+    if visual:
+        print("  보이는 메시 기하 적용: " + ", ".join(
+            f"{k} size={tuple(round(x, 4) for x in v['size'].values())} "
+            f"pitch={v['pitch']:.4f}" for k, v in sorted(visual.items())))
     nonzero = {k: v for k, v in offsets.items() if any(v)}
     if nonzero:
         print("  박스 중심 보정: " + ", ".join(f"{k} {tuple(v)}" for k, v in sorted(nonzero.items())))
@@ -444,8 +476,16 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
             if pose is None or size is None:
                 continue
 
-            # 시뮬 API pose 는 모델 원점 -> 박스 중심으로 옮긴다 (신호등 +0.0707 m).
-            pose = cp.apply_center_offset(pose, offsets.get(obj.get("name")))
+            # 보이는 메시 기하가 있으면 collision 대신 그걸 쓴다(신호등 패널).
+            # 없으면 collision 박스 + 중심 오프셋 — 예전 동작이다.
+            vis = visual.get(obj.get("name"))
+            if vis is not None:
+                pose = cp.apply_center_offset(pose, vis["offset"])
+                pose = dict(pose, pitch=vis["pitch"])
+                size = vis["size"]
+            else:
+                # 시뮬 API pose 는 모델 원점 -> 박스 중심으로 옮긴다 (콘은 오프셋 0).
+                pose = cp.apply_center_offset(pose, offsets.get(obj.get("name")))
             bbox = cp.project_object_bbox(pose, size, vehicle_pose, pitch_down_rad)
             if bbox is None:
                 continue
