@@ -14,7 +14,7 @@
 | **학습 세트 (현재)** | **`data/training/cones_v12/`** — 왜곡·시각정합·패널기하·색정제 전부 반영 | **현재** |
 | 학습 세트 (대조군) | `cones_v3` (보정 전), `cones_v9`·`cones_v10` (중간) | 비교용 |
 | 학습 세트 (폐기) | `cones_v1` — 신호등 라벨이 박스 하나만큼 아래로 | **쓰지 말 것** |
-| **배포 모델** | `models/object_detection/v9_aug/best_ncnn_model/` — **v12 로 교체 예정** | 갱신 필요 |
+| **배포 모델** | `models/object_detection/v12_refined/best_ncnn_model/` | **현재** |
 | 검출기 노드 | `amet_perception/detector_node.py` + `amet_bringup/launch/detector.launch.py` | 완료 |
 
 계보와 각 단계의 근거는 [학습 runbook 맨 앞 "현재 상태"](docs/perception-training-runbook.md).
@@ -46,8 +46,7 @@
 
 **다음 (우선순위 순)**
 
-1. **`cones_v12` 재학습 결과 확인 후 배포 모델 교체** — 학습 중(2026-08-24). 지금 배포된
-   `v9_aug` 는 신호등을 5 m 까지 학습한 판이라 라벨이 낡았다
+1. **Pi 실측** — 아래 2번과 함께 08-25 에 한다. 배포 모델은 `v12_refined` 로 교체 완료
 2. **Pi 실측** — 프레임 예산 66.7 ms 안에 드는지. **`ncnn_threads` 를 1/2/4 로 바꿔가며,
    다른 노드를 모두 띄운 상태에서** 잰다(한가한 Pi 값은 의미가 적다). NCNN 스레드 수가
    가용 코어보다 많으면 스핀 대기로 **15배** 느려진다 — 코드스페이스에서 320 ms 였던 것이

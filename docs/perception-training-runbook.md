@@ -19,7 +19,7 @@
 | 라벨 파이프라인 | header.stamp 정합(§18) + 렌즈 왜곡(§16) + pose 보간(§17) + 패널 기하(§24) + 색 정제(§25) |
 | 신호등 거리 한계 | **2 m** (`--light-max-distance 2.0`) | §22 ②, §25 확장 불가 확인 |
 | 콘 거리 한계 | 6 m (기본값) | §12.3 |
-| **배포 모델** | `models/object_detection/v9_aug/` — **v12 로 교체 예정** | §20 |
+| **배포 모델** | `models/object_detection/v12_refined/` | §26 |
 
 ### 데이터셋 계보
 
@@ -485,7 +485,7 @@ yolo export model=runs/aug_hsv/weights/best.pt format=ncnn imgsz=320
 
 배포본: `models/object_detection/v1_aug_hsv/best_ncnn_model/`
 
-> 그 시점 배포본이다. **현재는 `v9_aug` 이고 v12 로 교체 예정**(맨 위 표).
+> 그 시점 배포본이다. **현재는 `v12_refined`** (맨 위 표).
 > 아래 이름 규칙 함정은 지금도 유효하다.
 (checksum은 `models/manifest.yaml`).
 
@@ -1276,7 +1276,7 @@ yolo export model=runs/v9_aug/weights/best.pt format=ncnn imgsz=320
 
 ```bash
 ros2 launch amet_bringup detector.launch.py profile:=vehicle \
-  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
 ```
 
 레포를 못 쓰는 상황이면 `data/exports/amet_detector_v9_20260823.tar`(9.2 MB)를
@@ -1555,3 +1555,65 @@ collision  0.0326 x 0.08 x 0.1415     <- objects 토픽의 size
 **원뿔 끝이 잘린다**는 뜻이다(뾰족한 apex 가 안티앨리어싱돼 마스크를 못 넘는다).
 
 콘 라벨은 이미 잘 맞는다(§15.3: 위 여백 0.0%, 아래 4.1%). 고칠 것이 없는데 새 편향만 생긴다.
+
+## 26. cones_v12 학습 — 배포본 교체 (2026-08-24)
+
+### 26.1 각자의 val 로 재면 v10 이 이겨 보인다 — 함정이다
+
+| 학습 세트 | 자기 val 기준 mAP50 | mAP50-95 |
+|---|---:|---:|
+| cones_v10 | 0.9744 | 0.8156 |
+| cones_v12 | 0.9706 | 0.7931 |
+
+**정답이 서로 다르기 때문이다.** v12 라벨은 하우징에 딱 맞아 더 작고, 같은 픽셀 오차라도
+IoU 가 더 많이 떨어진다 — **과제가 더 어려워진 것이지 모델이 나빠진 게 아니다.**
+
+### 26.2 같은 정답으로 재면 뒤집힌다
+
+둘 다 **`cones_v12` val**(가장 정확한 정답)로 평가:
+
+| 모델 | mAP50 | **mAP50-95** | cone AP50 | **light AP50** | recall |
+|---|---:|---:|---:|---:|---:|
+| v10_light2m | 0.9423 | **0.4891** | 0.9792 | 0.9054 | 0.919 |
+| **v12_refined** | **0.9706** | **0.7936** | 0.9788 | **0.9624** | **0.941** |
+
+**mAP50-95 가 0.489 → 0.794 다.** v10 은 collision 규약으로 배워서 신호등 박스가 넓고,
+정확한 정답에 높은 IoU 로 안 맞는다. 콘 AP50 은 동일(0.9792 vs 0.9788) — 콘 라벨은 안 바꿨으니
+당연하고, **이것이 비교가 공정하다는 증거**다.
+
+> **교훈: 라벨을 바꾸면 mAP 를 그대로 비교하면 안 된다.** 정답이 바뀐 것이므로 반드시
+> 같은 정답으로 다시 재야 한다. §22 ② 에서 v10 을 채택할 때도 같은 함정이 있었다.
+
+### 26.3 거리 구간별 (v9 대비)
+
+| cone | v9_aug | **v12_refined** |
+|---|---:|---:|
+| 5.5 m | 0.816 | **0.919** |
+| 4.0 m | 0.947 | 0.941 |
+| 2.8 m | 0.972 | 0.972 |
+| 1.7 m 이내 | 1.000 | **1.000** |
+| **전체 recall** | 0.950 | **0.968** |
+
+| | v9_aug | **v12_refined** |
+|---|---:|---:|
+| traffic_light recall | 0.704 | **0.900** |
+| false positive | 12.6% | **9.6%** |
+
+먼 콘(5.5 m)이 0.816 → 0.919 로 오른 것이 눈에 띈다. 신호등 라벨만 바꿨는데 콘도 좋아진
+이유는 §16 의 렌즈 왜곡 보정이 **모든 클래스**에 적용됐기 때문이다(v9 에는 이미 있었지만
+v9 는 신호등 5 m 라벨의 노이즈를 함께 학습했다).
+
+### 26.4 배포
+
+```text
+models/object_detection/v12_refined/
+  weights/best.pt        5.4 MB
+  best_ncnn_model/       9.5 MB   <- 실제 배포본
+```
+
+NCNN 손실은 **mAP50 −0.011** (0.9706 → 0.9597). 게이트 통과.
+
+```bash
+ros2 launch amet_bringup detector.launch.py profile:=sim \
+  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
+```
