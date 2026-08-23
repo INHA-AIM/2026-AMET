@@ -26,6 +26,7 @@ float64 SmoothStep(float64 ratio)
 }  // namespace
 
 // YAML 후보 경로 설정의 홀수 개수·양수 거리·비음수 비용을 시작 전에 검사한다.
+// ==================== 플래닝 파라미터 검증 ====================
 void ValidatePlanningParameters(const PlanningParameters & parameters)
 {
   if (parameters.candidate_path_count < 1U || parameters.candidate_path_count % 2U == 0U) {
@@ -35,13 +36,71 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   RequirePositive(parameters.planning_horizon_m, "planning_horizon_m");
   RequirePositive(parameters.path_sample_spacing_m, "path_sample_spacing_m");
   if (!IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
-    !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0)
+    !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
+    !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
 }
 
+// 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
+// ==================== 주행가능영역 비용 ====================
+bool IsDrivableGridValid(const DrivableGrid & grid)
+{
+  return IsFinite(grid.resolution_m) && grid.resolution_m > 0.0 &&
+    IsFinite(grid.x_min_m) && IsFinite(grid.y_min_m) && grid.width > 0U && grid.height > 0U &&
+    grid.data.size() == grid.width * grid.height;
+}
+
+// base_link 미터 좌표를 주행가능영역의 정수 격자 좌표로 변환한다.
+bool WorldToDrivableGrid(
+  const Point2D & point, const DrivableGrid & grid,
+  std::size_t & x_index, std::size_t & y_index)
+{
+  if (!IsDrivableGridValid(grid) || !IsFinite(point.x) || !IsFinite(point.y)) return false;
+  const auto grid_x = static_cast<long long>(std::floor(
+    (point.x - grid.x_min_m) / grid.resolution_m));
+  const auto grid_y = static_cast<long long>(std::floor(
+    (point.y - grid.y_min_m) / grid.resolution_m));
+  if (grid_x < 0 || grid_y < 0 ||
+    grid_x >= static_cast<long long>(grid.width) ||
+    grid_y >= static_cast<long long>(grid.height)) return false;
+  x_index = static_cast<std::size_t>(grid_x);
+  y_index = static_cast<std::size_t>(grid_y);
+  return true;
+}
+
+// 후보 경로에서 주행불가능 셀 또는 격자 밖에 놓인 점의 개수를 센다.
+std::size_t CountNonDrivablePathPoints(
+  const std::vector<Point2D> & path, const DrivableGrid & grid)
+{
+  std::size_t violation_count = 0U;
+  for (const auto & point : path) {
+    std::size_t x_index = 0U;
+    std::size_t y_index = 0U;
+    if (!WorldToDrivableGrid(point, grid, x_index, y_index)) {
+      ++violation_count;
+      continue;
+    }
+    const std::size_t index = y_index * grid.width + x_index;
+    if (grid.data[index] != 0) ++violation_count;
+  }
+  return violation_count;
+}
+
+// 후보 경로점이 주행불가능 셀 또는 격자 밖에 놓인 비율만큼 높은 비용을 계산한다.
+float64 CalculateDrivableAreaCost(
+  const std::vector<Point2D> & path, const DrivableGrid & grid,
+  const PlanningParameters & parameters)
+{
+  if (path.empty() || !IsDrivableGridValid(grid)) return parameters.drivable_area_weight;
+  const std::size_t violation_count = CountNonDrivablePathPoints(path, grid);
+  return parameters.drivable_area_weight * static_cast<float64>(violation_count) /
+         static_cast<float64>(path.size());
+}
+
 // 인지 기준 경로를 계획 거리 안에서 일정한 호 길이 간격의 점으로 다시 샘플링한다.
+// ==================== 후보 경로 생성 ====================
 std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path, const PlanningParameters & parameters)
 {
@@ -114,6 +173,7 @@ std::vector<Point2D> CalculateCandidatePath(
 }
 
 // 윤태 팀원의 IsCollision 함수를 각 후보 경로점에 호출해 충돌 후보를 폐기한다.
+// ==================== 후보 경로 평가·선택 ====================
 bool IsPathCollision(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
@@ -144,7 +204,7 @@ bool IsPathCollision(
 
 // 중앙선 이탈량과 연속 점의 방향 변화량으로 충돌 없는 후보의 비용을 계산한다.
 float64 CalculatePathCost(
-  const std::vector<Point2D> & path, float64 lateral_offset_m,
+  const std::vector<Point2D> & path, float64 lateral_offset_m, float64 drivable_area_cost,
   const PlanningParameters & parameters)
 {
   float64 heading_change = 0.0;
@@ -156,7 +216,7 @@ float64 CalculatePathCost(
     heading_change += std::abs(NormalizeAngle(second_heading - first_heading));
   }
   return parameters.center_offset_weight * std::abs(lateral_offset_m) +
-         parameters.smoothness_weight * heading_change;
+         parameters.smoothness_weight * heading_change + drivable_area_cost;
 }
 
 // 7~9개 횡방향 후보를 만들고 충돌 후보를 제거한 뒤 비용이 가장 작은 경로를 선택한다.
@@ -187,7 +247,10 @@ PlanningResult PlanLocalPath(
     candidate_debug.path = candidate;
     candidate_debug.lateral_offset_m = offset;
     candidate_debug.collision = IsPathCollision(candidate, obstacles, parameters);
-    candidate_debug.cost = CalculatePathCost(candidate, offset, parameters);
+    candidate_debug.drivable_area_cost = CalculateDrivableAreaCost(
+      candidate, reference_lane.drivable_grid, parameters);
+    candidate_debug.cost = CalculatePathCost(
+      candidate, offset, candidate_debug.drivable_area_cost, parameters);
     result.candidates.push_back(candidate_debug);
     if (candidate_debug.collision) {
       continue;

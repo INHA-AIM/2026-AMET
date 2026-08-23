@@ -27,6 +27,22 @@ TEST(Planning, RejectsBlockedCenterAndSelectsLateralPath)
   ASSERT_EQ(r.candidates.size(), 9U);
   EXPECT_TRUE(r.candidates[4].collision);
 }
+TEST(Planning, AddsCostForNonDrivablePathPointsWithoutRejectingPath)
+{
+  DrivableGrid grid;
+  grid.resolution_m = 0.1;
+  grid.x_min_m = 0.0;
+  grid.y_min_m = 0.0;
+  grid.width = 2U;
+  grid.height = 1U;
+  grid.data = {0, 100};
+  PlanningParameters parameters;
+  parameters.drivable_area_weight = 6.0;
+
+  const double cost = CalculateDrivableAreaCost(
+    {{0.05, 0.05}, {0.15, 0.05}}, grid, parameters);
+  EXPECT_DOUBLE_EQ(cost, 3.0);
+}
 TEST(Planning, CandidateCountMustBeOdd)
 {
   PlanningParameters p; p.candidate_path_count = 8;
