@@ -47,8 +47,8 @@ class ProjectionTest(unittest.TestCase):
         self.assertGreater(np.count_nonzero(masks["road_geometry"]), 1000)
         self.assertEqual(int(masks["road_geometry"][350, 240]), 255)
         self.assertGreater(np.count_nonzero(masks["crop_relevant_road"]), 0)
-        self.assertEqual(
-            np.count_nonzero(masks["road_geometry"] & masks["remote_route_ignore"]), 0
+        self.assertGreater(
+            np.count_nonzero(masks["road_geometry"] & masks["untrusted_route_ignore"]), 0
         )
 
     def test_colour_proposals_are_restricted_to_route_bands(self):

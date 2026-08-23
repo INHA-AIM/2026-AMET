@@ -38,6 +38,7 @@ WHITE_HIGH = np.array((180, 80, 255), dtype=np.uint8)
 BOUNDARY_SNAP_MAX_PX = 20
 LOCAL_ROUTE_BEHIND_M = 0.75
 LOCAL_ROUTE_AHEAD_M = 4.0
+LOCAL_ROUTE_TRUST_AHEAD_M = 2.25
 
 
 @dataclass(frozen=True)
@@ -213,7 +214,18 @@ def project_route_bands(
     outer_right = route.outer - normals * BOUNDARY_BAND_HALF_WIDTH_M
 
     local_segments = local_route_segment_indices(route, vehicle_pose)
+    trusted_segments = local_route_segment_indices(
+        route, vehicle_pose, ahead_m=LOCAL_ROUTE_TRUST_AHEAD_M
+    )
     full_road = _fill_quads(route.inner, route.outer, vehicle_pose, pitch_down_rad, image_shape)
+    trusted_road = _fill_quads(
+        route.inner,
+        route.outer,
+        vehicle_pose,
+        pitch_down_rad,
+        image_shape,
+        segment_indices=trusted_segments,
+    )
     road = _fill_quads(
         route.inner,
         route.outer,
@@ -262,7 +274,9 @@ def project_route_bands(
         "center_search": center,
         "boundary_search": boundary,
         "crop_relevant_road": relevant,
-        "remote_route_ignore": cv2.bitwise_and(full_road, cv2.bitwise_not(road)),
+        "untrusted_route_ignore": cv2.bitwise_and(
+            full_road, cv2.bitwise_not(trusted_road)
+        ),
     }
 
 

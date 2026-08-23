@@ -57,8 +57,11 @@ python3 tools/perception/dataset/generate_road_labels.py \
 ```
 
 스크립트는 route의 inner/outer polygon을 프레임 pose와 tilt로 투영한다. `road_full` 양성은
-현재 route 기준 후방 0.75 m부터 전방 누적 경로거리 4.0 m까지다. 이 범위 밖에서 보이는
-반대편·이후 route는 같은 아스팔트를 background로 오학습하지 않도록 `ignore`로 둔다. 노란
+현재 route 기준 후방 0.75 m부터 전방 누적 경로거리 4.0 m까지다. 실제 주행 BEV의 2.0 m보다
+여유를 둔 2.25 m 이후와 이 범위 밖에서 보이는 반대편·이후 route는, 같은 아스팔트를
+background로 오학습하거나 원거리 투영 오차를 학습하지 않도록 `ignore`로 둔다. 카메라
+joint 실측값은 메타데이터에 그대로 보존하되, 시각 정합과 기존 BEV 17°에 맞춘 `+2°` optical
+offset을 road 투영에 적용한다. 노란
 점선과 흰 외곽선은 local route 주변 metric band 안에서만 HSV로 추출하며 콘·신호등 투영
 bbox도 `ignore`다. 실행 직후 `data/manifest.yaml`이 바뀌므로 목록을 커밋한다.
 

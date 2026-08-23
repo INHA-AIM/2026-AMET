@@ -38,6 +38,7 @@ from road_label_geometry import (  # noqa: E402
     CENTER_BAND_HALF_WIDTH_M,
     LOCAL_ROUTE_AHEAD_M,
     LOCAL_ROUTE_BEHIND_M,
+    LOCAL_ROUTE_TRUST_AHEAD_M,
     RouteGeometry,
     build_source_layers,
     project_route_bands,
@@ -52,6 +53,12 @@ LAYER_NAMES = (
     "outer_boundary_white",
     "ignore",
 )
+
+# The camera was commanded to 15 deg and reports about 15.18 deg at the joint,
+# while rendered road boundaries and the existing metric BEV align at about
+# 17 deg.  Keep the measured joint value in metadata and apply this explicit,
+# road-label-only optical calibration offset during projection.
+ROAD_PROJECTION_PITCH_OFFSET_DEG = 2.0
 
 
 def sha256_file(path: Path) -> str:
@@ -167,6 +174,8 @@ def write_schema(
             "visible_boundary_snap_max_px": BOUNDARY_SNAP_MAX_PX,
             "local_route_behind_m": LOCAL_ROUTE_BEHIND_M,
             "local_route_ahead_m": LOCAL_ROUTE_AHEAD_M,
+            "local_route_trust_ahead_m": LOCAL_ROUTE_TRUST_AHEAD_M,
+            "road_projection_pitch_offset_deg": ROAD_PROJECTION_PITCH_OFFSET_DEG,
             "lens_distortion_gain": cp.DISTORTION_GAIN,
         },
         "stats": stats,
@@ -238,6 +247,9 @@ def generate(
             skipped_gap += 1
             continue
         pitch_down_rad = cp.tilt_joint_to_pitch_down_rad(tilt_rad)
+        projection_pitch_down_rad = pitch_down_rad + math.radians(
+            ROAD_PROJECTION_PITCH_OFFSET_DEG
+        )
         array = np.frombuffer(bytes(camera_message.data), dtype=np.uint8)
         frame = cv2.imdecode(array, cv2.IMREAD_COLOR)
         if frame is None:
@@ -250,15 +262,19 @@ def generate(
         image_path = images_dir / f"{stem}.{gl.guess_extension(getattr(camera_message, 'format', ''))}"
         if not image_path.exists():
             image_path.write_bytes(bytes(camera_message.data))
-        projected = project_route_bands(route, vehicle_pose, pitch_down_rad, image_shape)
-        layers = build_source_layers(frame, projected)
-        remote_route_ignore = cv2.bitwise_and(
-            projected["remote_route_ignore"], cv2.bitwise_not(layers["road_full"])
+        projected = project_route_bands(
+            route, vehicle_pose, projection_pitch_down_rad, image_shape
         )
+        layers = build_source_layers(frame, projected)
         layers["ignore"] = cv2.bitwise_or(
-            remote_route_ignore,
+            projected["untrusted_route_ignore"],
             object_ignore_mask(
-                objects, image_shape, vehicle_pose, pitch_down_rad, offsets, visual
+                objects,
+                image_shape,
+                vehicle_pose,
+                projection_pitch_down_rad,
+                offsets,
+                visual,
             ),
         )
         if not np.any(layers["road_full"]):
@@ -284,6 +300,7 @@ def generate(
             "stamp_ns": int(stamp_ns),
             "vehicle_pose": [float(value) for value in vehicle_pose],
             "pitch_down_rad": float(pitch_down_rad),
+            "projection_pitch_down_rad": float(projection_pitch_down_rad),
             "crop_violation_pixels": crop_violation_pixels,
             **route_frame_metrics(route, vehicle_pose),
         }
