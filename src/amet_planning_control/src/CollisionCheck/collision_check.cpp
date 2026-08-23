@@ -1,6 +1,6 @@
 #include "CollisionCheck/collision_check.hpp"
 
-constexpr double EgoRadius = 0.17;
+constexpr double EgoRadius = 0.22;
 
 
 bool IsCollision(const Obstacle2D & obstacle)
@@ -10,8 +10,8 @@ bool IsCollision(const Obstacle2D & obstacle)
 
   const double dx = vehicle_x - obstacle.x;
   const double dy = vehicle_y - obstacle.y;
-  const double collision_radius = EgoRadius + obstacle.radius;
+  //const double collision_radius = EgoRadius + obstacle.radius;
 
   return dx * dx + dy * dy
-      <= collision_radius * collision_radius;
+      <= 0.45 * 0.45;
 }
