@@ -104,6 +104,14 @@ git commit -m "data: road binary 학습셋 등록"
 `masks/`는 loss용 0/1/255이고, `evaluation_masks/`는 콘 bbox 아래 원래 road를 보존한
 주행 metric 전용 0/1 정답이다.
 
+학습셋에서 train/val 표본을 한 폴더에서 직접 검수하려면 다음을 실행한다. 녹색은 road,
+흰 선은 mask 경계, 자홍색은 ignore다.
+
+```bash
+python3 tools/perception/dataset/visualize_road_sem_dataset.py \
+  --data data/training/road_binary_v1/amet_road_binary.yaml
+```
+
 ## 4. 학습과 NCNN export
 
 인터넷 가능한 GPU PC에 팀이 사용하는 YOLO26 semantic 지원 Ultralytics와
