@@ -255,3 +255,57 @@ U4  /clock:               189.6 Hz
 
 U1~U4 전부 통과. **S3(자동 라벨 생성)로 넘어갈 수 있다.**
 실차(08-25)에서는 U1·U2 가 달라질 수 있으니 이 표를 다시 채운다.
+
+## 6. 시뮬에서 검출기 돌려보기 (2026-08-23)
+
+학습한 모델이 실제로 동작하는지, 부하가 얼마인지 시뮬에서 먼저 본다.
+
+```bash
+git pull
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+
+ros2 launch amet_bringup detector.launch.py profile:=sim \
+  model_path:=$PWD/data/exports/detect-cones_v9_ncnn_model
+```
+
+> `profile:=sim` 이 중요하다. 시뮬 내참(`fx=201.39, cx=240`)과 실차(`fx=261.559,
+> cx=231.82`)가 달라서, 틀리면 방위와 거리가 통째로 어긋난다.
+
+모델이 레포에 없으면 먼저 받는다 — `data/exports/detect-cones_v9_ncnn_model` 은
+`.gitignore` 대상이라 `amet_detector_v9_20260823.tar`(9.2 MB)로 옮긴다.
+
+### 6.1 무엇을 보나
+
+| 토픽 | 내용 |
+|---|---|
+| `/amet/perception/state` | 판제 계약. 콘 방위·거리·신뢰도, 신호등 색 |
+| `/amet_detector/latency` | 전처리/추론/후처리 시간 (5 초마다 JSON) |
+| `/amet_detector/debug/compressed` | 박스를 그린 이미지 |
+
+```bash
+# 동작 확인 — 콘 앞에 세워두고
+ros2 topic echo /amet/perception/state
+
+# 부하 확인 (제일 중요)
+ros2 topic echo /amet_detector/latency
+# {"n":75,"dropped":0,"decode_ms":1.2,"infer_ms":18.4,"post_ms":0.6,
+#  "total_ms_median":20.2,"total_ms_p95":24.1,"budget_ms":66.7}
+
+# 눈으로 확인
+ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
+```
+
+노드 로그에도 5 초마다 요약이 뜨고, 중앙값이 **66.7 ms**(프레임 예산)를 넘으면
+경고로 바뀐다.
+
+### 6.2 확인할 것
+
+- [ ] `cone_detected` 가 콘이 보일 때만 true 인가 (유령 검출 없나)
+- [ ] `cone_bearing_rad` 부호가 맞나 — **콘이 왼쪽에 있으면 양수**
+- [ ] `cone_range_m` 이 눈대중과 맞나 (박스 높이 기반이라 LiDAR 보다 부정확하다)
+- [ ] 출발선에서 `traffic_state` 가 3(GREEN)/1(RED)로 바뀌나
+- [ ] `dropped` 가 0 인가 — 0 이 아니면 추론이 프레임 주기를 못 따라가는 것이다
+- [ ] `total_ms_median` 이 66.7 ms 대비 얼마인가
+
+시뮬 PC 는 차량보다 훨씬 빠르므로 **여기서의 지연은 하한선**이다. 실차 수치는
+08-25 에 같은 방법으로 잰다(학습 runbook §20.3).
