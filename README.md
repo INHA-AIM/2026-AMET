@@ -11,10 +11,10 @@ AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크�
                                       |
 /odom --------------------------------+
                                       v
-                                amet_control -> /cmd_vel
+                       amet_planning_control -> /cmd_vel
 ```
 
-주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_control`만 발행합니다. 시뮬레이터와
+주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_planning_control`만 발행합니다. 시뮬레이터와
 실차 프로필을 포함한 모든 환경에서 차량 동작은 기본적으로 비활성화되어 있습니다.
 
 ## Docker로 빠르게 시작하기

@@ -47,9 +47,9 @@ def _launch_nodes(context):
             parameters=[str(config)],
         ),
         Node(
-            package="amet_control",
+            package="amet_planning_control",
             executable="control_node",
-            name="amet_control",
+            name="amet_planning_control",
             output="screen",
             parameters=common_parameters,
         ),

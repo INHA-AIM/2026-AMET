@@ -1,0 +1,141 @@
+#ifndef AMET_PLANNING_CONTROL__GLOBAL__GLOBAL_HPP_
+#define AMET_PLANNING_CONTROL__GLOBAL__GLOBAL_HPP_
+
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+using uint64 = std::uint64_t;
+using float64 = double;
+
+inline constexpr float64 c_PI = 3.14159265358979323846;
+inline constexpr float64 c_MIN_SEGMENT_LENGTH_SQUARED = 1.0e-10;
+inline constexpr float64 c_MIN_CURVATURE = 1.0e-9;
+
+struct Point2D {float64 x{0.0}; float64 y{0.0};};
+struct Obstacle2D {std::size_t id{0}; float64 x{0.0}; float64 y{0.0}; float64 radius{0.0};};
+
+struct PlanningLane
+{
+  bool valid{false};
+  uint64 frame_sequence{0};
+  float64 confidence{0.0};
+  std::vector<Point2D> path;
+  float64 heading_rad{0.0};
+  bool has_corner{false};
+  float64 distance_to_corner_m{0.0};
+};
+
+struct SharedDrivingState
+{
+  PlanningLane reference_lane;
+  PlanningLane selected_lane;
+  std::vector<Obstacle2D> obstacles;
+  float64 measured_speed_mps{0.0};
+};
+
+struct PlanningParameters
+{
+  std::size_t candidate_path_count{9};
+  float64 lateral_sample_spacing_m{0.12};
+  float64 planning_horizon_m{0.80};
+  float64 path_sample_spacing_m{0.04};
+  float64 center_offset_weight{1.0};
+  float64 smoothness_weight{0.15};
+};
+
+struct ControlParameters
+{
+  float64 wheelbase_m{0.18};
+  float64 control_point_offset_m{-0.09};
+  float64 cruise_speed_mps{0.10};
+  float64 corner_speed_mps{0.06};
+  float64 corner_slow_distance_m{0.65};
+  float64 lookahead_min_m{0.12};
+  float64 lookahead_max_m{0.40};
+  float64 lookahead_speed_gain_sec{1.0};
+  float64 corner_lookahead_m{0.06};
+  float64 minimum_confidence{0.50};
+  float64 lateral_kp{0.8};
+  float64 lateral_kd{0.05};
+  float64 maximum_pd_correction_rad{0.12};
+  float64 maximum_speed_mps{0.30};
+  float64 maximum_steering_angle_rad{0.3490658504};
+  float64 maximum_steering_rate_rps{10.471975512};
+  float64 maximum_yaw_rate_rps{0.80};
+  float64 maximum_lateral_acceleration_mps2{0.40};
+  float64 maximum_acceleration_mps2{0.25};
+  float64 maximum_deceleration_mps2{0.50};
+};
+
+enum class PlanningStatus {kPlanned, kInvalidReference, kNoSafePath};
+
+struct CandidatePath
+{
+  std::vector<Point2D> path;
+  float64 lateral_offset_m{0.0};
+  float64 cost{0.0};
+  bool collision{true};
+};
+
+struct PlanningResult
+{
+  PlanningStatus status{PlanningStatus::kInvalidReference};
+  PlanningLane selected_lane;
+  float64 selected_lateral_offset_m{0.0};
+  std::size_t candidate_count{0};
+  std::size_t collision_free_count{0};
+  std::vector<CandidatePath> candidates;
+  [[nodiscard]] bool valid() const noexcept {return status == PlanningStatus::kPlanned;}
+};
+
+enum class ControlStatus
+{
+  kTracking, kInvalidLane, kLowConfidence, kInvalidPath, kInvalidCorner, kInvalidInput
+};
+
+struct ControlCommand
+{
+  ControlStatus status{ControlStatus::kInvalidInput};
+  float64 linear_velocity_mps{0.0};
+  float64 angular_velocity_rps{0.0};
+  float64 steering_angle_rad{0.0};
+  float64 cross_track_error_m{0.0};
+  float64 cross_track_error_rate_mps{0.0};
+  float64 pure_pursuit_steering_rad{0.0};
+  float64 pd_correction_rad{0.0};
+  float64 lookahead_distance_m{0.0};
+  Point2D target_point;
+  [[nodiscard]] bool valid() const noexcept {return status == ControlStatus::kTracking;}
+};
+
+struct PathProjection
+{
+  bool valid{false}; float64 x{0.0}; float64 y{0.0};
+  float64 tangent_x{1.0}; float64 tangent_y{0.0}; std::size_t segment_index{0};
+};
+
+struct PathTarget
+{
+  bool valid{false}; Point2D point; float64 tangent_x{1.0}; float64 tangent_y{0.0};
+};
+
+[[nodiscard]] bool IsFinite(float64 value) noexcept;
+[[nodiscard]] float64 ClampValue(float64 value, float64 minimum, float64 maximum);
+[[nodiscard]] float64 NormalizeAngle(float64 angle) noexcept;
+[[nodiscard]] float64 Normalize2D(float64 x, float64 y) noexcept;
+[[nodiscard]] PathProjection FindClosestPathProjection(
+  const std::vector<Point2D> & path, float64 control_point_x);
+[[nodiscard]] PathTarget FindLookaheadPathTarget(
+  const std::vector<Point2D> & path, const PathProjection & projection,
+  float64 lookahead_distance_m);
+[[nodiscard]] float64 DynamicLookaheadDistance(
+  float64 speed_mps, float64 minimum_lookahead_m,
+  float64 maximum_lookahead_m, float64 speed_gain_sec);
+[[nodiscard]] float64 BicycleYawRate(
+  float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
+[[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
+[[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;
+
+#endif  // AMET_PLANNING_CONTROL__GLOBAL__GLOBAL_HPP_

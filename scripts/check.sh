@@ -18,8 +18,6 @@ if command -v shellcheck >/dev/null 2>&1; then
 fi
 
 python3 -m compileall -q src
-PYTHONPATH="src/amet_planning:src/amet_control${PYTHONPATH:+:${PYTHONPATH}}" \
-  python3 -m unittest discover -s src/amet_planning/test -p 'test_*.py'
 python3 - <<'PY'
 from pathlib import Path
 from xml.etree import ElementTree
@@ -29,7 +27,7 @@ packages = sorted(Path("src").glob("*/package.xml"))
 # (2026-08-23 amet_lidar_perception 머지 때 실제로 발생).
 expected = {
     "amet_msgs", "amet_perception", "amet_lidar_perception",
-    "amet_planning", "amet_control", "amet_bringup",
+    "amet_planning_control", "amet_bringup",
 }
 found = set()
 for package_xml in packages:

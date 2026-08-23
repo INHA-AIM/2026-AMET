@@ -40,49 +40,54 @@ lidar_obstacle_detector:
     physical_cone_radius: 0.12
     obstacle_radius: 0.22
     # base_link 원점에서 라이다 원점까지의 실측 변환(m, rad)으로 교체한다.
-    lidar_x_offset: 0.00
+    lidar_x_offset: -0.027  # 공식 URDF: base_link에서 라이다가 뒤로 2.7cm
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00
 
-amet_planning:
+amet_planning_control:
   ros__parameters:
-    input_topic: /amet/perception/state
-    output_topic: /amet/planning/cmd_vel
-    publish_rate_hz: 20.0
-    input_timeout_sec: 0.3
-    target_speed_mps: 0.2
-    lateral_gain: 0.8
-    heading_gain: 1.0
+    # ===== ROS 입출력 및 안전 timeout =====
+    input_topic: /amet/perception/planning_lane  # 인지가 발행하는 base_link 기준 경로
+    obstacle_topic: /obstacles                   # 윤태 팀원의 장애물 원 목록
+    odom_topic: /odom                            # 차량 실측 속도 입력
+    output_topic: /cmd_vel                       # 공식 차량 제어 명령 출력
+    planning_debug_topic: /amet/planning/debug_markers  # 후보·선택 경로 RViz 마커
+    publish_planning_debug: true                 # 경로 버드아이뷰 마커 활성화
+    publish_rate_hz: 20.0                        # 플래닝·제어 실행 주기
+    input_timeout_sec: 0.3                       # 경로 미수신 시 정지하는 시간
+    obstacle_timeout_sec: 0.3                    # 장애물 미수신 시 정지하는 시간
+    odom_timeout_sec: 0.3                        # odom 미수신 시 정지하는 시간
 
-amet_control:
-  ros__parameters:
-    input_topic: /amet/perception/planning_lane
-    odom_topic: /odom
-    output_topic: /cmd_vel
-    publish_rate_hz: 20.0
-    input_timeout_sec: 0.3
-    odom_timeout_sec: 0.3
-    wheelbase_m: 0.18
-    control_point_offset_m: 0.0
-    cruise_speed_mps: 0.10
-    corner_speed_mps: 0.06
-    corner_slow_distance_m: 0.65
-    # Stanley heading에 사용할 경로 preview 거리: 저속에서는 짧고, 속도가 오르면 길어진다.
-    lookahead_min_m: 0.12
-    lookahead_max_m: 0.40
-    lookahead_speed_gain_sec: 1.0
-    # 코너 감속 구간에서는 가까운 waypoint로 급격한 방향 변화에 빠르게 반응한다.
-    corner_lookahead_m: 0.06
-    minimum_confidence: 0.50
-    stanley_gain_low_speed: 1.4
-    stanley_gain_high_speed: 0.1
-    gain_speed_min_mps: 0.0
-    gain_speed_max_mps: 1.0
-    stanley_softening_mps: 0.3
-    maximum_speed_mps: 0.30
-    maximum_steering_angle_rad: 0.60
-    maximum_steering_rate_rps: 1.5
-    maximum_yaw_rate_rps: 0.80
-    maximum_lateral_acceleration_mps2: 0.40
-    maximum_acceleration_mps2: 0.25
-    maximum_deceleration_mps2: 0.50
+    # ===== 횡방향 후보 경로 샘플링 =====
+    candidate_path_count: 9                      # 후보 개수: 7 또는 9 같은 홀수
+    lateral_sample_spacing_m: 0.12               # 후보 사이 횡방향 간격
+    planning_horizon_m: 0.80                     # 앞쪽으로 경로를 만드는 거리
+    path_sample_spacing_m: 0.04                  # 후보 경로점 사이 거리
+    center_offset_weight: 1.0                    # 중앙선에서 멀어지는 비용
+    smoothness_weight: 0.15                      # 경로 방향 변화 비용
+
+    # ===== Pure Pursuit 및 횡방향 PD =====
+    wheelbase_m: 0.18                            # 앞뒤 차축 사이 거리
+    control_point_offset_m: -0.09                # Pure Pursuit 제어점: 후륜축
+    lookahead_min_m: 0.12                        # Pure Pursuit 최소 전방주시거리
+    lookahead_max_m: 0.40                        # Pure Pursuit 최대 전방주시거리
+    lookahead_speed_gain_sec: 1.0                # 속도에 따른 전방주시거리 증가량
+    corner_lookahead_m: 0.06                     # 가까운 코너에서 사용할 전방주시거리
+    lateral_kp: 0.8                              # 횡오차 비례 보정 게인
+    lateral_kd: 0.05                             # 횡오차 변화율 보정 게인
+    maximum_pd_correction_rad: 0.12              # PD가 추가할 수 있는 최대 조향 보정각
+
+    # ===== 속도 및 입력 신뢰도 =====
+    cruise_speed_mps: 0.10                       # 직선 목표 속도
+    corner_speed_mps: 0.06                       # 코너 목표 속도
+    corner_slow_distance_m: 0.65                 # 코너 감속을 시작할 거리
+    minimum_confidence: 0.50                     # 인지 경로 최소 신뢰도
+
+    # ===== 차량 물리 한계 =====
+    maximum_speed_mps: 0.30                      # 허용할 최대 전진 속도
+    maximum_steering_angle_rad: 0.3490658504      # 바퀴 조향각 제한 20도
+    maximum_steering_rate_rps: 10.471975512       # 서보 조향속도 제한 600도/초
+    maximum_yaw_rate_rps: 0.80                   # Twist angular.z 최대값
+    maximum_lateral_acceleration_mps2: 0.40      # 코너 횡가속도 제한
+    maximum_acceleration_mps2: 0.25              # 전진 가속도 제한
+    maximum_deceleration_mps2: 0.50              # 전진 감속도 제한

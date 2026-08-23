@@ -48,7 +48,7 @@ to the perception package.
 vehicle base frame, where +x is forward and +y is left.
 
 `/cmd_vel` uses `geometry_msgs/msg/Twist` and has one publisher:
-`amet_control`. Control obtains measured longitudinal speed from
+`amet_planning_control`. Control obtains measured longitudinal speed from
 `nav_msgs/msg/Odometry` on `/odom`.
 
 ## Safety contract
