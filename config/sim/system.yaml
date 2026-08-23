@@ -101,7 +101,7 @@ amet_planning_control:
     cruise_speed_mps: 0.10                       # 직선 속도
     corner_speed_mps: 0.06                       # 코너 속도
     corner_slow_distance_m: 0.65                 # 코너 감속 거리
-    minimum_confidence: 0.50                     # 최소 경로 신뢰도
+    minimum_confidence: 0.0                     # 최소 경로 신뢰도
     maximum_speed_mps: 0.30                      # 최대 속도
     maximum_steering_angle_rad: 0.3490658504      # 최대 조향각 20도
     maximum_steering_rate_rps: 10.471975512       # 최대 조향속도 600도/초

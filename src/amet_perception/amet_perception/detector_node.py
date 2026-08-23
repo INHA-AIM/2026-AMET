@@ -55,7 +55,14 @@ class DetectorNode(Node):
         p = self.declare_parameter
         self._model_path = p("model_path", "").value
         self._imgsz = int(p("imgsz", 320).value)
-        self._conf = float(p("conf", 0.35).value)
+        # 2026-08-24 val 스윕: recall 은 0.15~0.35 에서 평평하고 0.45 부터 급락한다
+        # (콘 0.974→0.950, 먼 콘 0.946→0.886). FP 는 단조 감소. 0.30 이 중간이다.
+        self._conf = float(p("conf", 0.30).value)
+        # NMS IoU. 0.3~0.7 은 결과가 같고 0.9 는 FP 가 4 배로 뛴다(0.105→0.422/frame).
+        self._iou = float(p("nms_iou", 0.50).value)
+        # 한 프레임 최대 검출 수. 트랙에 콘 6 개 + 신호등 1 개이므로 넉넉하다.
+        # 낮게 잡아 두면 오작동 시 후처리가 폭주하지 않는다.
+        self._max_det = int(p("max_det", 20).value)
         self._fx = float(p("fx", 261.559).value)
         self._cx = float(p("cx", 231.820).value)
         self._fy = float(p("fy", self._fx).value)
@@ -247,6 +254,7 @@ class DetectorNode(Node):
             return
         t1 = time.perf_counter()
         result = self._model.predict(frame, imgsz=self._imgsz, conf=self._conf,
+                                     iou=self._iou, max_det=self._max_det,
                                      verbose=False)[0]
         t2 = time.perf_counter()
 

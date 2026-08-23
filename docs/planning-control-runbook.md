@@ -23,6 +23,33 @@ and the LiDAR at x=-0.027 m from `base_link`. Pure Pursuit therefore uses
 `control_point_offset_m=-0.09` while obstacle and path coordinates remain in
 `base_link`.
 
+## Off-track boundary and forced reposition contract
+
+Official Q&A confirmed both of the following competition behaviours.
+
+- The vehicle is not off-track while **at least one wheel remains on the white boundary line**.
+- Even a small obstacle collision causes the operator to move the vehicle back to the track centre,
+  and the autonomous code must continue working after that move.
+
+The perception road mask therefore includes the complete white boundary line, but never the floor
+outside it. The legal four-wheel condition is evaluated by planning/control from road geometry and
+wheel positions; it must not be implemented by dilating the learned road label outside the line.
+Keep a positive control margin because fence collision carries a separate penalty.
+
+Forced reposition must not require restarting the process or returning to the original start pose.
+The runtime contract is:
+
+1. Do not depend on an absolute start position, lap-progress counter or a fixed world pose to produce
+   a local path.
+2. On a pose discontinuity or input gap, command zero speed and reject stale perception, paths and
+   accumulated controller state.
+3. Resume from fresh `base_link`-relative perception and obstacle inputs at the new location.
+4. Do not unconditionally wait for a new traffic-light transition after mid-run reposition; the race
+   state transition policy must distinguish initial start from recovery.
+
+The current relative path and obstacle interfaces already reduce dependence on world odometry, but
+the discontinuity detection and state-reset behaviour still require an end-to-end test.
+
 ## Sampling and selection
 
 1. Resample the yellow reference path every `path_sample_spacing_m` up to
