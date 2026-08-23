@@ -83,55 +83,48 @@ def read_bag_messages(bag_path):
     프레임이 걸러진다(실제로 발견됨). 네 토픽 모두 같은 레코더 프로세스가 같은
     시계로 수신 시각을 기록하므로, 이 값으로 통일하면 서로 비교 가능하다.
 
+    bag 읽기는 ``bag_reader`` 가 맡는다 — ROS 2 가 있으면 ``rosbag2_py``, 없으면 pip 의
+    ``rosbags`` 를 쓴다. 그래서 이 스크립트는 학습 PC(ROS 미설치)에서도 돈다.
+
     Returns:
         dict: ``camera`` -> [(bag_stamp_ns, CompressedImage), ...]
               ``joint`` -> [(bag_stamp_ns, JointState), ...]
               ``pose`` -> [(bag_stamp_ns, PoseStamped), ...]
               ``objects`` -> [(bag_stamp_ns, list[dict]), ...]
     """
-    import rosbag2_py
-    from rclpy.serialization import deserialize_message
-    from rosidl_runtime_py.utilities import get_message
+    from bag_reader import open_bag
 
-    reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(bag_path), storage_id=""),
-        rosbag2_py.ConverterOptions("", ""),
-    )
-    types = {t.name: t.type for t in reader.get_all_topics_and_types()}
-    missing = [t for t in REQUIRED_TOPICS if t not in types]
-    if missing:
-        raise SystemExit(
-            "필수 토픽이 bag 에 없다: " + ", ".join(missing) +
-            "\ncheck_bag.py 로 먼저 검증하세요."
-        )
+    #: 토픽 -> 결과 키. 여기 없는 토픽은 읽지 않는다.
+    keys = {
+        CAMERA_TOPIC: "camera",
+        JOINT_TOPIC: "joint",
+        POSE_TOPIC: "pose",
+        OBJECTS_TOPIC: "objects",
+        WORLD_TOPIC: "world",
+    }
+    out = {k: [] for k in ("camera", "joint", "pose", "objects", "world")}
 
-    out = {"camera": [], "joint": [], "pose": [], "objects": [], "world": []}
-    while reader.has_next():
-        topic, data, bag_stamp_ns = reader.read_next()
-        if topic == CAMERA_TOPIC:
-            msg = deserialize_message(data, get_message(types[topic]))
-            out["camera"].append((bag_stamp_ns, msg))
-        elif topic == JOINT_TOPIC:
-            msg = deserialize_message(data, get_message(types[topic]))
-            out["joint"].append((bag_stamp_ns, msg))
-        elif topic == POSE_TOPIC:
-            msg = deserialize_message(data, get_message(types[topic]))
-            out["pose"].append((bag_stamp_ns, msg))
-        elif topic == OBJECTS_TOPIC:
-            msg = deserialize_message(data, get_message(types[topic]))
-            try:
-                payload = json.loads(msg.data)
-                objects = payload.get("objects", [])
-            except (json.JSONDecodeError, AttributeError):
-                objects = []
-            out["objects"].append((bag_stamp_ns, objects))
-        elif topic == WORLD_TOPIC:
-            msg = deserialize_message(data, get_message(types[topic]))
-            try:
-                out["world"].append((bag_stamp_ns, json.loads(msg.data)))
-            except (json.JSONDecodeError, AttributeError):
-                pass
+    with open_bag(bag_path) as bag:
+        missing = [t for t in REQUIRED_TOPICS if t not in bag.types]
+        if missing:
+            raise SystemExit(
+                "필수 토픽이 bag 에 없다: " + ", ".join(missing) +
+                "\ncheck_bag.py 로 먼저 검증하세요."
+            )
+        for topic, msg, stamp_ns in bag.messages(keys):
+            key = keys[topic]
+            if key == "objects":
+                try:
+                    out["objects"].append((stamp_ns, json.loads(msg.data).get("objects", [])))
+                except (json.JSONDecodeError, AttributeError):
+                    out["objects"].append((stamp_ns, []))
+            elif key == "world":
+                try:
+                    out["world"].append((stamp_ns, json.loads(msg.data)))
+                except (json.JSONDecodeError, AttributeError):
+                    pass
+            else:
+                out[key].append((stamp_ns, msg))
 
     for key in out:
         out[key].sort(key=lambda item: item[0])

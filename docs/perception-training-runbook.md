@@ -625,3 +625,63 @@ yolo11n→yolo26n 으로 번 것이 0.16 GFLOPs 인데, 320→256 은 0.52 GFLOP
 
 > 단서 두 개: FLOPs→ms 선형 환산은 가정이고, 45.9 ms/GFLOP 는 PhysiCar 예제의 end-to-end
 > 수치라 전처리·후처리가 섞여 있다. 08-25 실측이 이 표를 확정하거나 뒤집는다.
+
+## 11. 학습 PC 에서 bag 읽기 — ROS 설치도 컨테이너도 필요 없다 (2026-08-23)
+
+**왜 필요한가.** 라벨·필터·검사는 전부 bag 에서 나오는데 학습 PC 에는 ROS 2 가 없다
+(시뮬과 ROS 는 Codespaces, 학습 PC 는 GPU 머신). 그래서 라벨을 한 번 고칠 때마다
+Codespaces 를 거쳐야 했고, 내보내기에 없는 토픽은 로컬에서 아예 볼 수 없었다.
+
+```bash
+pip install rosbags      # 순수 파이썬. ROS 컨테이너(2~4 GB) 불필요
+```
+
+`rosbags` 0.11.5 는 **mcap·sqlite3 두 저장 형식**을 모두 읽고 우리가 쓰는 표준 메시지를
+전부 안다 — `CompressedImage`, `JointState`, `PoseStamped`, `String`, `LaserScan`,
+`Odometry`, `Clock`. 커스텀 메시지를 쓰지 않으므로 이걸로 충분하다.
+
+[`bag_reader.py`](../tools/perception/dataset/bag_reader.py) 가 백엔드를 감춘다.
+
+```python
+from bag_reader import open_bag
+
+with open_bag(path) as bag:
+    print(bag.types)                                    # {토픽: 메시지타입}
+    for topic, msg, stamp_ns in bag.messages(["/odom"]):
+        ...
+```
+
+`rosbag2_py` 가 import 되면 그걸 쓰고(Codespaces), 없으면 `rosbags` 로 넘어간다(로컬).
+`AMET_BAG_BACKEND=rosbags` 로 강제하면 두 백엔드가 같은 결과를 내는지 대조할 수 있다.
+
+**흡수한 차이 하나:** `rosbags` 는 `uint8[]` 를 numpy 배열로 준다. `CompressedImage.data` 를
+`bytes` 로 되돌려 준다 — 그대로 파일에 쓰면 JPEG 이 아니라 numpy repr 이 나온다.
+테스트가 JPEG 매직(`ff d8 ff`)까지 확인한다.
+
+`generate_labels.py` 는 이 어댑터를 쓰도록 바꿨다. 합성 bag 으로 두 저장 형식 × 전 토픽을
+검증한다(`test_bag_reader.py`, 17 개). **실데이터 없이 도는 테스트**라 bag 이 오기 전에
+경로가 맞는지 이미 확인된다.
+
+### 내보내기에서 bag 을 빼기로 한 판단을 되돌린다
+
+`data/README.md` 의 근거는 "Codespaces 사용량이 부족하고 학습에는 이미지·라벨만 필요하다"
+였다. **첫 작업(검출기 학습)에는 맞았지만 일반 규칙으로는 틀렸다** — 소비자를 하나로 가정하고
+재유도 경로를 막았다. bag 이 없어서 로컬에서 못 하는 것:
+
+| 막힌 것 | 필요한 토픽 |
+|---|---|
+| 신호등 색 라벨 재생성 | `/sim_truth_publisher/traffic_lights` |
+| **LiDAR 분석 (융합 검토)** | `/scan_filtered` — 내보내기에 아예 없다 |
+| **정지 세션 실측 (§5.1 의 N)** | `/odom`, `/speed` |
+| 거리 임계 재필터 · FX 보정 재투영 | 위 전부 |
+
+세 번째가 당장 걸린다. §5.1 의 subsample N 을 프레임 픽셀 차이로 추정하려 했는데,
+`/odom` 이 있으면 **실제 이동거리**로 정할 수 있다.
+
+**bag 은 현재 내보내기에 더해지는 게 아니라 대체할 수 있다** — `generate_labels.py` 가
+이미지를 bag 에서 재인코딩 없이 원본 바이트로 꺼내므로, bag 만 있으면 이미지는 로컬에서
+만든다. LiDAR·odom·clock 오버헤드만큼만 커진다. 실제 크기는 Codespaces 에서 확인한다:
+
+```bash
+du -sh data/sessions/*/bag | sort -h && du -ch data/sessions/*/bag | tail -1
+```
