@@ -37,7 +37,7 @@ public:
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
 
-    const int candidate_count = declare_parameter<int>("candidate_path_count", 9);
+    const int candidate_count = declare_parameter<int>("candidate_path_count", 11);
     if (candidate_count < 1) throw std::invalid_argument("candidate_path_count must be positive");
     planning_parameters_.candidate_path_count = static_cast<std::size_t>(candidate_count);
     planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>("lateral_sample_spacing_m", 0.06);
@@ -46,7 +46,7 @@ public:
     planning_parameters_.center_offset_weight = declare_parameter<float64>("center_offset_weight", 1.0);
     planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
     planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight", 5.0);
-    planning_parameters_.obstacle_collision_cost = declare_parameter<float64>("obstacle_collision_cost", 100.0);
+    planning_parameters_.obstacle_collision_weight = declare_parameter<float64>("obstacle_collision_weight", 100.0);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);

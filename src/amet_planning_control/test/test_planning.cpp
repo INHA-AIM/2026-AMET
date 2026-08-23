@@ -20,14 +20,25 @@ TEST(Planning, SelectsMinimumCostPathWhenObstacleCoversLattice)
   EXPECT_EQ(r.collision_free_count, 0U);
   EXPECT_DOUBLE_EQ(r.selected_lateral_offset_m, 0.0);
 }
+TEST(Planning, SelectsLeastOverlappingLateralPathWhenEveryCandidateCollides)
+{
+  const Obstacle2D o{0U, 0.7, 0.0, 0.10};
+  const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
+
+  ASSERT_TRUE(r.valid());
+  EXPECT_EQ(r.collision_free_count, 0U);
+  EXPECT_NE(r.selected_lateral_offset_m, 0.0);
+  EXPECT_LT(r.candidates.front().obstacle_collision_ratio,
+    r.candidates[5].obstacle_collision_ratio);
+}
 TEST(Planning, PenalizesBlockedCenterAndSelectsLateralPath)
 {
   const Obstacle2D o{0U, 1.0, 0.0, 0.05};
   const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
   ASSERT_TRUE(r.valid());
   EXPECT_NE(r.selected_lateral_offset_m, 0.0);
-  ASSERT_EQ(r.candidates.size(), 9U);
-  EXPECT_TRUE(r.candidates[4].collision);
+  ASSERT_EQ(r.candidates.size(), 11U);
+  EXPECT_TRUE(r.candidates[5].collision);
 }
 TEST(Planning, AddsCostForNonDrivablePathPointsWithoutRejectingPath)
 {
@@ -45,16 +56,19 @@ TEST(Planning, AddsCostForNonDrivablePathPointsWithoutRejectingPath)
     {{0.05, 0.05}, {0.15, 0.05}}, grid, parameters);
   EXPECT_DOUBLE_EQ(cost, 3.0);
 }
-TEST(Planning, AddsHighCostInsteadOfRejectingCollisionPath)
+TEST(Planning, UsesCollidingPathPointRatioAsObstacleCost)
 {
   PlanningParameters parameters;
-  parameters.obstacle_collision_cost = 100.0;
-  const std::vector<Point2D> path{{0.0, 0.0}, {1.0, 0.0}};
+  parameters.obstacle_collision_weight = 100.0;
+  const std::vector<Point2D> path{{0.0, 0.0}, {0.5, 0.0}, {1.0, 0.0}};
+  const std::vector<Obstacle2D> obstacles{{0U, 0.5, 0.0, 0.0}};
 
-  const double safe_cost = CalculatePathCost(path, 0.0, 0.0, false, parameters);
-  const double collision_cost = CalculatePathCost(path, 0.0, 0.0, true, parameters);
+  const std::size_t collision_count = CountCollidingPathPoints(path, obstacles);
+  const double collision_cost = CalculateObstacleCollisionCost(
+    collision_count, path.size(), parameters);
 
-  EXPECT_DOUBLE_EQ(collision_cost - safe_cost, 100.0);
+  EXPECT_EQ(collision_count, 1U);
+  EXPECT_NEAR(collision_cost, 100.0 / 3.0, 1e-9);
 }
 TEST(Planning, CandidateCountMustBeOdd)
 {

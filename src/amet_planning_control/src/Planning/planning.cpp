@@ -38,7 +38,7 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   if (!IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
     !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
     !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
-    !IsFinite(parameters.obstacle_collision_cost) || parameters.obstacle_collision_cost < 0.0)
+    !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
@@ -203,10 +203,47 @@ bool IsPathCollision(
   return false;
 }
 
+// 각 경로점이 하나 이상의 장애물 원과 겹치는지 검사해 중복 없이 센다.
+std::size_t CountCollidingPathPoints(
+  const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles)
+{
+  for (const auto & obstacle : obstacles) {
+    if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y) ||
+      !IsFinite(obstacle.radius) || obstacle.radius < 0.0)
+    {
+      return path.size();
+    }
+  }
+
+  std::size_t collision_count = 0U;
+  for (const auto & point : path) {
+    for (const auto & obstacle : obstacles) {
+      Obstacle2D relative_obstacle = obstacle;
+      relative_obstacle.x -= point.x;
+      relative_obstacle.y -= point.y;
+      if (IsCollision(relative_obstacle)) {
+        ++collision_count;
+        break;
+      }
+    }
+  }
+  return collision_count;
+}
+
+// 충돌한 경로점의 비율에 YAML 가중치를 곱해 연속적인 장애물 비용을 만든다.
+float64 CalculateObstacleCollisionCost(
+  std::size_t collision_count, std::size_t path_point_count,
+  const PlanningParameters & parameters)
+{
+  if (path_point_count == 0U) return parameters.obstacle_collision_weight;
+  return parameters.obstacle_collision_weight * static_cast<float64>(collision_count) /
+         static_cast<float64>(path_point_count);
+}
+
 // 중앙선 이탈·방향 변화·주행가능영역·장애물 충돌 비용을 합산한다.
 float64 CalculatePathCost(
   const std::vector<Point2D> & path, float64 lateral_offset_m, float64 drivable_area_cost,
-  bool collision,
+  float64 obstacle_collision_cost,
   const PlanningParameters & parameters)
 {
   float64 heading_change = 0.0;
@@ -219,7 +256,7 @@ float64 CalculatePathCost(
   }
   return parameters.center_offset_weight * std::abs(lateral_offset_m) +
          parameters.smoothness_weight * heading_change + drivable_area_cost +
-         (collision ? parameters.obstacle_collision_cost : 0.0);
+         obstacle_collision_cost;
 }
 
 // 횡방향 후보마다 비용을 계산하고 충돌 후보도 폐기하지 않은 채 최소비용 경로를 선택한다.
@@ -249,11 +286,17 @@ PlanningResult PlanLocalPath(
     CandidatePath candidate_debug;
     candidate_debug.path = candidate;
     candidate_debug.lateral_offset_m = offset;
-    candidate_debug.collision = IsPathCollision(candidate, obstacles, parameters);
+    const std::size_t collision_count = CountCollidingPathPoints(candidate, obstacles);
+    candidate_debug.obstacle_collision_ratio = candidate.empty() ? 1.0 :
+      static_cast<float64>(collision_count) / static_cast<float64>(candidate.size());
+    candidate_debug.obstacle_collision_cost = CalculateObstacleCollisionCost(
+      collision_count, candidate.size(), parameters);
+    candidate_debug.collision = candidate.size() < 2U || collision_count > 0U;
     candidate_debug.drivable_area_cost = CalculateDrivableAreaCost(
       candidate, reference_lane.drivable_grid, parameters);
     candidate_debug.cost = CalculatePathCost(
-      candidate, offset, candidate_debug.drivable_area_cost, candidate_debug.collision, parameters);
+      candidate, offset, candidate_debug.drivable_area_cost,
+      candidate_debug.obstacle_collision_cost, parameters);
     result.candidates.push_back(candidate_debug);
     if (!candidate_debug.collision) ++result.collision_free_count;
     const float64 cost = candidate_debug.cost;

@@ -62,14 +62,14 @@ struct SharedDrivingState
 // ==================== 플래닝 구조체 ====================
 struct PlanningParameters
 {
-  std::size_t candidate_path_count{9};
+  std::size_t candidate_path_count{11};
   float64 lateral_sample_spacing_m{0.06};
   float64 planning_horizon_m{0.80};
   float64 path_sample_spacing_m{0.04};
   float64 center_offset_weight{1.0};
   float64 smoothness_weight{0.15};
   float64 drivable_area_weight{5.0};
-  float64 obstacle_collision_cost{100.0};
+  float64 obstacle_collision_weight{100.0};
 };
 
 // ==================== 제어 구조체 ====================
@@ -106,6 +106,8 @@ struct CandidatePath
   std::vector<Point2D> path;
   float64 lateral_offset_m{0.0};
   float64 drivable_area_cost{0.0};
+  float64 obstacle_collision_ratio{0.0};
+  float64 obstacle_collision_cost{0.0};
   float64 cost{0.0};
   bool collision{true};
 };
