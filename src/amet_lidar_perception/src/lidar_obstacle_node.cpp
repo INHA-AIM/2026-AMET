@@ -38,6 +38,8 @@ public:
     range_threshold_ = declare_parameter<double>("range_threshold", 0.10);
     min_valid_range_ = declare_parameter<double>("min_valid_range", 0.10);
     max_valid_range_ = declare_parameter<double>("max_valid_range", 5.00);
+    max_obstacle_center_range_ = declare_parameter<double>(
+      "max_obstacle_center_range", 1.00);
     obstacle_diameter_min_ = declare_parameter<double>("cone_diameter_min", 0.10);
     obstacle_diameter_max_ = declare_parameter<double>("cone_diameter_max", 0.40);
     min_cluster_points_ = declare_parameter<int>("min_cluster_points", 3);
@@ -68,12 +70,14 @@ private:
   {
     const bool finite = std::isfinite(range_threshold_) && std::isfinite(min_valid_range_) &&
       std::isfinite(max_valid_range_) && std::isfinite(obstacle_diameter_min_) &&
+      std::isfinite(max_obstacle_center_range_) &&
       std::isfinite(obstacle_diameter_max_) && std::isfinite(physical_obstacle_radius_) &&
       std::isfinite(safety_radius_) && std::isfinite(lidar_x_offset_) &&
       std::isfinite(lidar_y_offset_) && std::isfinite(lidar_yaw_offset_) &&
       std::isfinite(debug_marker_lifetime_sec_);
     if (!finite || range_threshold_ <= 0.0 || min_valid_range_ < 0.0 ||
-      max_valid_range_ <= min_valid_range_ || obstacle_diameter_min_ < 0.0 ||
+      max_valid_range_ <= min_valid_range_ || max_obstacle_center_range_ <= 0.0 ||
+      obstacle_diameter_min_ < 0.0 ||
       obstacle_diameter_max_ < obstacle_diameter_min_ || min_cluster_points_ < 1 ||
       physical_obstacle_radius_ <= 0.0 || safety_radius_ < physical_obstacle_radius_ ||
       debug_marker_lifetime_sec_ <= 0.0)
@@ -109,14 +113,17 @@ private:
       clusters.push_back(std::move(points));
     }
 
-    const auto candidates = FilterObstacleCandidates(
+    const auto width_candidates = FilterObstacleCandidates(
       clusters, obstacle_diameter_min_, obstacle_diameter_max_,
       static_cast<std::size_t>(min_cluster_points_));
     const Point2D lidar_origin{lidar_x_offset_, lidar_y_offset_};
+    const auto candidates = FilterCandidatesByCenterRange(
+      width_candidates, lidar_origin, physical_obstacle_radius_,
+      max_obstacle_center_range_);
     const auto obstacles = DetectObstacles(
       clusters, lidar_origin, physical_obstacle_radius_, safety_radius_,
       obstacle_diameter_min_, obstacle_diameter_max_,
-      static_cast<std::size_t>(min_cluster_points_));
+      static_cast<std::size_t>(min_cluster_points_), max_obstacle_center_range_);
 
     if (publish_debug_markers_) {
       PublishDebugMarkers(scan->header.stamp, clusters, candidates, obstacles);
@@ -163,6 +170,25 @@ private:
     auto clear = BaseMarker(stamp, "clear", 0, visualization_msgs::msg::Marker::POINTS);
     clear.action = visualization_msgs::msg::Marker::DELETEALL;
     message.markers.push_back(clear);
+
+    auto range_boundary = BaseMarker(
+      stamp, "00_detection_range", 0, visualization_msgs::msg::Marker::LINE_STRIP);
+    range_boundary.scale.x = 0.015;
+    range_boundary.color.r = 0.0F;
+    range_boundary.color.g = 1.0F;
+    range_boundary.color.b = 1.0F;
+    range_boundary.color.a = 0.9F;
+    constexpr int kBoundarySegments = 72;
+    constexpr double kTwoPi = 6.28318530717958647692;
+    for (int index = 0; index <= kBoundarySegments; ++index) {
+      const double angle = kTwoPi * static_cast<double>(index) / kBoundarySegments;
+      geometry_msgs::msg::Point point;
+      point.x = lidar_x_offset_ + max_obstacle_center_range_ * std::cos(angle);
+      point.y = lidar_y_offset_ + max_obstacle_center_range_ * std::sin(angle);
+      point.z = 0.01;
+      range_boundary.points.push_back(point);
+    }
+    message.markers.push_back(std::move(range_boundary));
 
     int marker_id = 0;
     for (const auto & cluster : clusters) {
@@ -260,6 +286,7 @@ private:
   double range_threshold_{0.10};
   double min_valid_range_{0.10};
   double max_valid_range_{5.00};
+  double max_obstacle_center_range_{1.00};
   double obstacle_diameter_min_{0.10};
   double obstacle_diameter_max_{0.40};
   int min_cluster_points_{3};

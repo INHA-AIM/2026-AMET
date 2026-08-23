@@ -47,12 +47,14 @@ lidar_obstacle_detector:
     debug_marker_lifetime_sec: 0.25
     range_threshold: 0.10
     min_valid_range: 0.10
-    max_valid_range: 1.00
+    max_valid_range: 3.00
+    # 추정 장애물 중심이 라이다 원점에서 2m 안인 경우만 발행·시각화한다.
+    max_obstacle_center_range: 2.00
     cone_diameter_min: 0.10
     cone_diameter_max: 0.40
     min_cluster_points: 3
     physical_cone_radius: 0.12
-    obstacle_radius: 0.22
+    obstacle_radius: 0.17
     lidar_x_offset: -0.027  # 공식 URDF 기준 base_link→lidar_link x
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00

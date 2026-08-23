@@ -34,6 +34,7 @@ lidar_obstacle_detector:
     range_threshold: 0.10
     min_valid_range: 0.10
     max_valid_range: 5.00
+    max_obstacle_center_range: 1.00
     cone_diameter_min: 0.10
     cone_diameter_max: 0.40
     min_cluster_points: 3

@@ -25,7 +25,7 @@ TEST(ObstacleDetector, ReturnsCorrectedCenterAndSafetyRadius)
   const std::vector<std::vector<Point2D>> clusters{{
     Point2D{1.0, 0.0}, Point2D{1.1, 0.05}, Point2D{1.2, 0.0}}};
   const auto obstacles = DetectObstacles(
-    clusters, Point2D{0.0, 0.0}, 0.12, 0.22, 0.1, 0.4, 3U);
+    clusters, Point2D{0.0, 0.0}, 0.12, 0.22, 0.1, 0.4, 3U, 2.0);
   ASSERT_EQ(obstacles.size(), 1U);
   EXPECT_NEAR(obstacles.front().x, 1.12, 1e-9);
   EXPECT_NEAR(obstacles.front().y, 0.0, 1e-9);
@@ -34,15 +34,25 @@ TEST(ObstacleDetector, ReturnsCorrectedCenterAndSafetyRadius)
 
 TEST(ObstacleDetector, HandlesEmptyInput)
 {
-  EXPECT_TRUE(DetectObstacles({}, Point2D{}, 0.12, 0.22, 0.1, 0.4, 3U).empty());
+  EXPECT_TRUE(DetectObstacles({}, Point2D{}, 0.12, 0.22, 0.1, 0.4, 3U, 1.0).empty());
+}
+
+TEST(ObstacleDetector, RejectsCentersOutsideConfiguredRange)
+{
+  const std::vector<std::vector<Point2D>> clusters{{
+    Point2D{0.95, 0.0}, Point2D{0.98, 0.05}, Point2D{1.02, 0.0}}};
+  EXPECT_TRUE(DetectObstacles(
+      clusters, Point2D{}, 0.12, 0.22, 0.05, 0.4, 3U, 1.0).empty());
+  EXPECT_EQ(DetectObstacles(
+      clusters, Point2D{}, 0.12, 0.22, 0.05, 0.4, 3U, 1.2).size(), 1U);
 }
 
 TEST(ObstacleDetector, IsStatelessForRepeatedInput)
 {
   const std::vector<std::vector<Point2D>> clusters{{
     Point2D{1.0, 0.0}, Point2D{1.1, 0.05}, Point2D{1.2, 0.0}}};
-  const auto first = DetectObstacles(clusters, Point2D{}, 0.12, 0.22, 0.1, 0.4, 3U);
-  const auto second = DetectObstacles(clusters, Point2D{}, 0.12, 0.22, 0.1, 0.4, 3U);
+  const auto first = DetectObstacles(clusters, Point2D{}, 0.12, 0.22, 0.1, 0.4, 3U, 2.0);
+  const auto second = DetectObstacles(clusters, Point2D{}, 0.12, 0.22, 0.1, 0.4, 3U, 2.0);
   ASSERT_EQ(first.size(), second.size());
   ASSERT_EQ(first.size(), 1U);
   EXPECT_DOUBLE_EQ(first.front().x, second.front().x);

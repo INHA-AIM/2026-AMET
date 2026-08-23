@@ -21,11 +21,14 @@ from the next message. The source scan uses sensor-data/best-effort QoS.
 - `header.stamp` is copied from the source scan and `header.frame_id` is `base_link`.
 - Coordinates are metres in the vehicle base frame: +x forward and +y left.
 - `radius` includes the physical cone radius and the planning safety margin.
+- `max_obstacle_center_range` limits the final estimated centre distance independently of the
+  raw surface-point limit `max_valid_range`.
 
 When `publish_debug_markers` is true, `/lidar/debug_markers` publishes
 `visualization_msgs/msg/MarkerArray` for RViz tuning. Blue points are all range clusters,
-yellow points passed the point-count and width filters, orange spheres are estimated object centres,
-red circles are the safety areas, and text shows point count and width.
+yellow points passed the point-count, width and centre-range filters, orange spheres are estimated
+object centres, red circles are the safety areas, and text shows point count and width. The cyan
+circle shows `max_obstacle_center_range`; yellow and red detections appear only inside it.
 This is a diagnostic topic, not a planning contract, and can be disabled on the vehicle.
 Markers expire after `debug_marker_lifetime_sec`, so old scans cannot accumulate in RViz.
 
