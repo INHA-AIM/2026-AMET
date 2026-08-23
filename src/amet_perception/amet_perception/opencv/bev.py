@@ -1,7 +1,9 @@
 import math
 import sys
+import threading
 import time
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import List, Optional
 
 import cv2
@@ -183,7 +185,8 @@ BEV_Y_MIN = -0.50
 BEV_Y_MAX = 0.50
 
 # 컬러 BEV는 디버그 화면이 켜졌을 때만 생성한다.
-# visualization_mode=off이면 remap, imshow, waitKey를 모두 실행하지
+# visualization_mode=off이면 remap, JPEG 인코딩, 웹 전송을 모두
+# 실행하지
 # 않으므로 실제 인지 계산 속도를 측정할 수 있다.
 BEV_RESOLUTION = 0.005
 BEV_WIDTH = int(
@@ -198,9 +201,11 @@ BEV_HEIGHT = int(
         / BEV_RESOLUTION
     )
 )
-PATH_BEV_WINDOW = "AMET Color BEV + Path"
 VISUALIZATION_MODE_OFF = "off"
 VISUALIZATION_MODE_GUI = "gui"
+WEB_GUI_HOST = "0.0.0.0"
+WEB_GUI_PORT = 5000
+WEB_GUI_JPEG_QUALITY = 80
 
 # ============================================================
 # 5. Connected Component parameters
@@ -577,6 +582,130 @@ def render_color_bev_path(frame, result, map_x, map_y):
         )
 
     return color_bev
+
+
+WEB_GUI_HTML = b"""<!doctype html>
+<html lang=\"ko\">
+<head>
+  <meta charset=\"utf-8\">
+  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+  <title>AMET BEV</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; background: #111; }
+    body { display: flex; align-items: center; justify-content: center; }
+    img { width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
+  </style>
+</head>
+<body>
+  <img id=\"bev\" alt=\"BEV frame waiting\">
+  <script>
+    const base = location.pathname.endsWith('/')
+      ? location.pathname
+      : location.pathname + '/';
+    document.getElementById('bev').src = base + 'stream.mjpg';
+  </script>
+</body>
+</html>
+"""
+
+
+class BevWebViewer:
+    """Serve the latest debug BEV as an MJPEG stream for PhysiCar MYAPP."""
+
+    def __init__(self, host=WEB_GUI_HOST, port=WEB_GUI_PORT):
+        self._condition = threading.Condition()
+        self._jpeg = None
+        self._sequence = 0
+
+        viewer = self
+
+        class RequestHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                path = self.path.partition("?")[0]
+
+                if path.endswith("/stream.mjpg"):
+                    self._serve_stream()
+                    return
+
+                if path in ("/", "/myapp", "/myapp/"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(WEB_GUI_HTML)))
+                    self.end_headers()
+                    self.wfile.write(WEB_GUI_HTML)
+                    return
+
+                self.send_error(404)
+
+            def _serve_stream(self):
+                self.send_response(200)
+                self.send_header(
+                    "Content-Type",
+                    "multipart/x-mixed-replace; boundary=frame"
+                )
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+
+                last_sequence = -1
+                try:
+                    while True:
+                        with viewer._condition:
+                            viewer._condition.wait_for(
+                                lambda: viewer._sequence != last_sequence,
+                                timeout=1.0
+                            )
+                            jpeg = viewer._jpeg
+                            last_sequence = viewer._sequence
+
+                        if jpeg is None:
+                            continue
+
+                        self.wfile.write(b"--frame\r\n")
+                        self.wfile.write(b"Content-Type: image/jpeg\r\n")
+                        self.wfile.write(
+                            f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
+                        )
+                        self.wfile.write(jpeg)
+                        self.wfile.write(b"\r\n")
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def log_message(self, format_string, *args):
+                # ROS 로그에 매 프레임 HTTP 접근 로그가 쌓이지 않게 한다.
+                pass
+
+        class ViewerHttpServer(ThreadingHTTPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+
+        self._server = ViewerHttpServer((host, port), RequestHandler)
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            name="amet-bev-web-viewer",
+            daemon=True
+        )
+        self._thread.start()
+
+    def publish(self, image):
+        success, encoded = cv2.imencode(
+            ".jpg",
+            image,
+            [cv2.IMWRITE_JPEG_QUALITY, WEB_GUI_JPEG_QUALITY]
+        )
+        if not success:
+            return False
+
+        with self._condition:
+            self._jpeg = encoded.tobytes()
+            self._sequence += 1
+            self._condition.notify_all()
+        return True
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=1.0)
 
 
 # ============================================================
@@ -2229,18 +2358,26 @@ def main():
     )
     color_bev_map_x = None
     color_bev_map_y = None
+    web_viewer = None
 
     if show_gui:
         color_bev_map_x, color_bev_map_y = build_color_bev_map()
-        cv2.namedWindow(
-            PATH_BEV_WINDOW,
-            cv2.WINDOW_NORMAL
+        web_gui_port = int(
+            node.declare_parameter(
+                "web_gui_port",
+                WEB_GUI_PORT
+            ).value
         )
-        cv2.resizeWindow(
-            PATH_BEV_WINDOW,
-            BEV_WIDTH * 2,
-            BEV_HEIGHT * 2
-        )
+        try:
+            web_viewer = BevWebViewer(
+                WEB_GUI_HOST,
+                web_gui_port
+            )
+        except OSError as error:
+            raise RuntimeError(
+                f"Cannot start BEV web GUI on port {web_gui_port}: "
+                f"{error}"
+            ) from error
     deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
     last_sequence = 0
     processed_frames = 0
@@ -2260,7 +2397,12 @@ def main():
     if not show_gui:
         node.get_logger().info(
             "Timing mode: visualization calculations are disabled "
-            "(no remap/imshow/waitKey)"
+            "(no remap/JPEG/web server)"
+        )
+    else:
+        node.get_logger().info(
+            "BEV web GUI is ready on port "
+            f"{web_gui_port}; open PhysiCar MYAPP (/myapp/)"
         )
 
     try:
@@ -2315,17 +2457,11 @@ def main():
                     color_bev_map_x,
                     color_bev_map_y
                 )
-                cv2.imshow(
-                    PATH_BEV_WINDOW,
-                    color_bev
-                )
-                key = cv2.waitKey(1) & 0xFF
+                web_viewer.publish(color_bev)
                 visualization_time_total_sec += (
                     time.perf_counter()
                     - visualization_started_at
                 )
-                if key == ord("q") or key == 27:
-                    break
 
             processed_frames += 1
 
@@ -2400,8 +2536,8 @@ def main():
     except KeyboardInterrupt:
         node.get_logger().info("Ctrl+C detected")
     finally:
-        if show_gui:
-            cv2.destroyWindow(PATH_BEV_WINDOW)
+        if web_viewer is not None:
+            web_viewer.close()
         node.destroy_node()
         rclpy.shutdown()
 
