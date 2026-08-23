@@ -7,7 +7,15 @@ amet_detector:
     cy: 169.603
     use_sim_time: false
     imgsz: 320
-    conf: 0.35
+    # 2026-08-24 val 스윕 (학습 runbook 27). recall 이 평평한 구간의 가운데.
+    #   conf  콘R    먼콘R   신호등R  FP/frame
+    #   0.25  0.974  0.946  0.925   0.105
+    #   0.35  0.973  0.943  0.912   0.093
+    #   0.45  0.950  0.886  0.887   0.045   <- 여기서 급락
+    conf: 0.30
+    # NMS IoU. 0.3~0.7 결과 동일, 0.9 는 FP 4 배(0.105 -> 0.422). 겹침이 적은 장면이다.
+    nms_iou: 0.50
+    max_det: 20
 
     # 지면 가정 거리에 쓴다. camera_position_for_pitch(15deg) 의 z 와 같다.
     camera_height_m: 0.1382
