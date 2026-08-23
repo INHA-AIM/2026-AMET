@@ -1,0 +1,23 @@
+{
+  "_comment": [
+    "라벨 박스를 **보이는 메시**에 맞춘다. objects 토픽의 size 는 collision 박스라",
+    "신호등에서 하우징보다 눈에 띄게 두껍다(2026-08-23 실측: 폭 31% 초과).",
+    "collision 0.0326 x 0.08 x 0.1415 vs 보이는 패널 0.008 x 0.08 x 0.1422.",
+    "모델 yaw 가 1.3788 rad 이라 정면에서 collision 두께가 폭으로 투영돼",
+    "출발선(0.3~1 m)에서 가장 심하다.",
+    "",
+    "값 출처: /sim_truth_publisher/traffic_lights 의 panel(px, pz, pitch, lamp_r).",
+    "콘은 collision 이 보이는 메시와 맞아서 여기 넣지 않는다(offset 0).",
+    "",
+    "offset 은 모델 원점 -> 박스 중심(모델 좌표계), pitch 는 y 축 회전이다."
+  ],
+  "world": "custom_71e69ee938032295503bfed557fde18c",
+  "models": {
+    "light1": {
+      "offset": [0.00751, 0.0, 0.07206],
+      "size": [0.008, 0.08, 0.1422],
+      "pitch": -0.1745,
+      "source": "traffic_lights topic panel + SDF visual body"
+    }
+  }
+}
