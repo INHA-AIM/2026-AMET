@@ -309,3 +309,70 @@ ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
 
 시뮬 PC 는 차량보다 훨씬 빠르므로 **여기서의 지연은 하한선**이다. 실차 수치는
 08-25 에 같은 방법으로 잰다(학습 runbook §20.3).
+
+### 6.3 실측 결과 (2026-08-23, Codespaces)
+
+bag 을 격리 도메인(`ROS_DOMAIN_ID=42`)에서 재생하고 같은 bag 의 정답과 대조했다. 라이브
+시뮬을 건드리지 않고, 프레임마다 정답 pose·물체로 방위·거리를 계산해 비교할 수 있다.
+
+```bash
+ROS_DOMAIN_ID=42 ros2 launch amet_bringup detector.launch.py profile:=sim \
+  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
+ROS_DOMAIN_ID=42 ros2 bag record -o /tmp/det /amet/perception/state /amet_detector/latency </dev/null &
+ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
+```
+
+**정확성 — 문제 없다.**
+
+| 항목 | 결과 |
+|---|---|
+| 방위 부호 | **100% 일치** (콘 왼쪽 = 양수) |
+| 방위 오차 | mean +0.10°, median \|오차\| **0.27°** |
+| 콘 검출 (12 px 이상 정답 기준) | TP 45 · **FP 0** · FN 2 · TN 20 |
+| 신호등 (start_line_light, red→green) | **57/59 (96%)** · RED 17/17 · GREEN 40/42 · confidence median 0.97 |
+
+**거리는 체계적으로 짧게 나온다.** 박스 높이 방식은 실제의 0.62~0.84 배다. 원인은 모델이
+아니라 공식이다 — 검출 박스는 투영 박스와 거의 같은데(1.21 vs 1.20 m), 3D 박스의 앞아래
+꼭짓점이 근거리에서 크게 아래로 투영돼 박스가 실제보다 높아진다. **박스 아랫변 + 지면 가정**
+(카메라 높이 0.1384 m, tilt 15°)으로 바꾸면 3.5 배 정확하다.
+
+| 실제 거리 | 박스 높이 방식 | 지면 가정 방식 |
+|---|---|---|
+| 0~1.5 m | −0.35 m (0.62x) | −0.13 m (0.84x) |
+| 1.5~2.5 m | −0.64 m (0.70x) | −0.15 m (0.92x) |
+| 2.5~3.5 m | −0.60 m (0.79x) | −0.04 m (0.99x) |
+| 3.5~6.0 m | −0.75 m (0.84x) | +0.21 m (1.04x) |
+| **median \|오차\|** | **0.84 m** | **0.24 m** |
+
+**지연은 예산을 크게 넘는다 — 다만 이 머신 수치는 오염돼 있다.**
+
+| 항목 | 값 |
+|---|---|
+| ncnn 추론 (median) | **347 ms** — 예산 66.7 ms 의 5.2 배 |
+| ultralytics 래퍼 오버헤드 | 0.3 ms (문제 아님) |
+| **첫 추론 (콜드스타트)** | **11.5 초** |
+| 처리율 | 627 프레임 중 **65개만 처리 (10%)** |
+| 환경 | **aarch64 Neoverse-V1 4코어**, load average 8.8~11 (gz+ruby+rviz2+x11vnc 동시) |
+
+`OMP_NUM_THREADS` 1/2/4 가 차이 없다(352/352/342 ms) — 스레드 경쟁이 아니라 CPU 자체가
+모자란다. 이 컨테이너가 **ARM 서버 코어**라 x86 데스크톱 수치(8.7 ms)보다는 Pi 쪽에 가깝지만,
+시뮬이 코어를 다 쓰는 상태라 그대로 실차 예측에 쓸 수는 없다.
+
+**`dropped` 지표는 신뢰할 수 없다.** 위 실측에서 90% 의 프레임이 처리되지 않았는데
+`dropped` 은 **0** 이었다. `qos_profile_sensor_data`(best effort)라 콜백이 막혀 있는 동안
+미들웨어가 조용히 버리고, `_dropped` 는 콜백에 도달한 것만 센다. §6.2 의 "dropped 가 0 인가"
+항목은 이 상태로는 의미가 없다 — `n / 로그주기`(처리 fps)를 카메라 발행률과 비교해야 한다.
+
+**`imgsz` 파라미터는 사실상 무효다.** export 가 320×320 고정이라 256 을 줘도 326 ms
+(320 은 358 ms)로 거의 같다. 게다가 **한 프로세스에서 imgsz 를 바꿔가며 호출하면 힙이
+손상돼 죽는다**(`corrupted size vs. prev_size`). 해상도를 내리려면 **재 export** 해야 한다.
+
+### 6.4 권고
+
+1. **거리는 지면 가정으로 바꾸거나 LiDAR 를 쓴다.** `/lidar_obstacle_detector` 가 이미 돌고
+   있으니, 검출기는 방위·클래스, 거리는 LiDAR 가 맡는 조합이 가장 정확하다
+2. **시작할 때 더미 프레임으로 워밍업한다.** 11.5 초 공백은 도전 1회에서 치명적이다
+3. **처리 fps 를 latency JSON 에 넣고 그걸로 판단한다.** `dropped` 은 0 으로 나온다
+4. **속도는 재 export 로만 얻는다** — imgsz 축소나 int8 양자화(`quantize: null` 상태).
+   Pi 실측(08-25) 전에 220/160 export 를 미리 만들어 두면 그 자리에서 비교할 수 있다
+
