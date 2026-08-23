@@ -23,4 +23,6 @@ models/**
 !models/manifest.yaml
 !models/object_detection/
 !models/object_detection/**
+!models/road_segmentation/
+!models/road_segmentation/**
 *.mp4
