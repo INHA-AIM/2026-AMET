@@ -54,6 +54,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_clustering amet_lidar_core)
   ament_add_gtest(test_obstacle_detector test/test_obstacle_detector.cpp)
   target_link_libraries(test_obstacle_detector amet_lidar_core)
+  ament_add_gtest(test_obstacle_hold test/test_obstacle_hold.cpp)
+  target_link_libraries(test_obstacle_hold amet_lidar_core)
 endif()
 
 ament_export_include_directories(include)

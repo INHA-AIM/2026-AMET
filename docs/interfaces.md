@@ -14,21 +14,29 @@
 ## Lidar obstacle contract
 
 `/obstacles` uses `amet_msgs/msg/ObstacleArray` with reliable keep-last-10 QoS. Each message
-contains the small-obstacle candidates detected in that single `/scan_filtered` scan. The detector
-is stateless: it assigns no ID, retains no track, and an object missing from the next scan is absent
-from the next message. The source scan uses sensor-data/best-effort QoS.
+contains the small-obstacle candidates detected in that single `/scan_filtered` scan, after a
+brief hold. The detector is not a tracker: it assigns no ID and never re-identifies an obstacle
+across frames — matching is a one-shot nearest-position lookup used only to decide whether to
+reset or extend a hold, not an identity. A new detection appears immediately, with no confirmation
+delay; only disappearance is delayed. An obstacle absent from the current scan is still published,
+at its last known position, until it has been missing for more than `hold_frames` consecutive
+scans (default 3), at which point it is dropped. The source scan uses sensor-data/best-effort QoS.
 
 - `header.stamp` is copied from the source scan and `header.frame_id` is `base_link`.
 - Coordinates are metres in the vehicle base frame: +x forward and +y left.
 - `radius` includes the physical cone radius and the planning safety margin.
 - `max_obstacle_center_range` limits the final estimated centre distance independently of the
   raw surface-point limit `max_valid_range`.
+- `hold_match_distance` (default 0.30 m) is how close a new detection must be to a held obstacle's
+  last position to refresh it instead of miss-counting it; `hold_frames` (default 3) is how many
+  consecutive scans a held obstacle may go undetected before it is dropped.
 
 When `publish_debug_markers` is true, `/lidar/debug_markers` publishes
 `visualization_msgs/msg/MarkerArray` for RViz tuning. Blue points are all range clusters,
-yellow points passed the point-count, width and centre-range filters, orange spheres are estimated
-object centres, red circles are the safety areas, and text shows point count and width. The cyan
-circle shows `max_obstacle_center_range`; yellow and red detections appear only inside it.
+yellow points passed the point-count, width and centre-range filters, orange spheres are the held
+object centres actually published on `/obstacles` (so a held-but-currently-undetected obstacle
+still shows here), red circles are the safety areas, and text shows point count and width. The
+cyan circle shows `max_obstacle_center_range`; yellow and red detections appear only inside it.
 This is a diagnostic topic, not a planning contract, and can be disabled on the vehicle.
 Markers expire after `debug_marker_lifetime_sec`, so old scans cannot accumulate in RViz.
 

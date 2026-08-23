@@ -48,6 +48,8 @@ public:
     lidar_x_offset_ = declare_parameter<double>("lidar_x_offset", 0.0);
     lidar_y_offset_ = declare_parameter<double>("lidar_y_offset", 0.0);
     lidar_yaw_offset_ = declare_parameter<double>("lidar_yaw_offset", 0.0);
+    hold_match_distance_ = declare_parameter<double>("hold_match_distance", 0.30);
+    hold_frames_ = declare_parameter<int>("hold_frames", 1);
 
     ValidateParameters();
     publisher_ = create_publisher<amet_msgs::msg::ObstacleArray>(
@@ -60,9 +62,10 @@ public:
       std::bind(&LidarObstacleNode::OnScan, this, std::placeholders::_1));
 
     RCLCPP_INFO(
-      get_logger(), "stateless lidar obstacle detector ready: scan=%s output=%s debug=%s",
+      get_logger(), "lidar obstacle detector ready: scan=%s output=%s debug=%s "
+      "(hold_frames=%d, no id, no re-identification)",
       scan_topic.c_str(), output_topic.c_str(),
-      publish_debug_markers_ ? debug_topic.c_str() : "disabled");
+      publish_debug_markers_ ? debug_topic.c_str() : "disabled", hold_frames_);
   }
 
 private:
@@ -74,13 +77,13 @@ private:
       std::isfinite(obstacle_diameter_max_) && std::isfinite(physical_obstacle_radius_) &&
       std::isfinite(safety_radius_) && std::isfinite(lidar_x_offset_) &&
       std::isfinite(lidar_y_offset_) && std::isfinite(lidar_yaw_offset_) &&
-      std::isfinite(debug_marker_lifetime_sec_);
+      std::isfinite(debug_marker_lifetime_sec_) && std::isfinite(hold_match_distance_);
     if (!finite || range_threshold_ <= 0.0 || min_valid_range_ < 0.0 ||
       max_valid_range_ <= min_valid_range_ || max_obstacle_center_range_ <= 0.0 ||
       obstacle_diameter_min_ < 0.0 ||
       obstacle_diameter_max_ < obstacle_diameter_min_ || min_cluster_points_ < 1 ||
       physical_obstacle_radius_ <= 0.0 || safety_radius_ < physical_obstacle_radius_ ||
-      debug_marker_lifetime_sec_ <= 0.0)
+      debug_marker_lifetime_sec_ <= 0.0 || hold_match_distance_ <= 0.0 || hold_frames_ < 0)
     {
       throw std::invalid_argument("invalid lidar obstacle detector parameters");
     }
@@ -125,14 +128,17 @@ private:
       obstacle_diameter_min_, obstacle_diameter_max_,
       static_cast<std::size_t>(min_cluster_points_), max_obstacle_center_range_);
 
+    recent_obstacles_ = UpdateHold(recent_obstacles_, obstacles, hold_match_distance_, hold_frames_);
+    const auto held_obstacles = HoldResultToTuples(recent_obstacles_);
+
     if (publish_debug_markers_) {
-      PublishDebugMarkers(scan->header.stamp, clusters, candidates, obstacles);
+      PublishDebugMarkers(scan->header.stamp, clusters, candidates, held_obstacles);
     }
     amet_msgs::msg::ObstacleArray output;
     output.header.stamp = scan->header.stamp;
     output.header.frame_id = "base_link";
-    output.obstacles.reserve(obstacles.size());
-    for (const auto & item : obstacles) {
+    output.obstacles.reserve(held_obstacles.size());
+    for (const auto & item : held_obstacles) {
       amet_msgs::msg::Obstacle obstacle;
       obstacle.x = static_cast<float>(item.x);
       obstacle.y = static_cast<float>(item.y);
@@ -295,8 +301,11 @@ private:
   double lidar_x_offset_{0.0};
   double lidar_y_offset_{0.0};
   double lidar_yaw_offset_{0.0};
+  double hold_match_distance_{0.30};
+  int hold_frames_{1};
   bool publish_debug_markers_{true};
   double debug_marker_lifetime_sec_{0.25};
+  std::vector<HeldObstacle> recent_obstacles_;
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr subscription_;
   rclcpp::Publisher<amet_msgs::msg::ObstacleArray>::SharedPtr publisher_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr debug_publisher_;

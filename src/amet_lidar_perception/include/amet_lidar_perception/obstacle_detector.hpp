@@ -24,6 +24,25 @@ std::vector<DetectedObstacle> DetectObstacles(
   double diameter_min, double diameter_max, std::size_t min_cluster_points,
   double max_center_range);
 
+struct HeldObstacle
+{
+  double x{0.0};
+  double y{0.0};
+  double radius{0.0};
+  int frames_since_seen{0};
+};
+
+// Not tracking: no id, no re-identification across frames. Greedy nearest-match
+// only delays removal of a still-real obstacle that briefly failed detection;
+// a brand new detection is never delayed.
+std::vector<HeldObstacle> UpdateHold(
+  const std::vector<HeldObstacle> & recent_obstacles,
+  const std::vector<DetectedObstacle> & current_detections,
+  double match_distance, int hold_frames);
+
+std::vector<DetectedObstacle> HoldResultToTuples(
+  const std::vector<HeldObstacle> & held_obstacles);
+
 }  // namespace amet_lidar_perception
 
 #endif  // AMET_LIDAR_PERCEPTION__OBSTACLE_DETECTOR_HPP_

@@ -46,18 +46,22 @@ lidar_obstacle_detector:
     debug_markers_topic: /lidar/debug_markers
     debug_marker_lifetime_sec: 0.25
     range_threshold: 0.10
-    min_valid_range: 0.10
+    min_valid_range: 0.01
     max_valid_range: 3.00
-    # 추정 장애물 중심이 라이다 원점에서 2m 안인 경우만 발행·시각화한다.
-    max_obstacle_center_range: 2.00
+    # 추정 장애물 중심이 라이다 원점에서 3m 안인 경우만 발행·시각화한다.
+    max_obstacle_center_range: 3.00
+    # 라바콘 pcl 범위: 0.12m 반지름, 0.24m 지름. 0.10~0.40m 범위로 잡는다.
     cone_diameter_min: 0.10
     cone_diameter_max: 0.40
-    min_cluster_points: 3
+    min_cluster_points: 5
     physical_cone_radius: 0.12
     obstacle_radius: 0.17
     lidar_x_offset: -0.027  # 공식 URDF 기준 base_link→lidar_link x
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00
+    # 추적(id, 재식별)이 아니다 — 사라지는 쪽에만 짧은 유예를 줘서 깜빡임을 완화한다.
+    hold_match_distance: 0.30
+    hold_frames: 1
 
 amet_planning_control:
   ros__parameters:

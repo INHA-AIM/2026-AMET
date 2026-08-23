@@ -44,6 +44,9 @@ lidar_obstacle_detector:
     lidar_x_offset: -0.027  # 공식 URDF: base_link에서 라이다가 뒤로 2.7cm
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00
+    # 추적(id, 재식별)이 아니다 — 사라지는 쪽에만 짧은 유예를 줘서 깜빡임을 완화한다.
+    hold_match_distance: 0.30
+    hold_frames: 3
 
 amet_planning_control:
   ros__parameters:
