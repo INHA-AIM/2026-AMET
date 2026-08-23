@@ -48,16 +48,18 @@ amet_planning_control:
     path_sample_spacing_m: 0.04                  # 경로점 간격
     center_offset_weight: 1.0                    # 중앙선 이탈 비용
     smoothness_weight: 0.15                      # 곡률 변화 비용
-    # ===== Pure Pursuit + PD =====
+    # ===== Advanced Stanley 조향 제어 =====
     wheelbase_m: 0.18                            # 휠베이스
-    control_point_offset_m: -0.09                # 후륜축 제어점
+    control_point_offset_m: 0.0                  # 횡오차 계산점(base_link)
     lookahead_min_m: 0.12                        # 최소 전방주시거리
     lookahead_max_m: 0.40                        # 최대 전방주시거리
     lookahead_speed_gain_sec: 1.0                # 속도별 전방주시거리 게인
     corner_lookahead_m: 0.06                     # 코너 전방주시거리
-    lateral_kp: 0.8                              # PD 비례 게인
-    lateral_kd: 0.05                             # PD 미분 게인
-    maximum_pd_correction_rad: 0.12              # 최대 PD 보정각
+    stanley_gain_low_speed: 1.4                  # 저속 Stanley 횡오차 게인
+    stanley_gain_high_speed: 0.1                 # 고속 Stanley 횡오차 게인
+    gain_speed_min_mps: 0.0                      # 저속 게인 기준 속도
+    gain_speed_max_mps: 1.0                      # 고속 게인 기준 속도
+    stanley_softening_mps: 0.3                   # 저속 조향 과민 반응 완화값
     # ===== 속도·신뢰도·차량 한계 =====
     cruise_speed_mps: 0.10                       # 직선 속도
     corner_speed_mps: 0.06                       # 코너 속도

@@ -141,6 +141,22 @@ float64 DynamicLookaheadDistance(
     maximum_lookahead_m);
 }
 
+float64 InterpolateStanleyGain(
+  float64 speed_mps, float64 minimum_speed_mps, float64 maximum_speed_mps,
+  float64 low_speed_gain, float64 high_speed_gain)
+{
+  if (!IsFinite(speed_mps) || !IsFinite(minimum_speed_mps) ||
+    !IsFinite(maximum_speed_mps) || !IsFinite(low_speed_gain) ||
+    !IsFinite(high_speed_gain) || maximum_speed_mps <= minimum_speed_mps)
+  {
+    throw std::invalid_argument("invalid Stanley gain interpolation input");
+  }
+  const float64 ratio = ClampValue(
+    (std::abs(speed_mps) - minimum_speed_mps) /
+    (maximum_speed_mps - minimum_speed_mps), 0.0, 1.0);
+  return low_speed_gain + ratio * (high_speed_gain - low_speed_gain);
+}
+
 float64 BicycleYawRate(
   float64 linear_velocity_mps,
   float64 steering_angle_rad,

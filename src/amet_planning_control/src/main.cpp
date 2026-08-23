@@ -47,7 +47,7 @@ public:
     planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
-    control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", -0.09);
+    control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
     control_parameters_.cruise_speed_mps = declare_parameter<float64>("cruise_speed_mps", 0.10);
     control_parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.06);
     control_parameters_.corner_slow_distance_m = declare_parameter<float64>("corner_slow_distance_m", 0.65);
@@ -56,9 +56,11 @@ public:
     control_parameters_.lookahead_speed_gain_sec = declare_parameter<float64>("lookahead_speed_gain_sec", 1.0);
     control_parameters_.corner_lookahead_m = declare_parameter<float64>("corner_lookahead_m", 0.06);
     control_parameters_.minimum_confidence = declare_parameter<float64>("minimum_confidence", 0.50);
-    control_parameters_.lateral_kp = declare_parameter<float64>("lateral_kp", 0.8);
-    control_parameters_.lateral_kd = declare_parameter<float64>("lateral_kd", 0.05);
-    control_parameters_.maximum_pd_correction_rad = declare_parameter<float64>("maximum_pd_correction_rad", 0.12);
+    control_parameters_.stanley_gain_low_speed = declare_parameter<float64>("stanley_gain_low_speed", 1.4);
+    control_parameters_.stanley_gain_high_speed = declare_parameter<float64>("stanley_gain_high_speed", 0.1);
+    control_parameters_.gain_speed_min_mps = declare_parameter<float64>("gain_speed_min_mps", 0.0);
+    control_parameters_.gain_speed_max_mps = declare_parameter<float64>("gain_speed_max_mps", 1.0);
+    control_parameters_.stanley_softening_mps = declare_parameter<float64>("stanley_softening_mps", 0.3);
     control_parameters_.maximum_speed_mps = declare_parameter<float64>("maximum_speed_mps", 0.30);
     control_parameters_.maximum_steering_angle_rad = declare_parameter<float64>("maximum_steering_angle_rad", 0.3490658504);
     control_parameters_.maximum_steering_rate_rps = declare_parameter<float64>("maximum_steering_rate_rps", 10.471975512);
@@ -86,7 +88,7 @@ public:
     timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::duration<float64>(1.0 / rate)), std::bind(&ControlNode::RunPlanningAndControl, this));
     last_control_time_ = steady_clock_.now();
-    RCLCPP_WARN(get_logger(), "Integrated planning+PurePursuit/PD %s; lane=%s obstacles=%s output=%s",
+    RCLCPP_WARN(get_logger(), "Integrated planning+Advanced Stanley %s; lane=%s obstacles=%s output=%s",
       enable_motion_ ? "ENABLED" : "DISABLED", lane_topic.c_str(), obstacle_topic.c_str(), output_topic.c_str());
   }
 
@@ -131,7 +133,7 @@ private:
   void PublishStop(const std::string & reason)
   {
     publisher_->publish(geometry_msgs::msg::Twist{});
-    previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0; previous_cross_track_error_m_ = 0.0;
+    previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0;
     if (reason != last_reported_state_) {RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str()); last_reported_state_ = reason;}
   }
 
@@ -210,13 +212,12 @@ private:
     if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     snapshot.selected_lane = plan.selected_lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
-    const ControlCommand command = PurePursuitPdControl(snapshot.selected_lane, snapshot.measured_speed_mps,
-      previous_speed_command_mps_, previous_steering_angle_rad_, previous_cross_track_error_m_, dt, control_parameters_);
+    const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
+      previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_);
     if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
-    previous_cross_track_error_m_ = command.cross_track_error_m;
     if (last_reported_state_ != "tracking") {RCLCPP_INFO(get_logger(), "Tracking selected path: offset=%.3fm safe=%zu/%zu", plan.selected_lateral_offset_m, plan.collision_free_count, plan.candidate_count); last_reported_state_ = "tracking";}
   }
 
@@ -226,7 +227,7 @@ private:
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
   rclcpp::Time last_lane_time_{0, 0, RCL_STEADY_TIME}, last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
-  float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0}, previous_cross_track_error_m_{0.0};
+  float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
   std::string last_reported_state_;
   rclcpp::Subscription<amet_msgs::msg::PlanningLaneResult>::SharedPtr lane_subscription_;
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;
