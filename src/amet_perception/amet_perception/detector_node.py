@@ -36,6 +36,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 
 from amet_msgs.msg import PerceptionState
+from amet_perception import traffic_light_color as tlc
 
 #: 학습 라벨의 클래스 순서 (classes.txt 와 같아야 한다).
 CLASS_CONE, CLASS_LIGHT = 0, 1
@@ -55,6 +56,11 @@ class DetectorNode(Node):
         self._fx = float(p("fx", 261.559).value)
         self._cx = float(p("cx", 231.820).value)
         self._min_box_px = float(p("min_box_px", 12.0).value)
+        # 신호등 색 판정 임계. **시뮬 기준값**이라 실차에서 반드시 다시 잡는다
+        # (traffic_light_color 모듈 주석 참고).
+        self._lamp_sat = int(p("lamp_min_saturation", tlc.LED_MIN_SATURATION).value)
+        self._lamp_val = int(p("lamp_min_value", tlc.LED_MIN_VALUE).value)
+        self._light_filter = tlc.StateFilter(int(p("traffic_confirm_frames", 3).value))
         self._publish_debug = bool(p("publish_debug_image", False).value)
         self._log_period = float(p("latency_log_period_sec", 5.0).value)
 
@@ -93,24 +99,6 @@ class DetectorNode(Node):
         if box_height_px <= 1.0:
             return float("inf")
         return self._fx * real_height_m / box_height_px
-
-    @staticmethod
-    def _lamp_state(crop):
-        """박스 안에서 적/녹 우세를 본다. 학습 라벨에 색이 없어 여기서 판정한다.
-
-        신호등은 빨강이 위, 초록이 아래다. 하우징은 거의 검정이라 채도 높은 화소만 센다.
-        """
-        if crop.size == 0:
-            return PerceptionState.TRAFFIC_UNKNOWN, 0.0
-        b, g, r = crop[..., 0].astype(int), crop[..., 1].astype(int), crop[..., 2].astype(int)
-        red = ((r > 120) & (r - g > 60) & (r - b > 60)).sum()
-        green = ((g > 120) & (g - r > 60) & (g - b > 60)).sum()
-        total = red + green
-        if total < 4:
-            return PerceptionState.TRAFFIC_UNKNOWN, 0.0
-        if green > red:
-            return PerceptionState.TRAFFIC_GREEN, green / total
-        return PerceptionState.TRAFFIC_RED, red / total
 
     # ── 콜백 ────────────────────────────────────────────────
     def _on_image(self, msg):
@@ -167,12 +155,19 @@ class DetectorNode(Node):
             height, conf, box = best_light
             x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
             x1, y1 = int(box[2]), int(box[3])
-            lamp, purity = self._lamp_state(frame[y0:y1, x0:x1])
+            lamp, purity = tlc.classify(frame[y0:y1, x0:x1],
+                                        min_saturation=self._lamp_sat,
+                                        min_value=self._lamp_val)
             state.traffic_state = lamp
             state.traffic_confidence = float(conf * purity)
-            # 판제가 GO 를 내기 전에 몇 프레임 연속을 요구할 수 있도록 원자료를 준다.
-            state.traffic_confirmed = bool(lamp != PerceptionState.TRAFFIC_UNKNOWN
-                                           and conf * purity > 0.5)
+        else:
+            lamp = tlc.UNKNOWN
+
+        # 확정은 연속 프레임을 요구한다. 잘못된 GO 는 10 초 패널티이고, 확정을 미루는
+        # 손해는 판제가 기다리는 것뿐이다. 신호등이 안 보이면 UNKNOWN 이 들어가 초기화된다.
+        confirmed = self._light_filter.update(lamp)
+        state.traffic_confirmed = bool(confirmed != tlc.UNKNOWN
+                                       and confirmed == state.traffic_state)
 
         self._pub.publish(state)
         t3 = time.perf_counter()

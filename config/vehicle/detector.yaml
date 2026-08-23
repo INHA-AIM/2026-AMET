@@ -8,3 +8,8 @@ amet_detector:
     conf: 0.35
     min_box_px: 12.0
     latency_log_period_sec: 5.0
+    # 시뮬 기준값 그대로 둔다. **08-25 에 실차 프레임으로 반드시 다시 잡는다** —
+    # 실차 카메라는 AWB·IR-cut 부재로 램프 채도가 훨씬 낮을 수 있다.
+    lamp_min_saturation: 150
+    lamp_min_value: 150
+    traffic_confirm_frames: 3

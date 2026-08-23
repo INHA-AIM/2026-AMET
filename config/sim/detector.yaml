@@ -10,3 +10,8 @@ amet_detector:
     # 12 px 미만 박스는 학습 검증도 안 되는 크기다(runbook 15.2). 판단에 쓰지 않는다.
     min_box_px: 12.0
     latency_log_period_sec: 5.0
+    # 신호등 색 판정. 시뮬 램프는 S≈254 로 극단적이고 잔디(S≈64,V≈119)를 배제해야 한다.
+    # 2026-08-23 스윕: (40,70)에서는 잔디가 이겨 판정의 절반이 YELLOW 였다.
+    lamp_min_saturation: 150
+    lamp_min_value: 150
+    traffic_confirm_frames: 3
