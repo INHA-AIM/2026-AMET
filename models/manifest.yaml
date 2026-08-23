@@ -76,6 +76,7 @@ artifacts:
     를 명시한다. 신호등 색상은 검출 영역에서 HSV 후처리한다.
   selected: true
 - id: detect-cones_v9
+  status: 대체됨 (detect-cones_v12)
   created_at: '2026-08-23T23:19:00'
   git_commit: fc7f4ef
   task: detect
@@ -106,3 +107,42 @@ artifacts:
     중앙값 4.3 px). 신호등 전체 recall 0.685 는 대부분 4.8 m 이상의 12 px 미만
     박스에서 나온 것이고, 출발선에서 판단하는 1 m 이내는 1.000 이다.
     거리 추정은 박스 높이 기반 핀홀 근사이므로 LiDAR 가 있으면 그쪽이 정확하다.
+- id: detect-cones_v12
+  created_at: '2026-08-24T12:00:00'
+  git_commit: c84d22a
+  task: detect
+  classes: [cone, traffic_light]
+  architecture: yolo26n
+  dataset: training-cones_v12 (train 8796 / val 626, holdout 20260821_124002_brightness_2.0)
+  imgsz: 320
+  epochs: 100
+  batch: 64
+  augmentation: {hsv_h: 0.03, hsv_v: 0.8, mosaic: 1.0, fliplr: 0.5}
+  label_pipeline:
+    - 렌즈 왜곡 반영 (SDF k1..k3, p1, p2 x 2.07)   # runbook 16
+    - header.stamp 시각 정합                       # runbook 18
+    - pose 선형 보간                               # runbook 17
+    - 신호등 패널 기하 (collision 아님)             # runbook 24
+    - 신호등 박스 색 정제                          # runbook 25
+    - 신호등 거리 한계 2 m                         # runbook 22
+  metrics:
+    pytorch: {mAP50: 0.9706, mAP50_95: 0.7936, cone_AP50: 0.9788, light_AP50: 0.9624, recall: 0.941}
+    ncnn:    {mAP50: 0.9597, mAP50_95: 0.7551, cone_AP50: 0.9755, light_AP50: 0.9439}
+    cone_recall_by_distance: {'5.5m': 0.919, '4.0m': 0.941, '2.8m': 0.972, '1.7m': 1.000}
+    light_recall_overall: 0.900
+    false_positive_rate: 0.096
+  comparison_same_truth:
+    note: >-
+      v10 과 v12 를 **같은 정답(cones_v12 val)** 으로 평가한 값. 각자의 val 로 재면
+      v10 이 이겨 보이지만 그것은 정답이 달라서다 — v10 라벨은 collision 규약이라
+      신호등 박스가 넓다.
+    v10_light2m: {mAP50: 0.9423, mAP50_95: 0.4891, light_AP50: 0.9054}
+    v12_refined: {mAP50: 0.9706, mAP50_95: 0.7936, light_AP50: 0.9624}
+  deploy:
+    artifact: models/object_detection/v12_refined/best_ncnn_model   # Git 추적됨
+    pytorch: models/object_detection/v12_refined/weights/best.pt
+    size_mb: 14.9
+    gflops_at_320: 1.334
+    sha256_16: {model.ncnn.bin: 72ffcd3244f0b1ee, model.ncnn.param: 81976bc10f0c0ff0}
+  status: 현재 배포본
+  supersedes: detect-cones_v9
