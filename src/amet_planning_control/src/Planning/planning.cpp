@@ -129,7 +129,7 @@ bool IsPathCollision(
       return true;
     }
     for (const auto & point : path) {
-      if (IsCollision(point.x, point.y, obstacle)) {
+      if (IsCollision(obstacle)) {
         return true;
       }
     }

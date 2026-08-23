@@ -39,6 +39,7 @@ install(DIRECTORY src/CollisionCheck src/Control src/Planning src/Global
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+
   ament_add_gtest(test_global test/test_global.cpp)
   target_compile_features(test_global PUBLIC cxx_std_17)
   target_link_libraries(test_global amet_planning_control_core)
@@ -50,6 +51,16 @@ if(BUILD_TESTING)
   ament_add_gtest(test_planning test/test_planning.cpp)
   target_compile_features(test_planning PUBLIC cxx_std_17)
   target_link_libraries(test_planning amet_planning_control_core)
+
+  ament_add_gtest(
+    test_collision_check
+    test/test_collision_check.cpp
+  )
+  target_compile_features(test_collision_check PUBLIC cxx_std_17)
+  target_link_libraries(
+    test_collision_check
+    amet_planning_control_core
+  )
 endif()
 
 ament_package()

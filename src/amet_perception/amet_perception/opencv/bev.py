@@ -201,6 +201,22 @@ BEV_HEIGHT = int(
         / BEV_RESOLUTION
     )
 )
+
+# 판단제어에 보낼 주행 가능 격자는 시각화용 5mm BEV를
+# 1cm로 줄여 전송량을 낮춘다.
+DRIVABLE_RESOLUTION_M = 0.01
+DRIVABLE_X_MIN_M = BEV_X_MIN
+DRIVABLE_Y_MIN_M = BEV_Y_MIN
+DRIVABLE_WIDTH = int(round(
+    (BEV_X_MAX - BEV_X_MIN)
+    / DRIVABLE_RESOLUTION_M
+))
+DRIVABLE_HEIGHT = int(round(
+    (BEV_Y_MAX - BEV_Y_MIN)
+    / DRIVABLE_RESOLUTION_M
+))
+DRIVABLE_MIN_COVERAGE = 0.5
+
 VISUALIZATION_MODE_OFF = "off"
 VISUALIZATION_MODE_GUI = "gui"
 WEB_GUI_HOST = "0.0.0.0"
@@ -354,7 +370,7 @@ class LaneResult:
     accepted_centroid_count: int
 
 
-def make_planning_lane_message(result):
+def make_planning_lane_message(result, drivable_data):
     """Convert an internal LaneResult to the minimal planning ROS contract.
 
     전달 좌표계:
@@ -391,6 +407,25 @@ def make_planning_lane_message(result):
         if result.distance_to_corner_m is not None
         else 0.0
     )
+
+    # path와 같은 frame_sequence에서 생성한 1cm 로컬 격자를
+    # 같은 ROS 메시지에 넣어 판단제어에 동시에 전달한다.
+    message.drivable_resolution_m = float(
+        DRIVABLE_RESOLUTION_M
+    )
+    message.drivable_x_min_m = float(
+        DRIVABLE_X_MIN_M
+    )
+    message.drivable_y_min_m = float(
+        DRIVABLE_Y_MIN_M
+    )
+    message.drivable_width = int(
+        DRIVABLE_WIDTH
+    )
+    message.drivable_height = int(
+        DRIVABLE_HEIGHT
+    )
+    message.drivable_data = drivable_data
     return message
 
 
@@ -531,8 +566,8 @@ def ground_to_pixel(x, y):
     return float(u), float(v)
 
 
-def build_color_bev_map():
-    """Build the inverse-perspective map once for debug visualization."""
+def build_metric_bev_map():
+    """Build the inverse-perspective map shared by output and GUI."""
 
     map_x = np.full(
         (BEV_HEIGHT, BEV_WIDTH),
@@ -706,6 +741,48 @@ def make_connected_drivable_mask(frame):
     )
 
 
+def make_drivable_bev(frame, map_x, map_y):
+    """Project the connected original-image road mask onto metric BEV."""
+
+    drivable_mask = make_connected_drivable_mask(frame)
+    return cv2.remap(
+        drivable_mask,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_NEAREST,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0
+    )
+
+
+def make_planning_drivable_data(drivable_bev):
+    """Convert debug-oriented BEV pixels to vehicle-frame 1cm grid data."""
+
+    reduced_bev = cv2.resize(
+        drivable_bev,
+        (DRIVABLE_HEIGHT, DRIVABLE_WIDTH),
+        interpolation=cv2.INTER_AREA
+    )
+    drivable = (
+        reduced_bev
+        >= int(round(255 * DRIVABLE_MIN_COVERAGE))
+    )
+
+    # BEV 영상은 위쪽이 먼 +x, 왼쪽이 +y이다.
+    # 판단제어 격자는 x가 내부 열, y가 행이며 둘 다
+    # 최솟값에서 시작하므로 두 축을 뒤집고 전치한다.
+    vehicle_grid = np.flip(
+        drivable,
+        axis=(0, 1)
+    ).T
+    grid_values = np.where(
+        vehicle_grid,
+        0,
+        100
+    ).astype(np.int8)
+    return grid_values.reshape(-1).tolist()
+
+
 def draw_result_path(bev_image, result):
     """Draw the fitted vehicle-frame path on one BEV image."""
 
@@ -729,7 +806,13 @@ def draw_result_path(bev_image, result):
         )
 
 
-def render_color_bev_path(frame, result, map_x, map_y):
+def render_color_bev_path(
+    frame,
+    result,
+    map_x,
+    map_y,
+    drivable_bev
+):
     """Render color result and drivable mask side by side for debugging."""
 
     color_bev = cv2.remap(
@@ -740,16 +823,6 @@ def render_color_bev_path(frame, result, map_x, map_y):
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=(0, 0, 0)
     )
-    drivable_mask = make_connected_drivable_mask(frame)
-    drivable_bev = cv2.remap(
-        drivable_mask,
-        map_x,
-        map_y,
-        interpolation=cv2.INTER_NEAREST,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=0
-    )
-
     # 왼쪽: 원본 컬러 BEV와 최종 경로.
     # 오른쪽: 검출 결과를 바로 검증하기 위한 흰색 이진 마스크.
     drivable_view = cv2.cvtColor(
@@ -2542,12 +2615,10 @@ def main():
     show_gui = (
         visualization_mode == VISUALIZATION_MODE_GUI
     )
-    color_bev_map_x = None
-    color_bev_map_y = None
+    bev_map_x, bev_map_y = build_metric_bev_map()
     web_viewer = None
 
     if show_gui:
-        color_bev_map_x, color_bev_map_y = build_color_bev_map()
         web_gui_port = int(
             node.declare_parameter(
                 "web_gui_port",
@@ -2583,7 +2654,7 @@ def main():
     if not show_gui:
         node.get_logger().info(
             "Timing mode: visualization calculations are disabled "
-            "(no remap/JPEG/web server)"
+            "(no color remap/JPEG/web server)"
         )
     else:
         node.get_logger().info(
@@ -2622,6 +2693,18 @@ def main():
                 frame,
                 last_sequence
             )
+            drivable_bev = make_drivable_bev(
+                frame,
+                bev_map_x,
+                bev_map_y
+            )
+            drivable_data = make_planning_drivable_data(
+                drivable_bev
+            )
+            planning_message = make_planning_lane_message(
+                result,
+                drivable_data
+            )
             processing_time_sec = (
                 time.perf_counter()
                 - processing_started_at
@@ -2632,7 +2715,7 @@ def main():
                 processing_time_sec
             )
             planning_lane_publisher.publish(
-                make_planning_lane_message(result)
+                planning_message
             )
 
             if show_gui:
@@ -2640,8 +2723,9 @@ def main():
                 color_bev = render_color_bev_path(
                     frame,
                     result,
-                    color_bev_map_x,
-                    color_bev_map_y
+                    bev_map_x,
+                    bev_map_y,
+                    drivable_bev
                 )
                 web_viewer.publish(color_bev)
                 visualization_time_total_sec += (
