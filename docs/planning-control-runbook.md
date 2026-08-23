@@ -39,8 +39,8 @@ and the LiDAR at x=-0.027 m from `base_link`. Pure Pursuit therefore uses
    wins when it is collision-free.
 6. If no candidate survives, publish a zero `/cmd_vel` command.
 
-Debug marker colours are yellow=reference, red=rejected, grey=safe candidate and
-green=selected path. LiDAR markers and planning markers share `base_link`, so they
+Debug marker colours are yellow=reference, grey=rejected, green=safe candidate and
+red=selected path. LiDAR markers and planning markers share `base_link`, so they
 can be displayed together in RViz.
 
 ## Build

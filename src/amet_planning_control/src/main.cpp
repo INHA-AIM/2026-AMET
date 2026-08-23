@@ -176,16 +176,16 @@ private:
     for (size_t index = 0; index < plan.candidates.size(); ++index) {
       const auto & candidate = plan.candidates[index];
       if (candidate.collision) {
-        add_path(candidate.path, "02_rejected_red", static_cast<int>(index),
-          1.0F, 0.15F, 0.15F, 0.012F, 0.03F);
+        add_path(candidate.path, "02_rejected_gray", static_cast<int>(index),
+          0.55F, 0.55F, 0.55F, 0.012F, 0.03F);
       } else {
-        add_path(candidate.path, "03_safe_gray", static_cast<int>(index),
-          0.65F, 0.65F, 0.65F, 0.012F, 0.03F);
+        add_path(candidate.path, "03_safe_green", static_cast<int>(index),
+          0.0F, 0.85F, 0.20F, 0.012F, 0.03F);
       }
     }
     if (plan.valid()) {
-      add_path(plan.selected_lane.path, "04_selected_green", 0,
-        0.0F, 1.0F, 0.25F, 0.035F, 0.05F);
+      add_path(plan.selected_lane.path, "04_selected_red", 0,
+        1.0F, 0.05F, 0.05F, 0.035F, 0.05F);
     }
     planning_debug_publisher_->publish(message);
   }
