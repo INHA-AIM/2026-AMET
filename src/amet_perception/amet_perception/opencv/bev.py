@@ -2,6 +2,7 @@ import math
 import sys
 import threading
 import time
+from array import array
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import List, Optional
@@ -261,6 +262,11 @@ YELLOW_ROAD_CONTACT_KERNEL = cv2.getStructuringElement(
         YELLOW_ROAD_CONTACT_KERNEL_SIZE
     )
 )
+BEV_VIEW_SEPARATOR = np.full(
+    (BEV_HEIGHT, 4, 3),
+    (40, 40, 40),
+    dtype=np.uint8
+)
 
 # ============================================================
 # 5. Connected Component parameters
@@ -343,15 +349,9 @@ class LineModel:
 
 @dataclass(frozen=True)
 class FittedSegment:
-    """Finite, directed metric segment backed by a normalized fitted line."""
+    """Only the fitted values consumed by confidence and planning output."""
 
-    a: float
-    b: float
-    c: float
-    start: MetricPoint
-    end: MetricPoint
     heading_rad: float
-    inlier_count: int
     rmse_m: float
 
 
@@ -535,7 +535,7 @@ CAMERA_POSITION = np.array(
 
 
 # ============================================================
-# 8. Debug-only color BEV
+# 8. Metric BEV projection shared by planning output and debug GUI
 # ============================================================
 
 def ground_to_pixel(x, y):
@@ -569,42 +569,56 @@ def ground_to_pixel(x, y):
 def build_metric_bev_map():
     """Build the inverse-perspective map shared by output and GUI."""
 
-    map_x = np.full(
-        (BEV_HEIGHT, BEV_WIDTH),
-        -1,
-        dtype=np.float32
+    x_values = (
+        BEV_X_MAX
+        - (
+            np.arange(BEV_HEIGHT, dtype=np.float64)
+            + 0.5
+        ) * BEV_RESOLUTION
     )
-    map_y = np.full(
-        (BEV_HEIGHT, BEV_WIDTH),
-        -1,
-        dtype=np.float32
+    y_values = (
+        BEV_Y_MAX
+        - (
+            np.arange(BEV_WIDTH, dtype=np.float64)
+            + 0.5
+        ) * BEV_RESOLUTION
     )
+    ground_points = np.empty(
+        (BEV_HEIGHT, BEV_WIDTH, 3),
+        dtype=np.float64
+    )
+    ground_points[:, :, 0] = x_values[:, None]
+    ground_points[:, :, 1] = y_values[None, :]
+    ground_points[:, :, 2] = 0.0
 
-    for bev_v in range(BEV_HEIGHT):
-        x = (
-            BEV_X_MAX
-            - (bev_v + 0.5)
-            * BEV_RESOLUTION
+    # Each row vector performs the same operation as
+    # R_BASE_FROM_OPTICAL.T @ (point - CAMERA_POSITION).
+    optical_points = (
+        ground_points - CAMERA_POSITION
+    ) @ R_BASE_FROM_OPTICAL
+    optical_depth = optical_points[:, :, 2]
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        image_u = (
+            FX * optical_points[:, :, 0]
+            / optical_depth
+            + CX
+        )
+        image_v = (
+            FY * optical_points[:, :, 1]
+            / optical_depth
+            + CY
         )
 
-        for bev_u in range(BEV_WIDTH):
-            y = (
-                BEV_Y_MAX
-                - (bev_u + 0.5)
-                * BEV_RESOLUTION
-            )
-            pixel = ground_to_pixel(x, y)
-
-            if pixel is None:
-                continue
-
-            image_u, image_v = pixel
-            if (
-                0 <= image_u < IMAGE_WIDTH
-                and 0 <= image_v < IMAGE_HEIGHT
-            ):
-                map_x[bev_v, bev_u] = image_u
-                map_y[bev_v, bev_u] = image_v
+    valid = (
+        (optical_depth > 1e-6)
+        & (image_u >= 0.0)
+        & (image_u < IMAGE_WIDTH)
+        & (image_v >= 0.0)
+        & (image_v < IMAGE_HEIGHT)
+    )
+    map_x = np.where(valid, image_u, -1.0).astype(np.float32)
+    map_y = np.where(valid, image_v, -1.0).astype(np.float32)
 
     return map_x, map_y
 
@@ -640,12 +654,14 @@ def components_touching_mask(component_mask, contact_mask):
     if component_count <= 1:
         return np.zeros_like(component_mask)
 
-    touching_labels = np.unique(
-        labels[contact_mask > 0]
+    touching_counts = np.bincount(
+        labels[contact_mask > 0],
+        minlength=component_count
     )
-    touching_labels = touching_labels[
-        touching_labels != 0
-    ]
+    touching_counts[0] = 0
+    touching_labels = np.flatnonzero(
+        touching_counts
+    )
     if touching_labels.size == 0:
         return np.zeros_like(component_mask)
 
@@ -654,7 +670,7 @@ def components_touching_mask(component_mask, contact_mask):
     return keep_label[labels]
 
 
-def make_connected_drivable_mask(frame):
+def make_connected_drivable_mask(frame, yellow_mask=None):
     """Return road connected to the vehicle, plus yellow on that road."""
 
     road_candidate = cv2.inRange(
@@ -719,12 +735,13 @@ def make_connected_drivable_mask(frame):
 
     # 노란색 전체를 OR하면 잔디 위 차량까지 주행 영역이 된다.
     # 연결된 도로와 접촉한 노란 성분만 성분 전체를 합친다.
-    hsv_roi = make_hsv_roi(frame)
-    yellow_mask = make_roi_color_mask(
-        hsv_roi,
-        YELLOW_LOW,
-        YELLOW_HIGH
-    )
+    if yellow_mask is None:
+        hsv_roi = make_hsv_roi(frame)
+        yellow_mask = make_roi_color_mask(
+            hsv_roi,
+            YELLOW_LOW,
+            YELLOW_HIGH
+        )
     road_contact = cv2.dilate(
         connected_road,
         YELLOW_ROAD_CONTACT_KERNEL,
@@ -741,10 +758,18 @@ def make_connected_drivable_mask(frame):
     )
 
 
-def make_drivable_bev(frame, map_x, map_y):
+def make_drivable_bev(
+    frame,
+    map_x,
+    map_y,
+    yellow_mask=None
+):
     """Project the connected original-image road mask onto metric BEV."""
 
-    drivable_mask = make_connected_drivable_mask(frame)
+    drivable_mask = make_connected_drivable_mask(
+        frame,
+        yellow_mask
+    )
     return cv2.remap(
         drivable_mask,
         map_x,
@@ -780,7 +805,13 @@ def make_planning_drivable_data(drivable_bev):
         0,
         100
     ).astype(np.int8)
-    return grid_values.reshape(-1).tolist()
+    # rosidl_generator_py의 int8[] 필드가 직접 받는
+    # array('b')로 만들어 18,500개 Python int 리스트 변환을 피한다.
+    grid_data = array("b")
+    grid_data.frombytes(
+        grid_values.reshape(-1).tobytes()
+    )
+    return grid_data
 
 
 def draw_result_path(bev_image, result):
@@ -833,13 +864,8 @@ def render_color_bev_path(
     draw_result_path(color_bev, result)
     draw_result_path(drivable_view, result)
 
-    separator = np.full(
-        (BEV_HEIGHT, 4, 3),
-        (40, 40, 40),
-        dtype=np.uint8
-    )
     return cv2.hconcat(
-        [color_bev, separator, drivable_view]
+        [color_bev, BEV_VIEW_SEPARATOR, drivable_view]
     )
 
 
@@ -910,10 +936,12 @@ class BevWebViewer:
                 try:
                     while True:
                         with viewer._condition:
-                            viewer._condition.wait_for(
+                            frame_updated = viewer._condition.wait_for(
                                 lambda: viewer._sequence != last_sequence,
                                 timeout=1.0
                             )
+                            if not frame_updated:
+                                continue
                             jpeg = viewer._jpeg
                             last_sequence = viewer._sequence
 
@@ -1967,13 +1995,7 @@ def make_fitted_segment(
     )
 
     return FittedSegment(
-        a=line.a,
-        b=line.b,
-        c=line.c,
-        start=MetricPoint(start.x, start.y),
-        end=MetricPoint(end.x, end.y),
         heading_rad=normalize_angle(heading),
-        inlier_count=len(inlier_points),
         rmse_m=rmse
     )
 
@@ -2253,7 +2275,9 @@ class SimulatorCameraCapture(Node):
 def process_frame(
     frame,
     corner_tracker=None,
-    frame_sequence=0
+    frame_sequence=0,
+    hsv_roi=None,
+    yellow_mask=None
 ):
     """Run the yellow-centerline pipeline once for one camera frame."""
 
@@ -2273,12 +2297,14 @@ def process_frame(
     # Yellow mask
     # --------------------------------------
 
-    hsv_roi = make_hsv_roi(frame)
-    yellow_mask = make_roi_color_mask(
-        hsv_roi,
-        YELLOW_LOW,
-        YELLOW_HIGH
-    )
+    if hsv_roi is None:
+        hsv_roi = make_hsv_roi(frame)
+    if yellow_mask is None:
+        yellow_mask = make_roi_color_mask(
+            hsv_roi,
+            YELLOW_LOW,
+            YELLOW_HIGH
+        )
 
     metric_points = (
         extract_centroids_from_original(
@@ -2523,10 +2549,7 @@ def process_frame(
     lane_result = LaneResult(
         valid=valid,
         frame_sequence=frame_sequence,
-        path=[
-            MetricPoint(point.x, point.y)
-            for point in path
-        ],
+        path=path,
         has_corner=has_corner,
         distance_to_corner_m=distance_to_corner,
         incoming_heading_rad=incoming_heading,
@@ -2548,7 +2571,9 @@ class YellowCenterlineDetector:
     def process(
         self,
         frame,
-        frame_sequence=None
+        frame_sequence=None,
+        hsv_roi=None,
+        yellow_mask=None
     ):
         """Return LaneResult for planning/control."""
 
@@ -2560,7 +2585,9 @@ class YellowCenterlineDetector:
         return process_frame(
             frame,
             self.corner_tracker,
-            self.frame_sequence
+            self.frame_sequence,
+            hsv_roi,
+            yellow_mask
         )
 
 
@@ -2685,18 +2712,28 @@ def main():
                     )
                 continue
 
-            # 콜백이 받은 가장 최신 프레임을 한 번만 복사해서 처리한다.
-            frame = node.frame.copy()
+            # spin_once와 처리가 같은 스레드에서 실행되고 콜백은
+            # 기존 배열을 수정하지 않고 새 배열을 대입하므로 복사하지 않는다.
+            frame = node.frame
             last_sequence = node.frame_sequence
             processing_started_at = time.perf_counter()
+            hsv_roi = make_hsv_roi(frame)
+            yellow_mask = make_roi_color_mask(
+                hsv_roi,
+                YELLOW_LOW,
+                YELLOW_HIGH
+            )
             result = detector.process(
                 frame,
-                last_sequence
+                last_sequence,
+                hsv_roi,
+                yellow_mask
             )
             drivable_bev = make_drivable_bev(
                 frame,
                 bev_map_x,
-                bev_map_y
+                bev_map_y,
+                yellow_mask
             )
             drivable_data = make_planning_drivable_data(
                 drivable_bev
