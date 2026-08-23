@@ -376,3 +376,71 @@ ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
 4. **속도는 재 export 로만 얻는다** — imgsz 축소나 int8 양자화(`quantize: null` 상태).
    Pi 실측(08-25) 전에 220/160 export 를 미리 만들어 두면 그 자리에서 비교할 수 있다
 
+### 6.5 손주행 육안 확인과 그 원인 (2026-08-23)
+
+시뮬을 혼자 쓰는 20분 동안 VNC(`/vnc/`)에 `rqt_image_view` 로
+`/amet_detector/debug/compressed` 를 띄우고 웹 UI 로 손주행하며 봤다.
+
+| 관찰 | 판정 |
+|---|---|
+| 콘: 인식이 필요한 거리 안에서는 **bbox 가 핏하다** | 정상 |
+| 콘: **멀리 있는 것은 조금 어긋난다** | 알려진 한계 — 학습 필터가 6 m 밖을 잘랐고(§15.2), 시뮬 카메라 왜곡 `k1=-0.045` 가 화면 가장자리에서 커진다(§6.3) |
+| 신호등: **조금 멀어지면 인식이 끊긴다** | **모델이 아니라 설정 문제** — 아래 ① |
+| 신호등: 출발선에서 **bbox 가 하우징보다 조금 크다** | **모델이 아니라 라벨 기하 문제** — 아래 ② |
+
+#### ① `min_box_px` 가 클래스 공통이라 신호등을 2.4 m 에서 잘라낸다
+
+`detector_node` 는 `height < min_box_px` 를 클래스 구분 없이 버린다(`min_box_px: 12.0`).
+핀홀 환산(`d = fx·H/h`, 시뮬 `fx=201.39`)으로 보면 같은 12 px 이 클래스마다 전혀 다른 거리다.
+
+| 임계 | cone (0.38 m) | traffic_light (0.1415 m) |
+|---|---|---|
+| 6 px | 12.75 m | **4.75 m** |
+| 8 px | 9.57 m | 3.56 m |
+| **12 px** | **6.38 m** | **2.37 m** |
+| 16 px | 4.78 m | 1.78 m |
+
+즉 신호등은 **2.37 m 를 넘으면 검출돼도 버려진다.** 학습 데이터에는 5 m 까지 들어 있고
+(`filter_labels` 의 신호등 거리 한계가 5 m), 검출기 정확도 검증에서도 근거리 판정은
+96% 였다(§6.3) — 데이터도 모델도 아니고 임계값이 자른 것이다.
+
+**권고:** `min_box_px` 를 클래스별로 준다. `filter_labels.py` 가 이미 클래스별 거리 한계로
+학습셋을 만들었으니 그 값에 맞추면 된다 — **cone 12 px(6.4 m), traffic_light 6 px(4.75 m)**.
+
+#### ② 라벨 박스가 하우징보다 두껍다 — 모델은 라벨을 충실히 재현한 것
+
+신호등 라벨은 **collision 박스**(0.0326 × 0.08 × 0.1415)로 만들지만, 눈에 보이는 패널은
+훨씬 얇다 — SDF `visual`: body 0.008 × 0.08 × 0.1422(pitch −10°), 램프가 x 로 ~0.0126 까지
+돌출. 모델 yaw 가 1.3788 rad 이라 정면에서 보면 **collision 의 두께가 폭으로 투영돼** 근거리에서
+박스가 하우징보다 넓어진다. 출발선(0.3~1 m)이 가장 심한 조건이다.
+
+**권고:** 수동 라벨링보다 **라벨 기하를 패널로 바꾸는 것이 먼저다.** 필요한 값이 이미
+bag 에 기록된다 — `/sim_truth_publisher/traffic_lights` 의 `panel`:
+`px 0.00751, pz 0.07206, pitch -0.1745, lamp_r 0.02784`. 이걸로 라벨을 재생성하면 시뮬
+전 세션이 일관되게 좁아진다(사람 손이 안 들어가고 재현된다).
+
+#### 수동 라벨링(Roboflow 등)은 언제 필요한가
+
+시뮬은 정답 기하가 있으니 **수동 라벨링은 최후 수단**이다. ①②를 고치고 재학습해도 남는
+문제라면 그때가 맞고, 그때도 대상은 시뮬이 아니라 **실차 프레임**이다 — 실차는 정답 기하가
+없고 조도·색·왜곡이 달라서(§4의 sim2real 표) 손라벨의 값이 가장 크다.
+
+#### 이번 테스트에서 쓴 방법 (재현용)
+
+```bash
+# 1) 정량 검증 — 격리 도메인에서 bag 재생 + 같은 bag 정답과 대조 (§6.3)
+ROS_DOMAIN_ID=42 ros2 launch amet_bringup detector.launch.py profile:=sim \
+  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
+ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
+
+# 2) 육안 확인 — VNC 화면(:1)에 뷰어를 띄우고 웹 UI 로 손주행
+ros2 launch amet_bringup detector.launch.py profile:=sim debug_image:=true \
+  model_path:=$PWD/models/object_detection/v9_aug/best_ncnn_model
+DISPLAY=:1 ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
+#   브라우저에서 <코드스페이스 주소>/vnc/ 로 접속
+```
+
+부하 주의 — 시뮬(gz+ruby)만으로 4 코어 중 2 코어 가까이 쓴다. 지연을 잴 때는 `rviz2` 와
+다른 팀 노드를 끄고 재고(그래도 480 ms 였다), 육안 확인만 할 때는 켜 둔 채로 봐도 된다.
+뷰어는 검출 주기(2~3 fps)로만 갱신되므로 **천천히 몰거나 세워두고** 보는 편이 정확하다.
+
