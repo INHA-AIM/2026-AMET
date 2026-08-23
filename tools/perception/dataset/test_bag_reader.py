@@ -285,3 +285,55 @@ class PoseInterpolationTest(unittest.TestCase):
         pose, gap = gl.interpolate_vehicle_pose([], 0)
         self.assertIsNone(pose)
         self.assertEqual(gap, float("inf"))
+
+
+class TimeSourceTest(unittest.TestCase):
+    """header.stamp(시뮬 시계) 정합 — 경로 지연의 프레임별 지터를 없앤다."""
+
+    @staticmethod
+    def _msg(sec, nanosec):
+        return type("M", (), {"header": type("H", (), {
+            "stamp": type("S", (), {"sec": sec, "nanosec": nanosec})()})()})()
+
+    def test_header_stamp_reads_ns(self):
+        import generate_labels as gl
+        self.assertEqual(gl.header_stamp_ns(self._msg(3, 500)), 3 * 10**9 + 500)
+
+    def test_header_stamp_none_when_absent_or_zero(self):
+        import generate_labels as gl
+        self.assertIsNone(gl.header_stamp_ns(object()))
+        self.assertIsNone(gl.header_stamp_ns(self._msg(0, 0)))
+
+    def test_bag_to_sim_maps_between_samples(self):
+        """bag 시계와 시뮬 시계는 오프셋이 일정하지 않고 표류한다 — 구간선형이어야 한다."""
+        import generate_labels as gl
+        # stamp 0 은 "미설정"으로 취급되므로 테스트도 0 을 쓰지 않는다.
+        items = [(1000 * 10**6, self._msg(10, 0)),
+                 (2000 * 10**6, self._msg(10, 500 * 10**6))]  # bag 1 s 가 시뮬 0.5 s
+        conv = gl.build_bag_to_sim(items)
+        self.assertEqual(conv(1000 * 10**6), 10 * 10**9)
+        self.assertEqual(conv(2000 * 10**6), 10 * 10**9 + 500 * 10**6)
+        self.assertEqual(conv(1500 * 10**6), 10 * 10**9 + 250 * 10**6, "중간은 절반")
+
+    def test_bag_to_sim_extrapolates_beyond_ends(self):
+        import generate_labels as gl
+        items = [(0, self._msg(10, 0)), (10**9, self._msg(11, 0))]
+        conv = gl.build_bag_to_sim(items)
+        self.assertEqual(conv(-10**9), 9 * 10**9)
+
+    def test_bag_to_sim_needs_two_samples(self):
+        import generate_labels as gl
+        self.assertIsNone(gl.build_bag_to_sim([]))
+        self.assertIsNone(gl.build_bag_to_sim([(0, self._msg(1, 0))]))
+
+    def test_retime_prefers_header_and_sorts(self):
+        import generate_labels as gl
+        a, b = self._msg(5, 0), self._msg(1, 0)
+        out = gl.retime([(0, a), (10**9, b)], lambda ns: ns)
+        self.assertEqual([t for t, _ in out], [1 * 10**9, 5 * 10**9],
+                         "header 기준으로 다시 정렬돼야 한다")
+
+    def test_retime_falls_back_for_headerless(self):
+        import generate_labels as gl
+        out = gl.retime([(7 * 10**9, object())], lambda ns: ns + 100)
+        self.assertEqual(out[0][0], 7 * 10**9 + 100)

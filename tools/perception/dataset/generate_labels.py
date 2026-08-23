@@ -74,6 +74,53 @@ DEFAULT_MAX_GAP_MS = 100.0
 DEFAULT_POSE_LAG_MS = "auto"
 
 
+def header_stamp_ns(msg):
+    """메시지의 ``header.stamp`` 를 ns 로. header 가 없거나 0 이면 ``None``."""
+    header = getattr(msg, "header", None)
+    if header is None:
+        return None
+    ns = int(header.stamp.sec) * 10 ** 9 + int(header.stamp.nanosec)
+    return ns or None
+
+
+def build_bag_to_sim(items):
+    """``(bag_ns, msg)`` 목록에서 **bag 시각 → 시뮬 시각** 구간선형 사상을 만든다.
+
+    header 가 있는 토픽은 두 시계를 모두 갖고 있으므로, 그 쌍으로 사상을 만들면
+    **header 가 없는 토픽**(``/sim_truth_publisher/objects`` 는 ``std_msgs/String``)도
+    시뮬 시각으로 옮길 수 있다. 두 시계는 일정 오프셋이 아니라 세션 동안 **표류**하므로
+    상수 하나로는 안 되고 구간선형이어야 한다.
+    """
+    pairs = [(bag, header_stamp_ns(m)) for bag, m in items]
+    pairs = sorted((b, h) for b, h in pairs if h)
+    if len(pairs) < 2:
+        return None
+    bags = [b for b, _ in pairs]
+    sims = [h for _, h in pairs]
+
+    def convert(bag_ns):
+        i = bisect.bisect_left(bags, bag_ns)
+        if i == 0:
+            return sims[0] + (bag_ns - bags[0])
+        if i >= len(bags):
+            return sims[-1] + (bag_ns - bags[-1])
+        span = bags[i] - bags[i - 1]
+        a = 0.0 if span <= 0 else (bag_ns - bags[i - 1]) / span
+        return int(sims[i - 1] + a * (sims[i] - sims[i - 1]))
+
+    return convert
+
+
+def retime(items, to_sim):
+    """``(bag_ns, msg)`` 를 시뮬 시각 기준으로 바꾼다. header 가 있으면 그것을 쓴다."""
+    out = []
+    for bag_ns, msg in items:
+        h = header_stamp_ns(msg)
+        out.append((h if h else to_sim(bag_ns), msg))
+    out.sort(key=lambda it: it[0])
+    return out
+
+
 def measure_camera_lag_ms(data):
     """카메라가 pose 보다 얼마나 늦게 bag 에 도착하는지 잰다 (ms).
 
@@ -297,7 +344,8 @@ def session_context(bag_path):
     return scenario, ", ".join(parts)
 
 
-def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_ms=0.0):
+def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_ms=0.0,
+             time_source="header"):
     bag_path = Path(bag_path)
     session_name = bag_path.parent.name if bag_path.name == "bag" else bag_path.name
 
@@ -328,9 +376,20 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
     # 카메라 경로(JPEG 인코딩 + 브리지 + DDS)가 pose 폴링보다 느려서, bag 수신 시각으로
     # 맞추면 이미지가 **더 늦은** pose 와 짝지어진다. 직진에서는 안 보이지만 회전 중에는
     # 모든 물체가 yaw_rate*dt 만큼 거리와 무관하게 밀린다(2026-08-23 실측 12.1 px per rad/s).
-    if pose_lag_ms == "auto":
+    # header.stamp(시뮬 시계)로 맞출 수 있으면 그게 정확하다 — 경로별 지연이 **프레임마다**
+    # 다르므로 세션 중앙값 하나로 빼는 것으로는 지터가 남는다. 2026-08-23 실측: 카메라
+    # header 간격은 65 ms 로 단조롭고, bag 수신 시각과의 차이만 흔들린다.
+    to_sim = build_bag_to_sim(data["pose"]) if time_source != "bag" else None
+    if to_sim is not None and all(header_stamp_ns(m) for _, m in data["camera"][:5]):
+        for key in ("camera", "joint", "pose", "world"):
+            data[key] = retime(data[key], to_sim)
+        data["objects"] = [(to_sim(b), v) for b, v in data["objects"]]
+        data["objects"].sort(key=lambda it: it[0])
+        print("  시각 기준: header.stamp (시뮬 시계) — 경로 지연 보정 불필요")
+        pose_lag_ms = 0.0
+    elif pose_lag_ms == "auto":
         pose_lag_ms = measure_camera_lag_ms(data)
-        print(f"  카메라 경로 지연 실측: {pose_lag_ms:.1f} ms (pose 기준) — 매칭을 그만큼 앞당긴다")
+        print(f"  시각 기준: bag 수신 시각. 카메라 경로 지연 실측 {pose_lag_ms:.1f} ms 만큼 앞당긴다")
     lag_ns = int(float(pose_lag_ms) * 1e6)
     for stamp_ns, cam_msg in data["camera"]:
         ref_ns = stamp_ns - lag_ns
@@ -431,6 +490,7 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
         "skipped_frame_count": skipped_gap + skipped_decode,
         "max_gap_ms": max_gap_ms,
         "pose_lag_ms": round(float(pose_lag_ms), 2),
+        "time_source": time_source,
         "class_counts": class_counts,
         "scenario": scenario,
         "environment": environment,
@@ -441,6 +501,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bag", help="세션 디렉터리(내부에 bag/ 포함) 또는 bag 디렉터리 자체")
     parser.add_argument("--output", help="출력 디렉터리 (기본: bag 상위 디렉터리/dataset)")
+    parser.add_argument(
+        "--time-source", choices=("header", "bag"), default="header",
+        help="header: 각 토픽의 header.stamp(시뮬 시계)로 맞춘다(기본, 정확). "
+             "bag: 예전처럼 bag 수신 시각으로 맞추고 --pose-lag-ms 로 보정한다",
+    )
     parser.add_argument(
         "--pose-lag-ms", default=DEFAULT_POSE_LAG_MS,
         help="카메라가 pose 보다 이만큼(ms) 늦게 도착한다고 보고 매칭을 앞당긴다. "
@@ -466,7 +531,8 @@ def main():
 
     generate(bag_path, output_dir, args.max_gap_ms,
              math.radians(args.pan_warn_tolerance_deg),
-             args.pose_lag_ms if args.pose_lag_ms == "auto" else float(args.pose_lag_ms))
+             args.pose_lag_ms if args.pose_lag_ms == "auto" else float(args.pose_lag_ms),
+             args.time_source)
 
 
 if __name__ == "__main__":

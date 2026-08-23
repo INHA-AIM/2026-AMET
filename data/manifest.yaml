@@ -1154,3 +1154,177 @@ datasets:
     traffic_light: 3229
   scenario: 여러 세션 통합 학습 세트
   environment: '필터: cone 6m, traffic_light 5m'
+- id: labels-20260822_194257_offset_right
+  created_at: '2026-08-23T21:19:42'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_194257_offset_right/bag
+  artifact_path: /tmp/hdr_test
+  frame_count: 1739
+  skipped_frame_count: 5
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 2409
+    traffic_light: 533
+  scenario: 반시계 1랩, 우측(외벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_right
+- id: labels-20260821_123251_brightness_0.2
+  created_at: '2026-08-23T21:20:04'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123251_brightness_0.2/bag
+  artifact_path: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_123251_brightness_0.2
+  frame_count: 984
+  skipped_frame_count: 4
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 1496
+    traffic_light: 336
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.2
+- id: labels-20260821_123430_brightness_0.6
+  created_at: '2026-08-23T21:20:05'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123430_brightness_0.6/bag
+  artifact_path: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_123430_brightness_0.6
+  frame_count: 913
+  skipped_frame_count: 2
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 1259
+    traffic_light: 362
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_0.6
+- id: labels-20260821_123702_brightness_1.0
+  created_at: '2026-08-23T21:20:06'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123702_brightness_1.0/bag
+  artifact_path: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_123702_brightness_1.0
+  frame_count: 828
+  skipped_frame_count: 2
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 1343
+    traffic_light: 240
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.0
+- id: labels-20260821_123828_brightness_1.5
+  created_at: '2026-08-23T21:20:08'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_123828_brightness_1.5/bag
+  artifact_path: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_123828_brightness_1.5
+  frame_count: 830
+  skipped_frame_count: 3
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 1195
+    traffic_light: 301
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_1.5
+- id: labels-20260821_124002_brightness_2.0
+  created_at: '2026-08-23T21:20:09'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260821_124002_brightness_2.0/bag
+  artifact_path: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_124002_brightness_2.0
+  frame_count: 626
+  skipped_frame_count: 1
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 931
+    traffic_light: 248
+  scenario: 콘 6개 예선배치, 시계방향 1랩
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 brightness_2.0
+- id: labels-20260822_193459_start_line_light
+  created_at: '2026-08-23T21:20:12'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193459_start_line_light/bag
+  artifact_path: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260822_193459_start_line_light
+  frame_count: 1510
+  skipped_frame_count: 5
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 51
+    traffic_light: 1485
+  scenario: 출발선 정지, 신호등 정면, 적/녹 토글
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 start_line_light, 정지 상태 + 전후진 소폭
+- id: labels-20260822_193918_offset_left
+  created_at: '2026-08-23T21:20:15'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_193918_offset_left/bag
+  artifact_path: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260822_193918_offset_left
+  frame_count: 1992
+  skipped_frame_count: 10
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 3040
+    traffic_light: 627
+  scenario: 반시계 1랩, 좌측(내벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_left
+- id: labels-20260822_194257_offset_right
+  created_at: '2026-08-23T21:20:18'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 투영 기반 자동 라벨 생성 (tools/perception/dataset/generate_labels.py)
+  source_bag: data/sessions/20260822_194257_offset_right/bag
+  artifact_path: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260822_194257_offset_right
+  frame_count: 1739
+  skipped_frame_count: 5
+  max_gap_ms: 100.0
+  pose_lag_ms: 0.0
+  time_source: header
+  class_counts:
+    cone: 2409
+    traffic_light: 533
+  scenario: 반시계 1랩, 우측(외벽) 치우침
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 offset_right
+- id: training-cones_v9
+  created_at: '2026-08-23T21:20:22'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: bbc097ae97b8fdc37f24441d891b3b4d7fddbf2d
+  source: S3 라벨 필터링 (tools/perception/dataset/filter_labels.py)
+  source_bag: /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_123251_brightness_0.2,
+    /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_123430_brightness_0.6,
+    /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_123702_brightness_1.0,
+    /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_123828_brightness_1.5,
+    /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260821_124002_brightness_2.0,
+    /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260822_193459_start_line_light,
+    /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260822_193918_offset_left,
+    /tmp/claude-1000/-home-aim06-projects-2026-Autonomous-driving-Mobility-Expo-hackaThon/2f689870-198b-4377-9ffc-b1092ce5c1e6/scratchpad/hdr/20260822_194257_offset_right
+  artifact_path: data/training/cones_v9
+  frame_count: 9422
+  skipped_frame_count: 0
+  class_counts:
+    cone: 10511
+    traffic_light: 3240
+  scenario: 여러 세션 통합 학습 세트
+  environment: '필터: cone 6m, traffic_light 5m'
