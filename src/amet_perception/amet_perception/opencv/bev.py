@@ -1442,14 +1442,9 @@ def extract_drivable_center_path(drivable_bev):
             # 교차로·옆 갈래 때문에 한쪽 경계만 갑자기 넓어진 경우
             # 전체 폭의 중점을 사용하면 경로가 갈래 쪽으로 끌린다.
             # 기존 도로 폭 안에 예측 중심이 계속 있으므로 그 중심과
-            # 직전 폭을 유지한다. 이 위치는 세로 스캔을 시작할 코너
-            # 후보로 저장한다.
-            if corner_hint is None:
-                corner_hint = (
-                    row,
-                    target_center,
-                    previous_width
-                )
+            # 직전 폭을 유지한다. 단순 폭 증가는 근거리 원근 오차나
+            # 곡선에서도 발생하므로 여기서 코너를 확정하지 않는다.
+            # 전방 가로 추적이 실제로 끝났을 때 마지막 위치를 사용한다.
             center = target_center
             selected_width = previous_width
 
