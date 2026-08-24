@@ -490,10 +490,13 @@ def main() -> None:
     )
     print(json.dumps(stats, ensure_ascii=False, indent=2))
     print(f"road layers: {output / 'road_layers'}")
+    # visible_boundary_error_* is informational, not a gate.  It measures the
+    # distance from the projected edge to the painted line, which includes the
+    # unknown constant offset between route.outer and where the simulator draws
+    # that line -- so a non-zero value is expected and its absolute size means
+    # nothing.  What a gate can assert is that the boundary does not jump from
+    # one row to the next, which is the defect the overlays actually showed.
     boundary_failed = (
-        stats["visible_boundary_error_p95_px"] is not None
-        and stats["visible_boundary_error_p95_px"] > 12.0
-    ) or (
         stats["boundary_row_step_p95_frac"] is not None
         and stats["boundary_row_step_p95_frac"] > 0.20
     )
@@ -506,7 +509,6 @@ def main() -> None:
             "road label strict gate failed: "
             f"unexpected_empty={stats['unexpected_empty_road_frames']}, "
             f"layer_invariants={stats['layer_invariant_failures']}, "
-            f"boundary_p95_px={stats['visible_boundary_error_p95_px']}, "
             f"row_step_p95_frac={stats['boundary_row_step_p95_frac']}"
         )
 

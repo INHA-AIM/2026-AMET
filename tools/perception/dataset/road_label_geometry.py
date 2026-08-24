@@ -31,10 +31,23 @@ NEAR_PLANE_M = 1.0e-3
 CENTER_BAND_HALF_WIDTH_M = 0.08
 BOUNDARY_BAND_HALF_WIDTH_M = 0.08
 
-YELLOW_LOW = np.array((0, 60, 65), dtype=np.uint8)
-YELLOW_HIGH = np.array((52, 255, 255), dtype=np.uint8)
-WHITE_LOW = np.array((0, 0, 140), dtype=np.uint8)
-WHITE_HIGH = np.array((180, 80, 255), dtype=np.uint8)
+#: 색 임계는 **우리 프레임에서 직접 잰 값**이다 — 팀 lane 노드나 다른 팀 레포에서
+#: 빌려오지 않는다(그쪽은 카메라가 다르다). 2026-08-24, 8 세션 161 프레임,
+#: route 기하로 영역만 고르고 색은 렌더된 픽셀에서 읽었다(p2~p98):
+#:
+#:     road_asphalt   H 105..108   S 101..124   V  66..82
+#:     centre_yellow  H  16..20    S 117..223   V 104..218
+#:     edge_white     H  13..36    S   3..24    V 215..241
+#:     grass          H  30..35    S 104..151   V 132..180
+#:
+#: 아래 범위는 그 실측에 여유를 더한 것이다. 예전 값은 훨씬 헐거웠고
+#: (WHITE ``S<=80, V>=140`` / YELLOW ``H<=52``) 그게 **콘크리트 갓길과 잔디를
+#: 흰 선·중앙선으로 끌어들이던 원인**이다 — YELLOW 의 H<=52 는 잔디(H 30..35)를
+#: 통째로 덮었다. 재측정: ``tools/perception/dataset/measure_road_hsv.py``
+YELLOW_LOW = np.array((5, 90, 80), dtype=np.uint8)
+YELLOW_HIGH = np.array((28, 255, 255), dtype=np.uint8)
+WHITE_LOW = np.array((0, 0, 190), dtype=np.uint8)
+WHITE_HIGH = np.array((180, 40, 255), dtype=np.uint8)
 BOUNDARY_SNAP_MAX_PX = 20
 
 #: 렌더된 아스팔트. 값은 팀 차로 인지 노드가 도로 튜너로 맞춘 것을 그대로 쓴다
@@ -66,15 +79,10 @@ SURFACE_FIT_MAX_SHIFT_PX = 30
 STEP_IGNORE_TOP_ROWS = 4
 STEP_MIN_WIDTH_PX = 30
 
-#: road 투영에 적용하는 주점 보정. 근거는 ``camera_projection.ROW_OFFSET_MEASURED_PX``.
-#: 0.0 인 것이 의도다. 콘 접지선은 "투영이 4.4 px 아래"라 하고, 도로 가장자리 대
-#: 흰 실선은 "보정하면 오히려 나빠진다"고 한다. 둘 다 자기 기준의 상수 편향을 같이
-#: 재기 때문이다 — 콘은 그늘진 밑동을 초록 마스크가 잘라먹고, 도로는 route.outer 와
-#: 실선이 몇 cm 어긋나는지를 모른다. **거리에 따라 변하는 성분은 0.6 px 안에서 없다**는
-#: 것이 확인된 사실이고(= pitch·카메라 높이는 맞다), 남은 것은 정체 불명의 상수다.
-#: 근거 없는 상수를 넣는 것이 예전 ``+2deg`` 가 했던 일이므로 넣지 않는다. 확정하려면
-#: 월드 SDF 에서 실선이 route.outer 대비 어디 그려지는지를 읽어야 한다.
-ROAD_PROJECTION_ROW_OFFSET_PX = 0.0
+#: road 투영에 적용하는 주점 보정. 값과 근거는
+#: ``camera_projection.ROW_OFFSET_MEASURED_PX`` 에 있다 — 콘 접지선과 흰 실선의
+#: 거리 표류, 두 독립 측정이 같은 부호로 -4.4 / -6.5 px 를 가리켰다.
+ROAD_PROJECTION_ROW_OFFSET_PX = cp.ROW_OFFSET_MEASURED_PX
 LOCAL_ROUTE_BEHIND_M = 0.75
 # Only the near, continuously visible road is a positive label.  Extending the
 # local polygon to 4 m made its closing cross-section land on a distant track
