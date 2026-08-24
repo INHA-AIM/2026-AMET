@@ -16,6 +16,69 @@
 | `data/training/<이름>/` | 여러 세션을 합치고 필터링한 **학습 세트** | 제외 |
 | `data/exports/` | 로컬 PC 로 내보낼 압축 파일 | 제외 |
 
+## 실차 bag 임시 녹화
+
+실차에서 카메라, LiDAR, odometry와 제어 명령을 잠깐 확인할 때는 메타데이터
+수집 스크립트 대신 `ros2 bag record`를 직접 사용한다. 프로젝트 루트에서 다음과
+같이 실행한다.
+
+```bash
+cd ~/physicar_ws/2026-AMET
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
+
+mkdir -p data/sessions
+
+ros2 bag record \
+  --storage sqlite3 \
+  -o data/sessions/$(date +%Y%m%d_%H%M%S)_vehicle_test/bag \
+  /camera/image_raw/compressed \
+  /scan_filtered \
+  /odom \
+  /imu \
+  /cmd_vel
+```
+
+필요한 토픽이 실제로 발행 중인지 `ros2 topic list`로 먼저 확인한다. 녹화는
+`Ctrl+C`로 종료한다. 토픽을 추가하거나 뺄 때는 위 목록만 수정하면 된다.
+
+위 명령은 다음 구조를 만든다. 실제 날짜와 시각은 녹화를 시작한 시점의
+`YYYYMMDD_HHMMSS` 값이다.
+
+```text
+data/
+└── sessions/
+    └── 20260825_143022_vehicle_test/
+        └── bag/
+            ├── metadata.yaml
+            └── *.db3
+```
+
+- `bag/`: SQLite3 형식으로 녹화된 ROS 메시지 원본. `--storage sqlite3` 옵션으로 `.db3` 파일을 생성한다.
+
+인지 및 경로 계획 결과도 필요하면 관련 토픽을 명령 끝에 추가한다.
+
+```bash
+ros2 bag record \
+  --storage sqlite3 \
+  -o data/sessions/$(date +%Y%m%d_%H%M%S)_vehicle_debug/bag \
+  /camera/image_raw/compressed \
+  /scan_filtered \
+  /odom \
+  /cmd_vel \
+  /amet/perception/planning_lane \
+  /obstacles \
+  /amet/planning/debug_markers \
+  /lidar/debug_markers
+```
+
+녹화 결과는 다음 명령으로 확인하거나 재생한다.
+
+```bash
+ros2 bag info data/sessions/<세션명>/bag
+ros2 bag play data/sessions/<세션명>/bag
+```
+
 만드는 도구는 각각 [`record_session.sh`](../tools/perception/data_collection/record_session.sh) →
 [`generate_labels.py`](../tools/perception/dataset/generate_labels.py) →
 [`filter_labels.py`](../tools/perception/dataset/filter_labels.py) 이고,
