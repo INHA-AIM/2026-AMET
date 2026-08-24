@@ -1016,8 +1016,8 @@ def make_planning_drivable_data(drivable_bev):
     return grid_data
 
 
-def draw_result_path(bev_image, result):
-    """Draw the fitted vehicle-frame path on one BEV image."""
+def result_path_pixels(result):
+    """Convert one metric result path to reusable BEV pixels."""
 
     path_pixels = []
     for point in result.path:
@@ -1027,11 +1027,26 @@ def draw_result_path(bev_image, result):
             and 0 <= pixel[1] < BEV_HEIGHT
         ):
             path_pixels.append(pixel)
+    return np.asarray(
+        path_pixels,
+        dtype=np.int32
+    )
+
+
+def draw_result_path(
+    bev_image,
+    result=None,
+    path_pixels=None
+):
+    """Draw one precomputed or metric vehicle-frame path."""
+
+    if path_pixels is None:
+        path_pixels = result_path_pixels(result)
 
     if len(path_pixels) >= 2:
         cv2.polylines(
             bev_image,
-            [np.asarray(path_pixels, dtype=np.int32)],
+            [path_pixels],
             False,
             (0, 255, 0),
             2,
@@ -1039,20 +1054,33 @@ def draw_result_path(bev_image, result):
         )
 
 
-def draw_white_boundary_fits(
-    bev_image,
-    boundaries,
-    override_color=None
-):
-    """Draw each white fit once from its lower start to upper end."""
+def white_boundary_segments(boundaries):
+    """Compute each fitted white segment once for all GUI panels."""
 
-    for _side, line, points, color in boundaries:
+    segments = []
+    for side, line, points, color in boundaries:
         segment = fitted_line_segment(
             line,
             points
         )
-        if len(segment) < 2:
-            continue
+        if len(segment) == 2:
+            segments.append((side, segment, color))
+    return segments
+
+
+def draw_white_boundary_fits(
+    bev_image,
+    boundaries,
+    override_color=None,
+    boundary_segments=None
+):
+    """Draw each white fit once from its lower start to upper end."""
+
+    if boundary_segments is None:
+        boundary_segments = white_boundary_segments(
+            boundaries
+        )
+    for _side, segment, color in boundary_segments:
         draw_metric_segment(
             bev_image,
             segment,
@@ -1293,7 +1321,8 @@ def pair_white_centers(
 
 def draw_white_lane_geometry(
     bev_image,
-    boundaries
+    boundaries,
+    boundary_segments=None
 ):
     """Draw white boundaries, road centre, line1 and line2 on one panel."""
 
@@ -1301,7 +1330,8 @@ def draw_white_lane_geometry(
     # 유지한다: 왼쪽 청록색, 오른쪽 자홍색.
     draw_white_boundary_fits(
         bev_image,
-        boundaries
+        boundaries,
+        boundary_segments=boundary_segments
     )
 
     center_points_by_side = {}
@@ -1449,19 +1479,32 @@ def render_color_bev_path(
         white_bev,
         cv2.COLOR_GRAY2BGR
     )
+    boundary_segments = white_boundary_segments(
+        white_boundaries
+    )
     draw_white_boundary_fits(
         color_bev,
-        white_boundaries
+        white_boundaries,
+        boundary_segments=boundary_segments
     )
     draw_white_boundary_fits(
         drivable_view,
-        white_boundaries
+        white_boundaries,
+        boundary_segments=boundary_segments
     )
-    draw_result_path(color_bev, result)
-    draw_result_path(drivable_view, result)
+    path_pixels = result_path_pixels(result)
+    draw_result_path(
+        color_bev,
+        path_pixels=path_pixels
+    )
+    draw_result_path(
+        drivable_view,
+        path_pixels=path_pixels
+    )
     draw_white_lane_geometry(
         white_geometry_view,
-        white_boundaries
+        white_boundaries,
+        boundary_segments
     )
 
     return cv2.hconcat(
@@ -2267,7 +2310,10 @@ def fit_white_boundary(points):
     ]
     if len(inlier_points) < WHITE_MIN_FIT_POINTS:
         return LineModel(), []
-    if point_set_span(inlier_points) < WHITE_MIN_FIT_SPAN_M:
+    if point_set_span(
+        inlier_points,
+        initial_line
+    ) < WHITE_MIN_FIT_SPAN_M:
         return LineModel(), []
 
     fitted_line = refine_line(
@@ -2633,9 +2679,27 @@ def line_intersection(
     )
 
 
-def point_set_span(points):
-    """Return the largest observed distance within a small centroid set."""
+def point_set_span(points, line=None):
+    """Return point span, using O(n) projection for an existing fit line."""
 
+    if len(points) < 2:
+        return 0.0
+
+    if line is not None and line.valid:
+        direction_x, direction_y = line_direction(line)
+        projected_min = float("inf")
+        projected_max = -float("inf")
+        for point in points:
+            projected = (
+                point.x * direction_x
+                + point.y * direction_y
+            )
+            projected_min = min(projected_min, projected)
+            projected_max = max(projected_max, projected)
+        return projected_max - projected_min
+
+    # 아직 선 모델이 없는 소수 노란점 체인은 기존의 정확한 2차원 최대
+    # 거리를 유지한다.
     best = 0.0
 
     for i in range(len(points)):
@@ -2678,7 +2742,10 @@ def connected_corner_candidate(
     if len(line2_points) < MIN_SECOND_LINE_INLIERS:
         return None
 
-    if point_set_span(line2_points) < MIN_SECOND_LINE_SPAN_M:
+    if point_set_span(
+        line2_points,
+        line2
+    ) < MIN_SECOND_LINE_SPAN_M:
         return None
 
     if line_angle_deg(line1, line2) < CORNER_MIN_ANGLE_DEG:
@@ -2895,7 +2962,10 @@ def fit_connected_second_line(
                     continue
                 tested_chains.add(chain_key)
 
-                chain_span = point_set_span(chain)
+                chain_span = point_set_span(
+                    chain,
+                    candidate
+                )
                 if chain_span < MIN_SECOND_LINE_SPAN_M:
                     continue
 
@@ -2936,7 +3006,10 @@ def fit_connected_second_line(
                     accepted_corner,
                     line1_points
                 )
-                span = point_set_span(refined_chain)
+                span = point_set_span(
+                    refined_chain,
+                    refined
+                )
                 score = (
                     len(refined_chain),
                     span,
