@@ -66,8 +66,8 @@ BEV path.
 | `/amet_detector/traffic_diag` | `std_msgs/String` (JSON) | Diagnostic only. Box height, estimated range, lit-pixel count, per-colour ratios, and the reason a state is `UNKNOWN`. Used to retune thresholds on the vehicle. |
 | `/amet_detector/latency` | `std_msgs/String` (JSON) | Diagnostic only. `processed_fps` is the trustworthy figure; `dropped_in_callback` under-reports because `sensor_data` QoS discards inside the middleware. |
 | `/amet_detector/debug/compressed` | `sensor_msgs/CompressedImage` | Diagnostic only. Draws **every** detection with size and range so the usable range can be read off the image. |
-| `/amet_detector/obstacles` | `amet_msgs/ObstacleArray` | **Camera cones as obstacles**, `base_link`, nearest first. Same type the LiDAR node publishes on `/obstacles`, so planning can switch sources by changing its `obstacle_topic` parameter — no code change. Only cones within `obstacle_max_range_m` (3 m) appear; beyond that the position is not trustworthy, so it is omitted rather than sent with a wide radius. |
-| `/amet_detector/cone_bearings` | `std_msgs/String` (JSON) | **For fusion.** Every cone with bearing, box height, confidence, range and a `range_valid` flag — **no distance cut**. Bearing stays accurate to about 6 m (0.4 deg at 3–6 m) while range collapses past 3 m, so this is what labels a LiDAR cluster "cone" at a distance the obstacle topic cannot cover. |
+| `/amet_detector/obstacles` | `amet_msgs/ObstacleArray` | **Off by default** (`publish_obstacles`). An adapter for A/B testing against LiDAR on the vehicle: same type the LiDAR node publishes on `/obstacles`, so planning switches sources with its `obstacle_topic` parameter and no code change. `radius` here is a **class constant** (a cone is 0.18 m wide), not a measurement — unlike LiDAR, which measures cluster width and filters on it. Prefer `cone_bearings` when writing new consumers. |
+| `/amet_detector/cone_bearings` | `std_msgs/String` (JSON) | **The camera cone contract.** Per cone: `bearing_rad`, `angular_span_rad` (the blocked angular sector, not a point), `range_m`, `range_m_ground`, `px_height`, `conf`, `range_valid`. Nearest first, by box height. Carries only what is measured — there is no invented radius here. |
 
 #### Two sources of cone obstacles, deliberately
 
@@ -85,22 +85,36 @@ past 3 m. A fusion node that labels LiDAR clusters using
 until real-vehicle data exists, because its association thresholds cannot be set
 from simulation.
 
-#### `cone_range_m` is a forward distance, not a radial one
+#### `cone_range_m` comes from the box **width**, and is good to about 6 m
 
-The range comes from the ground-plane assumption (the box bottom touches the
-ground), not from a depth sensor. It is measured **along the vehicle x axis**:
-recovering a position as `x = range * cos(bearing)` shortens x by 16 % at a
-bearing of 33 deg. Use `amet_perception.cone_geometry.ground_point`, which
-intersects the full ray with the ground and returns `(x, y)` directly. That assumption degrades with distance: the
-error is ~0.13 m at 1.5 m and grows to **tens of metres beyond 5 m**, because a
-single pixel of bottom-edge error maps to metres near the horizon. It is a
-structural limit of the method, not a model defect — a better detector does not
-fix it.
+A cone is rotationally symmetric, so its silhouette width is always its base
+diameter (0.18 m) no matter the viewing angle. The two silhouette edges are
+tangents, so the subtended half-angle is `asin(r / d)` and the range follows as
+`d = r / sin(span / 2)`. This is a **radial** distance and decomposes as
+`x = d * cos(bearing)`, `y = d * sin(bearing)`.
 
-**Planning must not use `cone_range_m` beyond 3 m.** Use `cone_detected` and
-`cone_bearing_rad` for anything further out; bearing stays accurate (median
-0.71 deg over a full autonomous lap) because it is a horizontal quantity and does
-not depend on the ground plane. For range beyond 3 m, LiDAR is the right source.
+Measured on a full autonomous lap (absolute error, median / p90, in metres):
+
+| range | ground-plane | box height | **box width** |
+|---|---|---|---|
+| 0–1.5 m | 0.13 / 0.38 | 0.20 / 0.26 | 0.20 / 0.27 |
+| 1.5–3 m | 2.13 / 6.56 | 0.35 / 0.41 | **0.32 / 0.39** |
+| 3–4.5 m | 9.57 / 37.04 | 0.49 / 1.27 | **0.33 / 0.45** |
+| 4.5–6 m | 10.71 / 31.22 | 1.07 / 1.56 | **0.18 / 0.47** |
+
+The older ground-plane estimate (box bottom touches the ground) is still
+published as `range_m_ground` for comparison, but it is not what `cone_range_m`
+carries any more: it diverges past 3 m because the bottom edge approaches the
+horizon, where one pixel is worth metres.
+
+This only became possible with the v15 labels. Under v12 the boxes came from the
+collision cuboid and were up to 1.96x wider than the cone, so width carried no
+usable scale.
+
+Bearing is the most reliable output at any distance — median 0.71 deg over a
+full lap, and still 0.4 deg in the 3–6 m band. Width-based range is also
+insensitive to camera pitch, because a horizontal angle barely moves when the
+camera nods.
 
 #### The start latch survives a run — restart the detector between runs
 

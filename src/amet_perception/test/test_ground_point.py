@@ -9,7 +9,12 @@
 
 import math
 
-from amet_perception.cone_geometry import forward_range, ground_point
+from amet_perception.cone_geometry import (
+    angular_span_rad,
+    forward_range,
+    ground_point,
+    range_from_angular_width,
+)
 
 CAMERA_HEIGHT_M = 0.1382
 PITCH_DOWN_RAD = math.radians(15.0)
@@ -80,6 +85,55 @@ def test_forward_distance_not_radial():
     assert abs(x - d) < 1e-9                       # 전방 거리와 같다
     bearing = -math.atan2(u - CX, FX)
     assert abs(d * math.cos(bearing) - x) > 0.1 * x  # cos 를 곱하면 10% 넘게 틀린다
+
+
+# ── 각폭 기반 거리 ──────────────────────────────────────────
+
+CONE_WIDTH_M = 0.18
+
+
+def _project_cone(distance_m, bearing_rad):
+    """반지름 0.09 m 원기둥의 **접선 두 개**를 픽셀로. 실제 실루엣과 같은 방식이다."""
+    half = math.asin((CONE_WIDTH_M / 2.0) / distance_m)
+    return (CX + FX * math.tan(bearing_rad - half),
+            CX + FX * math.tan(bearing_rad + half))
+
+
+def test_width_range_round_trip_on_axis():
+    for d in (0.5, 1.0, 2.0, 3.0, 5.0):
+        u1, u2 = _project_cone(d, 0.0)
+        back = range_from_angular_width(u1, u2, fx=FX, cx=CX, physical_width_m=CONE_WIDTH_M)
+        assert abs(back - d) < 1e-6, (d, back)
+
+
+def test_width_range_round_trip_off_axis():
+    """화면 가장자리에서도 맞아야 한다.
+
+    같은 콘이 방위 35 deg 에서는 픽셀 폭이 1.5 배로 늘어난다. 그 늘어남을 거리로
+    착각하면 가장자리 콘이 가깝게 보고된다.
+    """
+    for bearing_deg in (-35.0, -20.0, 20.0, 35.0):
+        for d in (0.5, 2.0, 5.0):
+            u1, u2 = _project_cone(d, math.radians(bearing_deg))
+            back = range_from_angular_width(u1, u2, fx=FX, cx=CX,
+                                            physical_width_m=CONE_WIDTH_M)
+            assert abs(back - d) < 1e-6, (bearing_deg, d, back)
+
+
+def test_tangent_not_chord():
+    """실루엣 끝은 **접선**이라 반각이 asin 이다. tan 을 쓰면 계통적으로 짧다."""
+    u1, u2 = _project_cone(0.5, 0.0)
+    span = angular_span_rad(u1, u2, fx=FX, cx=CX)
+    wrong = (CONE_WIDTH_M / 2.0) / math.tan(span / 2.0)
+    assert wrong < 0.5
+    assert 0.5 - wrong > 0.005
+
+
+def test_angular_span_needs_principal_point():
+    """두 각의 차라도 ``atan`` 이 비선형이라 cx 가 상쇄되지 않는다."""
+    a = angular_span_rad(200.0, 280.0, fx=FX, cx=CX)
+    b = angular_span_rad(200.0, 280.0, fx=FX, cx=100.0)
+    assert abs(a - b) > 0.1
 
 
 if __name__ == "__main__":

@@ -30,6 +30,18 @@ class MaskPostprocessTest(unittest.TestCase):
         connected = keep_vehicle_connected(mask)
         self.assertEqual(np.count_nonzero(connected[50:100, 10:60]), 0)
 
+    def test_largest_visible_road_survives_when_vehicle_seed_is_off_track(self):
+        mask = np.zeros((360, 480), np.uint8)
+        mask[100:220, 40:440] = 255
+        connected = keep_vehicle_connected(mask)
+        np.testing.assert_array_equal(connected, mask)
+
+    def test_unseeded_noise_still_returns_empty(self):
+        mask = np.zeros((360, 480), np.uint8)
+        mask[100:105, 40:45] = 255
+        connected = keep_vehicle_connected(mask)
+        self.assertEqual(np.count_nonzero(connected), 0)
+
 
 class BevTest(unittest.TestCase):
     def test_map_shape_and_plausible_width(self):

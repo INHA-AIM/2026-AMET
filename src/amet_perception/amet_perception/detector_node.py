@@ -46,6 +46,8 @@ CLASS_CONE, CLASS_LIGHT = 0, 1
 
 #: 물체의 실제 높이 (m). collision 박스 기준 — 모델이 그 규약으로 학습됐다.
 CONE_HEIGHT_M = 0.38
+#: 콘 밑판 지름. 각폭 기반 거리에 쓴다 (visual_geometry.json 의 by_type.object).
+CONE_WIDTH_M = 0.18
 LIGHT_HEIGHT_M = 0.1415
 
 
@@ -101,14 +103,18 @@ class DetectorNode(Node):
         # ObstacleArray 로 내보낼 최대 거리. **거리값을 믿을 수 있는 구간까지만** 낸다
         # — 3 m 밖에서는 지면 가정이 발산한다(s2-runbook 12.4). 충돌 판정 계약에
         # 못 믿는 좌표를 넣지 않는다.
+        # 각폭 기반 거리는 6 m 까지 오차 0.26 m 로 버틴다. 예전 3 m 제한은 지면 가정의
+        # 한계였지 검출의 한계가 아니었다 — 콘 검출 recall 자체는 4 m 에서 0.968 이다.
+        self._range_max_m = float(p("range_max_m", 6.0).value)
         self._obstacle_max_range_m = float(p("obstacle_max_range_m", 3.0).value)
-        # 콘 반폭 0.09 m + 위치 오차 여유. LiDAR 노드의 obstacle_radius 0.17 과 같은
-        # 뜻의 값이라 비슷하게 잡았다.
+        # **측정값이 아니라 클래스 상수다.** bbox 로는 물리 폭을 못 잰다 — 각폭에
+        # 거리를 곱해야 하는데 그 거리가 3 m 밖에서 못 믿는 값이다. LiDAR 는 클러스터
+        # 폭을 실제로 재서 cone_diameter_min/max 로 거르지만 우리는 그 검증이 없다.
         # **실차에서 반드시 다시 잡는다.** 시뮬 bag 으로는 이 값을 정할 수 없다 —
         # 우리 정답 투영 자체에 미해결 오차가 있어(s2-runbook 12.4) 위치 정확도의
         # 절대값을 재지 못한다. 실차에서는 LiDAR 장애물과 대조하면 잴 수 있다.
         self._obstacle_radius_m = float(p("obstacle_radius_m", 0.15).value)
-        self._publish_obstacles = bool(p("publish_obstacles", True).value)
+        self._publish_obstacles = bool(p("publish_obstacles", False).value)
         self._publish_cone_bearings = bool(p("publish_cone_bearings", True).value)
         self._publish_debug = bool(p("publish_debug_image", False).value)
         self._log_period = float(p("latency_log_period_sec", 5.0).value)
@@ -257,6 +263,17 @@ class DetectorNode(Node):
             u_px, box_bottom_px, fx=self._fx, fy=self._fy, cx=self._cx, cy=self._cy,
             camera_height_m=self._camera_height_m, pitch_down_rad=self._pitch_down_rad)
 
+    def _range_from_width(self, u_left_px, u_right_px):
+        """박스 **각폭**에서 방사 거리를 낸다. 지면 가정을 쓰지 않는다.
+
+        랩 실측에서 지면 가정보다 3 m 밖에서 압도적으로 정확했다 (4.5~6 m 구간
+        절대 오차 중앙값 10.71 m -> 0.18 m). 식과 근거는
+        :func:`amet_perception.cone_geometry.range_from_angular_width` 참고.
+        """
+        return cone_geometry.range_from_angular_width(
+            u_left_px, u_right_px, fx=self._fx, cx=self._cx,
+            physical_width_m=CONE_WIDTH_M)
+
     def _range_from_ground(self, box_bottom_px):
         """박스 **아랫변이 지면에 닿는다**고 보고 **전방 거리**를 낸다.
 
@@ -328,9 +345,7 @@ class DetectorNode(Node):
             height, conf, box = best_cone
             state.cone_detected = True
             state.cone_bearing_rad = float(self._bearing_rad((box[0] + box[2]) / 2.0))
-            ground = self._range_from_ground(box[3])
-            state.cone_range_m = float(ground if math.isfinite(ground)
-                                       else self._range_from_height(height, CONE_HEIGHT_M))
+            state.cone_range_m = float(self._cone_range_m(box))
             state.cone_confidence = float(conf)
 
         self._publish_cone_outputs(cones, msg.header)
@@ -391,6 +406,22 @@ class DetectorNode(Node):
         if self._pub_debug is not None:
             self._publish_debug_image(frame, result, msg.header)
 
+    def _cone_range_m(self, box):
+        """콘까지의 거리. **각폭 기반을 쓴다.**
+
+        지면 가정(:meth:`_range_from_ground`)은 박스 아랫변이 지평선에 붙으면서
+        3 m 밖에서 무너진다 — 랩 실측 4.5~6 m 구간에서 절대 오차 중앙값 10.71 m,
+        p90 31 m 였다. 각폭은 같은 구간에서 0.18 m 다.
+
+        아주 가까운 곳(1.5 m 이내)에서는 지면 가정이 조금 더 낫지만(0.13 vs 0.20 m)
+        구간을 나누면 경계에서 값이 튄다. 전 구간에서 안정적인 쪽 하나만 쓴다.
+        지면 가정 값은 ``~/cone_bearings`` 에 함께 실어 비교할 수 있게 남긴다.
+        """
+        width = self._range_from_width(box[0], box[2])
+        if math.isfinite(width):
+            return width
+        return self._range_from_height(box[3] - box[1], CONE_HEIGHT_M)
+
     def _publish_cone_outputs(self, cones, header):
         """콘 목록을 두 형태로 내보낸다. **가까운 순**(박스 높이 내림차순)이다.
 
@@ -412,15 +443,21 @@ class DetectorNode(Node):
         entries = []
         for height, conf, box in cones:
             bearing = float(self._bearing_rad((box[0] + box[2]) / 2.0))
+            span = cone_geometry.angular_span_rad(box[0], box[2], fx=self._fx, cx=self._cx)
+            distance = float(self._cone_range_m(box))
             ground = self._range_from_ground(box[3])
-            distance = float(ground if math.isfinite(ground)
-                             else self._range_from_height(height, CONE_HEIGHT_M))
-            valid = math.isfinite(distance) and distance <= self._obstacle_max_range_m
+            valid = math.isfinite(distance) and distance <= self._range_max_m
             entries.append({
                 "bearing_rad": round(bearing, 4),
+                # 박스가 차지하는 방위 **구간의 폭**. 점이 아니라 부채꼴로 피하라고 낸다 —
+                # radius 를 지어내지 않고도 막힌 각도 범위를 그대로 전달할 수 있다.
+                "angular_span_rad": round(float(span), 4),
+                "range_m": round(distance, 3) if math.isfinite(distance) else None,
+                # 지면 가정 값. 실차에서 두 방식을 비교하려고 남긴다 — 3 m 밖에서는
+                # 이쪽이 무너지는 것을 이미 알고 있다.
+                "range_m_ground": round(float(ground), 3) if math.isfinite(ground) else None,
                 "px_height": round(float(height), 1),
                 "conf": round(float(conf), 3),
-                "range_m": round(distance, 3) if math.isfinite(distance) else None,
                 "range_valid": bool(valid),
             })
 
@@ -428,15 +465,16 @@ class DetectorNode(Node):
             out = ObstacleArray()
             out.header.stamp = header.stamp
             out.header.frame_id = "base_link"
-            for entry, (height, conf, box) in zip(entries, cones):
-                if not entry["range_valid"]:
+            for entry in entries:
+                distance = entry["range_m"]
+                if distance is None or distance > self._obstacle_max_range_m:
                     continue
-                point = self._ground_point((box[0] + box[2]) / 2.0, box[3])
-                if point is None:
-                    continue
+                # 각폭 기반 거리는 **방사 거리**라 방위로 그대로 분해된다.
+                # (지면 가정 값은 전방 거리여서 분해가 달라진다 — _ground_point 참고.)
+                bearing = entry["bearing_rad"]
                 obstacle = Obstacle()
-                obstacle.x = float(point[0] + self._camera_x_offset_m)
-                obstacle.y = float(point[1])
+                obstacle.x = float(distance * math.cos(bearing) + self._camera_x_offset_m)
+                obstacle.y = float(distance * math.sin(bearing))
                 obstacle.radius = float(self._obstacle_radius_m)
                 out.obstacles.append(obstacle)
             self._pub_obstacles.publish(out)
