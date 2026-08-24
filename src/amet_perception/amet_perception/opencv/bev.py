@@ -1198,15 +1198,30 @@ def render_color_bev_path(
     )
     # 왼쪽: 원본 컬러 BEV와 최종 노란 중앙 경로.
     # 가운데: 주행 가능 영역 이진 마스크.
-    # 오른쪽: 흰선 바깥 경계와 흰선 기반 세 중심 경로.
+    # 오른쪽: 흰색 이진 BEV와 흰선 기반 세 중심 경로.
     drivable_view = cv2.cvtColor(
         drivable_bev,
         cv2.COLOR_GRAY2BGR
     )
-    white_geometry_view = color_bev.copy()
 
-    white_boundaries = detect_white_boundaries(
+    white_mask = make_white_mask(
         hsv_roi
+    )
+    white_boundaries = detect_white_boundaries(
+        hsv_roi,
+        white_mask
+    )
+    white_bev = cv2.remap(
+        white_mask,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_NEAREST,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0
+    )
+    white_geometry_view = cv2.cvtColor(
+        white_bev,
+        cv2.COLOR_GRAY2BGR
     )
     draw_white_boundary_fits(
         color_bev,
@@ -1870,8 +1885,8 @@ def fit_white_boundary(points):
     return fitted_line, final_points
 
 
-def detect_white_boundaries(hsv_roi):
-    """Return fitted left/right white boundaries for debug visualization."""
+def make_white_mask(hsv_roi):
+    """Create the full-camera binary white mask used by fitting and GUI."""
 
     white_mask = make_roi_color_mask(
         hsv_roi,
@@ -1879,6 +1894,19 @@ def detect_white_boundaries(hsv_roi):
         WHITE_HIGH
     )
     white_mask[:WHITE_ROI_Y_START, :] = 0
+    return white_mask
+
+
+def detect_white_boundaries(
+    hsv_roi,
+    white_mask=None
+):
+    """Return fitted left/right white boundaries for debug visualization."""
+
+    if white_mask is None:
+        white_mask = make_white_mask(
+            hsv_roi
+        )
 
     boundaries = []
     for side, color in (
