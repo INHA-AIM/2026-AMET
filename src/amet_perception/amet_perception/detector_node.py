@@ -38,8 +38,8 @@ from sensor_msgs.msg import CompressedImage
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, Empty, String
 
-from amet_msgs.msg import PerceptionState
-from amet_perception import cpu_budget, traffic_light_color as tlc
+from amet_msgs.msg import Obstacle, ObstacleArray, PerceptionState
+from amet_perception import camera_obstacles, cpu_budget, traffic_light_color as tlc
 
 #: 학습 라벨의 클래스 순서 (classes.txt 와 같아야 한다).
 CLASS_CONE, CLASS_LIGHT = 0, 1
@@ -95,6 +95,25 @@ class DetectorNode(Node):
         self._green_flag = False
         self._publish_debug = bool(p("publish_debug_image", False).value)
         self._log_period = float(p("latency_log_period_sec", 5.0).value)
+
+        # Camera obstacle output is deliberately isolated from the LiDAR /obstacles
+        # topic and the shared PerceptionState contract.  It uses the same
+        # ObstacleArray geometry so a later selector/fusion adapter can consume
+        # either source without changing planning code.
+        self._publish_camera_obstacles = bool(p("publish_camera_obstacles", True).value)
+        self._camera_obstacle_topic = str(
+            p("camera_obstacle_topic", "/amet_detector/camera_obstacles").value)
+        self._camera_x_m = float(p("camera_x_m", 0.1076).value)
+        self._camera_y_m = float(p("camera_y_m", 0.0).value)
+        self._physical_cone_radius_m = float(p("physical_cone_radius_m", 0.09).value)
+        self._camera_obstacle_radius_m = float(p("camera_obstacle_radius_m", 0.17).value)
+        self._camera_obstacle_max_range_m = float(
+            p("camera_obstacle_max_range_m", 2.0).value)
+        self._camera_obstacle_filter = camera_obstacles.CameraObstacleFilter(
+            confirm_frames=int(p("camera_obstacle_confirm_frames", 2).value),
+            hold_frames=int(p("camera_obstacle_hold_frames", 1).value),
+            match_distance_m=float(p("camera_obstacle_match_distance_m", 0.35).value),
+        )
 
         if not self._model_path:
             raise SystemExit(
@@ -168,6 +187,12 @@ class DetectorNode(Node):
         self.create_subscription(Empty, "~/reset_green_flag", self._on_reset_green, 1)
         # 실차에서 임계를 다시 잡고 **검출 거리 상한을 보려면** 근거가 필요하다.
         self._pub_diag = self.create_publisher(String, "~/traffic_diag", 5)
+        self._pub_camera_obstacles = (
+            self.create_publisher(ObstacleArray, self._camera_obstacle_topic, 10)
+            if self._publish_camera_obstacles else None)
+        self._pub_camera_obstacle_diag = (
+            self.create_publisher(String, "~/camera_obstacle_diag", 5)
+            if self._publish_camera_obstacles else None)
         self._pub_debug = (self.create_publisher(CompressedImage, "~/debug/compressed", 2)
                            if self._publish_debug else None)
         self.create_subscription(CompressedImage, "/camera/image_raw/compressed",
@@ -273,6 +298,7 @@ class DetectorNode(Node):
 
         best_cone = None
         best_light = None
+        cone_boxes = []
         for cls, conf, box in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist(),
                                   result.boxes.xyxy.tolist()):
             height = box[3] - box[1]
@@ -281,6 +307,8 @@ class DetectorNode(Node):
                 continue
             if cls == CLASS_CONE and (best_cone is None or height > best_cone[0]):
                 best_cone = (height, conf, box)
+            if cls == CLASS_CONE:
+                cone_boxes.append((conf, box))
             elif cls == CLASS_LIGHT and (best_light is None or height > best_light[0]):
                 best_light = (height, conf, box)
 
@@ -292,6 +320,9 @@ class DetectorNode(Node):
             state.cone_range_m = float(ground if math.isfinite(ground)
                                        else self._range_from_height(height, CONE_HEIGHT_M))
             state.cone_confidence = float(conf)
+
+        if self._pub_camera_obstacles is not None:
+            self._publish_camera_obstacle_array(msg, cone_boxes)
 
         diag = {"visible": best_light is not None}
         if best_light is not None:
@@ -348,6 +379,65 @@ class DetectorNode(Node):
 
         if self._pub_debug is not None:
             self._publish_debug_image(frame, result, msg.header)
+
+    def _publish_camera_obstacle_array(self, image_msg, cone_boxes):
+        """Publish all trusted cones without touching the live LiDAR topic."""
+        candidates = []
+        rejected = {}
+        for confidence, box in cone_boxes:
+            obstacle, reason = camera_obstacles.project_cone_bbox(
+                box,
+                confidence,
+                fx=self._fx,
+                fy=self._fy,
+                cx=self._cx,
+                cy=self._cy,
+                camera_height_m=self._camera_height_m,
+                pitch_down_rad=self._pitch_down_rad,
+                camera_x_m=self._camera_x_m,
+                camera_y_m=self._camera_y_m,
+                physical_cone_radius_m=self._physical_cone_radius_m,
+                obstacle_radius_m=self._camera_obstacle_radius_m,
+                min_box_height_px=self._min_box_px[CLASS_CONE],
+                max_center_range_m=self._camera_obstacle_max_range_m,
+            )
+            if obstacle is None:
+                rejected[reason] = rejected.get(reason, 0) + 1
+            else:
+                candidates.append(obstacle)
+
+        published = self._camera_obstacle_filter.update(candidates)
+        output = ObstacleArray()
+        output.header.stamp = image_msg.header.stamp
+        output.header.frame_id = "base_link"
+        for item in published:
+            obstacle = Obstacle()
+            obstacle.x = float(item.x)
+            obstacle.y = float(item.y)
+            obstacle.radius = float(item.radius)
+            output.obstacles.append(obstacle)
+        self._pub_camera_obstacles.publish(output)
+
+        detail = {
+            "source": "camera_v15",
+            "frame_id": "base_link",
+            "output_range_limit_m": self._camera_obstacle_max_range_m,
+            "raw_cones": len(cone_boxes),
+            "accepted_candidates": len(candidates),
+            "rejected": rejected,
+            "obstacles": [
+                {
+                    "x": round(item.x, 3),
+                    "y": round(item.y, 3),
+                    "range_m": round(item.range_m, 3),
+                    "bearing_rad": round(item.bearing_rad, 4),
+                    "confidence": round(item.confidence, 3),
+                    "held": item.missed_frames > 0,
+                }
+                for item in published
+            ],
+        }
+        self._pub_camera_obstacle_diag.publish(String(data=json.dumps(detail)))
 
     def _on_reset_green(self, _msg):
         """출발 래치를 푼다. 주행 사이에 검출기를 재시작하지 않을 때 쓴다."""

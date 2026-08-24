@@ -30,24 +30,40 @@ def _launch_nodes(context):
         LaunchConfiguration("mock_stop_after_sec"), value_type=float
     )
 
-    camera_node = Node(
-        package="amet_perception",
-        executable="bev_node",
-        name="amet_bev_sim_capture",
-        output="screen",
-        parameters=[str(config)],
-    )
-    if profile == "mock":
-        camera_node = Node(
-            package="amet_bringup",
-            executable="amet_mock_sensors",
-            name="amet_mock_sensors",
+    camera_nodes = [
+        Node(
+            package="amet_perception",
+            executable="bev_node",
+            name="amet_bev_sim_capture",
             output="screen",
-            parameters=[str(config), {"stop_after_sec": mock_stop_after}],
+            parameters=[str(config)],
         )
+    ]
+    if profile == "mock":
+        # mock 은 센서를 흉내 내는 것이지 인지를 대신하는 게 아니다. 두 노드를 **함께**
+        # 띄운다 — mock_sensors 가 카메라/스캔/odom/lane 을 내고, perception_node 가
+        # 그걸 받아 `/amet/perception/state` 를 낸다.
+        # 한때 교체로 바뀌면서 state 를 낼 노드가 사라져 mock_e2e 가 깨졌다
+        # (2026-08-25: e2e_probe 가 `state=False` 로 잡았다).
+        camera_nodes = [
+            Node(
+                package="amet_bringup",
+                executable="amet_mock_sensors",
+                name="amet_mock_sensors",
+                output="screen",
+                parameters=[str(config), {"stop_after_sec": mock_stop_after}],
+            ),
+            Node(
+                package="amet_perception",
+                executable="perception_node",
+                name="amet_perception",
+                output="screen",
+                parameters=[str(config)],
+            ),
+        ]
 
     return [
-        camera_node,
+        *camera_nodes,
         Node(
             package="amet_lidar_perception",
             executable="lidar_obstacle_node",

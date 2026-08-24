@@ -52,3 +52,18 @@ amet_detector:
     # 자동값보다 적게 주고 싶을 수 있다. 그때만 숫자를 넣는다.
     # 가용 코어보다 많으면 스핀 대기로 15 배까지 느려진다(s2-runbook 6.6).
     ncnn_threads: 0
+
+    # 카메라 장애물 shadow 출력. 기존 LiDAR /obstacles 에는 연결하지 않는다.
+    # 판단제어와 같은 base_link (+x 전방, +y 좌측) ObstacleArray 형식이다.
+    publish_camera_obstacles: true
+    camera_obstacle_topic: /amet_detector/camera_obstacles
+    camera_x_m: 0.1076
+    camera_y_m: 0.0
+    physical_cone_radius_m: 0.09
+    camera_obstacle_radius_m: 0.17
+    # bag 검증상 1.5 m 안이 제어 신뢰 구간이고 2 m까지는 조기 정보로만 쓴다.
+    camera_obstacle_max_range_m: 2.0
+    # 새 물체는 2프레임 확인해 1프레임 FP를 억제하고, 누락은 1프레임만 유지한다.
+    camera_obstacle_confirm_frames: 2
+    camera_obstacle_hold_frames: 1
+    camera_obstacle_match_distance_m: 0.35
