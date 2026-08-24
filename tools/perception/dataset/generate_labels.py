@@ -504,13 +504,19 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
             if bbox is None:
                 continue
 
-            # 신호등만 보이는 픽셀로 다듬는다. 투영 잔차와 기하 모델의 한계를 동시에
+            # 보이는 픽셀로 박스를 다듬는다. 투영 잔차와 기하 모델의 한계를 동시에
             # 흡수한다(label_refine 모듈 주석에 실험 근거). 실패하면 투영 박스를 쓴다.
-            if refine_lights and class_id == 1:
+            #
+            # 먼 물체일수록 효과가 크다 — 투영 잔차 3 px 는 60 px 박스에서 5% 지만
+            # 14 px 박스에서는 21% 다. 콘 12~16 px 에서 IoU 0.119 -> 0.708.
+            mask_fn = label_refine.MASKS.get(class_name)
+            if refine_lights and mask_fn is not None:
                 if frame_hsv is None:
                     frame_hsv = cv2.cvtColor(decoded, cv2.COLOR_BGR2HSV)
-                refined, why = label_refine.refine_bbox(decoded, bbox, hsv=frame_hsv)
-                refine_stats[why] = refine_stats.get(why, 0) + 1
+                refined, why = label_refine.refine_bbox(decoded, bbox, hsv=frame_hsv,
+                                                        mask_fn=mask_fn)
+                key = f"{class_name}:{why}"
+                refine_stats[key] = refine_stats.get(key, 0) + 1
                 if refined is not None:
                     bbox = refined
             bbox = cp.clip_bbox_to_image(bbox, image_width=width, image_height=height)
@@ -539,11 +545,16 @@ def generate(bag_path, output_dir, max_gap_ms, pan_warn_tolerance_rad, pose_lag_
     for name, count in class_counts.items():
         print(f"  {name}: {count}개 박스")
     if refine_stats:
-        total = sum(refine_stats.values())
-        ok = refine_stats.get("ok", 0)
-        detail = ", ".join(f"{k} {v}" for k, v in sorted(refine_stats.items()) if k != "ok")
-        print(f"  신호등 박스 색 정제: {ok}/{total} ({ok / total:.1%})"
-              + (f"   실패 {detail}" if detail else ""))
+        for cls in ("cone", "traffic_light"):
+            items = {k.split(":", 1)[1]: v for k, v in refine_stats.items()
+                     if k.startswith(cls + ":")}
+            total = sum(items.values())
+            if not total:
+                continue
+            ok = items.pop("ok", 0)
+            detail = ", ".join(f"{k} {v}" for k, v in sorted(items.items()))
+            print(f"  {cls} 색 정제: {ok}/{total} ({ok / total:.1%})"
+                  + (f"   실패 {detail}" if detail else ""))
     print(f"\n저장 위치: {output_dir}")
 
     scenario, environment = session_context(bag_path)
@@ -573,7 +584,7 @@ def main():
     parser.add_argument("--output", help="출력 디렉터리 (기본: bag 상위 디렉터리/dataset)")
     parser.add_argument(
         "--no-refine-lights", action="store_true",
-        help="신호등 박스를 보이는 픽셀로 다듬지 않는다(투영 박스 그대로). 비교용",
+        help="박스를 보이는 픽셀로 다듬지 않는다(투영 박스 그대로). 비교용",
     )
     parser.add_argument(
         "--time-source", choices=("header", "bag"), default="header",
