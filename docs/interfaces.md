@@ -66,11 +66,32 @@ BEV path.
 | `/amet_detector/traffic_diag` | `std_msgs/String` (JSON) | Diagnostic only. Box height, estimated range, lit-pixel count, per-colour ratios, and the reason a state is `UNKNOWN`. Used to retune thresholds on the vehicle. |
 | `/amet_detector/latency` | `std_msgs/String` (JSON) | Diagnostic only. `processed_fps` is the trustworthy figure; `dropped_in_callback` under-reports because `sensor_data` QoS discards inside the middleware. |
 | `/amet_detector/debug/compressed` | `sensor_msgs/CompressedImage` | Diagnostic only. Draws **every** detection with size and range so the usable range can be read off the image. |
+| `/amet_detector/obstacles` | `amet_msgs/ObstacleArray` | **Camera cones as obstacles**, `base_link`, nearest first. Same type the LiDAR node publishes on `/obstacles`, so planning can switch sources by changing its `obstacle_topic` parameter — no code change. Only cones within `obstacle_max_range_m` (3 m) appear; beyond that the position is not trustworthy, so it is omitted rather than sent with a wide radius. |
+| `/amet_detector/cone_bearings` | `std_msgs/String` (JSON) | **For fusion.** Every cone with bearing, box height, confidence, range and a `range_valid` flag — **no distance cut**. Bearing stays accurate to about 6 m (0.4 deg at 3–6 m) while range collapses past 3 m, so this is what labels a LiDAR cluster "cone" at a distance the obstacle topic cannot cover. |
 
-#### `cone_range_m` is only trustworthy within 3 m
+#### Two sources of cone obstacles, deliberately
+
+`/obstacles` (LiDAR) and `/amet_detector/obstacles` (camera) carry the same type
+and the same frame. This is redundancy, not duplication: which one behaves
+better on the real vehicle is not known yet, and planning can swap between them
+with a launch argument. They are **not** merged automatically — nothing
+subscribes to the camera topic by default.
+
+The two are good at different things. LiDAR measures range directly and reaches
+5 m. The camera knows *what* an object is, and its bearing stays accurate to
+about 6 m, but its range comes from the ground-plane assumption and collapses
+past 3 m. A fusion node that labels LiDAR clusters using
+`/amet_detector/cone_bearings` is the obvious next step; it is deliberately left
+until real-vehicle data exists, because its association thresholds cannot be set
+from simulation.
+
+#### `cone_range_m` is a forward distance, not a radial one
 
 The range comes from the ground-plane assumption (the box bottom touches the
-ground), not from a depth sensor. That assumption degrades with distance: the
+ground), not from a depth sensor. It is measured **along the vehicle x axis**:
+recovering a position as `x = range * cos(bearing)` shortens x by 16 % at a
+bearing of 33 deg. Use `amet_perception.cone_geometry.ground_point`, which
+intersects the full ray with the ground and returns `(x, y)` directly. That assumption degrades with distance: the
 error is ~0.13 m at 1.5 m and grows to **tens of metres beyond 5 m**, because a
 single pixel of bottom-edge error maps to metres near the horizon. It is a
 structural limit of the method, not a model defect — a better detector does not

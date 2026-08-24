@@ -51,3 +51,18 @@ amet_detector:
     # 자동값보다 적게 주고 싶을 수 있다. 그때만 숫자를 넣는다.
     # 가용 코어보다 많으면 스핀 대기로 15 배까지 느려진다(s2-runbook 6.6).
     ncnn_threads: 0
+
+    # ── 콘 부가 출력 ─────────────────────────────────────────
+    # LiDAR 의 `/obstacles` 와 **이름이 겹치지 않게** 노드 이름 아래로 낸다:
+    #   /amet_detector/obstacles       amet_msgs/ObstacleArray  (판제가 이미 쓰는 타입)
+    #   /amet_detector/cone_bearings   std_msgs/String (JSON)   (융합용)
+    # 판제는 obstacle_topic 파라미터만 바꾸면 LiDAR 와 갈아 끼울 수 있다.
+    publish_obstacles: true
+    publish_cone_bearings: true
+    # 카메라 원점은 base_link 보다 앞에 있다. 빼먹으면 장애물이 가깝게 보고된다.
+    camera_x_offset_m: 0.1076
+    # 좌표를 믿을 수 있는 구간까지만 ObstacleArray 에 넣는다 (s2-runbook 12.4).
+    obstacle_max_range_m: 3.0
+    # 콘 반폭 0.09 + 여유. LiDAR 노드의 obstacle_radius 0.17 과 같은 뜻.
+    # **실차에서 LiDAR 장애물과 대조해 다시 잡는다.**
+    obstacle_radius_m: 0.15
