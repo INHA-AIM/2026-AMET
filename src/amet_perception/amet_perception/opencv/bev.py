@@ -1588,17 +1588,20 @@ def process_white_lanes(
 
 
 def add_filtered_white_to_drivable(drivable_bev, filtered_white_bev):
-    """Include only road-contact-validated white pixels as drivable cells."""
+    """Merge validated white pixels, then stabilize the final road mask."""
 
     # filtered_white_bev는 이미 차량 연결 도로와 접촉한 성분만 남아 있다.
     # 원본 흰 마스크를 합치지 않아 잔디·벽의 고립된 흰 영역이 주행 가능
     # 격자로 다시 들어오는 것을 막는다.
-    # drivable_bev는 이미 작은 내부 구멍 후처리를 통과했다. OR 결합은
-    # 구멍을 새로 만들지 않으므로 비싼 연결요소 검사를 반복하지 않는다.
-    return cv2.bitwise_or(
+    combined = cv2.bitwise_or(
         drivable_bev,
         filtered_white_bev
     )
+
+    # 흰 경계를 합치기 전에는 바깥 검은 영역과 연결되어 있던 틈이,
+    # 합친 뒤 작은 내부 구멍으로 바뀔 수 있다. 최종 결합 마스크에서
+    # 다시 좁은 균열을 닫고 작은 내부 구멍만 채운다.
+    return stabilize_drivable_bev(combined)
 
 
 def white_path_pixels(path_result):
