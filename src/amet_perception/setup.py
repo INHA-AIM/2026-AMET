@@ -16,7 +16,7 @@ setup(
     maintainer_email="team@example.com",
     description="Replaceable perception pipeline and safe placeholder node.",
     license="Proprietary",
-    tests_require=["pytest"],
+    extras_require={"test": ["pytest"]},
     entry_points={
         "console_scripts": [
             "perception_node = amet_perception.perception_node:main",

@@ -10,6 +10,7 @@ x-amet-common: &amet-common
   working_dir: /workspace
   environment:
     ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+    YOLO_CONFIG_DIR: ${YOLO_CONFIG_DIR:-/tmp}
 
 services:
   dev:
@@ -28,6 +29,9 @@ services:
   ml:
     <<: *amet-common
     profiles: [ml]
+    volumes:
+      - .:/workspace
+      - ../runs:/runs:ro
     build:
       context: .
       dockerfile: docker/Dockerfile.ml

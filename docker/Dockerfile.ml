@@ -30,6 +30,8 @@ RUN python3 -m venv --system-site-packages /opt/amet-ml \
 COPY docker/requirements-ml.txt /tmp/requirements-ml.txt
 RUN /opt/amet-ml/bin/pip install --no-cache-dir -r /tmp/requirements-ml.txt \
     && /opt/amet-ml/bin/pip install --no-cache-dir "${ONNXRUNTIME_PACKAGE}>=1.20,<2"
+# torch requires a recent setuptools, while colcon-core still requires <80.
+RUN /opt/amet-ml/bin/pip install --no-cache-dir "setuptools>=77,<80"
 
 RUN existing_user="$(getent passwd "${USER_UID}" | cut -d: -f1)"; \
     if [ -n "${existing_user}" ]; then \
@@ -49,7 +51,8 @@ RUN existing_user="$(getent passwd "${USER_UID}" | cut -d: -f1)"; \
     && chmod 0440 /etc/sudoers.d/ros
 
 COPY docker/entrypoint.sh /usr/local/bin/amet-entrypoint
-RUN chmod +x /usr/local/bin/amet-entrypoint
+COPY docker/colcon-ml /usr/local/bin/colcon
+RUN chmod +x /usr/local/bin/amet-entrypoint /usr/local/bin/colcon
 
 ENV PATH="/opt/amet-ml/bin:${PATH}"
 USER ros

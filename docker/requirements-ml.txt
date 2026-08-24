@@ -1,2 +1,7 @@
-# Keep model-specific frameworks out of the core image.
+# Keep model-specific frameworks out of the core image and pin the shadow
+# perception runtime in the opt-in ML image.
+--extra-index-url https://download.pytorch.org/whl/cpu
 numpy>=1.26,<3
+torch==2.13.0+cpu
+ultralytics==8.4.126
+ncnn==1.0.20260526

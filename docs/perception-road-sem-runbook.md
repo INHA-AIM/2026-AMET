@@ -1,18 +1,19 @@
 # Binary Road Sem 자동라벨·학습·런타임 runbook
 
-## 현재 상태 (2026-08-24)
+## 현재 상태 (2026-08-25)
 
-코드와 독립 shadow launch, 자동 라벨, binary 학습과 NCNN export까지 완료했다. 현재 후보는
-워크스페이스의 `../runs/semantic/road_binary_v2/`에 있다. 다만 채택 평가 gate가 아직 전부
-통과하지 않았으므로 **등록·배포된 road 모델은 없다**. 따라서 공통 `amet.launch.py`와 기존
-`/amet/perception/planning_lane` 발행자는 바뀌지 않았다. 모델 파일을 임의로 넣거나 semantic
-노드를 활성 topic으로 띄우지 않는다.
+`road_binary_v2`와 `road_binary_v3` 학습·NCNN export를 마쳤고, 동일 holdout과 13개 bag
+세션 비교에서 **v3를 시뮬 shadow 후보로 선택했다**. 다만 connected/empty 정적 gate가 아직
+남아 있어 정식 배포 모델로 등록하지 않았다. 따라서 공통 `amet.launch.py`와 기존
+`/amet/perception/planning_lane` 발행자는 바뀌지 않았다. 상세 결과와 독립 실행 명령은
+[`perception-road-v3-sim-validation.md`](perception-road-v3-sim-validation.md)를 따른다.
 
 재생성 가능한 실행 산출물은 팀 레포 밖의 워크스페이스 `runs/`에 둔다.
 
 ```text
 ../runs/semantic/
-├── road_binary_v2/        # 100 epoch 후보, PT/NCNN와 평가 결과
+├── road_binary_v2/        # 비교 기준
+├── road_binary_v3/        # 시뮬 shadow 후보, PT/NCNN와 평가·bag 결과
 └── road_binary_v2_smoke/  # 1 epoch 학습 파이프라인 확인용
 ```
 
@@ -204,8 +205,7 @@ source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install --packages-up-to amet_perception amet_bringup
 source install/setup.bash
 
-ros2 launch amet_bringup road_sem.launch.py profile:=sim \
-  model_path:="$PWD/../runs/semantic/road_binary_v2/weights/best_ncnn_model"
+ros2 launch amet_bringup road_sem_v3_validation.launch.py
 ```
 
 shadow 검증과 모든 gate 통과 후 등록한 모델 경로는
@@ -214,9 +214,9 @@ shadow 검증과 모든 gate 통과 후 등록한 모델 경로는
 관찰할 topic:
 
 ```bash
-ros2 topic hz /amet/perception/planning_lane_sem
-ros2 topic echo /amet_road_sem/latency
-ros2 topic echo /amet_road_sem/diagnostics
+ros2 topic hz /amet_road_sem_v3_validation/debug/compressed
+ros2 topic echo /amet_road_sem_v3_validation/latency
+ros2 topic echo /amet_road_sem_v3_validation/diagnostics
 ```
 
 Sem이 비었거나 차량 하단과 연결되지 않거나 x=0.2~0.6 m의 road 폭 중앙값이

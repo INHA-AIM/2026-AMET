@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import suppress
 
 import cv2
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
@@ -37,7 +39,10 @@ class RoadSemNode(Node):
         self._input_height = int(parameter("input_height", 192).value)
         self._input_width = int(parameter("input_width", 320).value)
         self._fallback_enabled = bool(parameter("cv_fallback_enabled", True).value)
-        self._publish_debug = bool(parameter("publish_debug_image", False).value)
+        self._publish_debug_enabled = bool(parameter("publish_debug_image", False).value)
+        self._publish_planning_output = bool(
+            parameter("publish_planning_output", True).value
+        )
         self._log_period = float(parameter("latency_log_period_sec", 5.0).value)
         self._min_width = float(parameter("min_road_width_m", 0.4).value)
         self._max_width = float(parameter("max_road_width_m", 1.1).value)
@@ -74,14 +79,18 @@ class RoadSemNode(Node):
         # Reuse the established map instead of maintaining a second calibration.
         self._map_x, self._map_y = lane_cv.build_metric_bev_map()
         self._centerline = lane_cv.YellowCenterlineDetector()
-        self._publisher = self.create_publisher(
-            lane_cv.PlanningLaneResult, self._output_topic, lane_cv.PLANNING_QOS
+        self._publisher = (
+            self.create_publisher(
+                lane_cv.PlanningLaneResult, self._output_topic, lane_cv.PLANNING_QOS
+            )
+            if self._publish_planning_output
+            else None
         )
         self._diagnostics = self.create_publisher(String, "~/diagnostics", 5)
         self._latency = self.create_publisher(String, "~/latency", 5)
         self._debug = (
             self.create_publisher(CompressedImage, "~/debug/compressed", 2)
-            if self._publish_debug
+            if self._publish_debug_enabled
             else None
         )
         self.create_subscription(
@@ -90,12 +99,14 @@ class RoadSemNode(Node):
         self._busy = False
         self._frame_sequence = 0
         self._received = self._dropped = self._processed = self._fallbacks = 0
+        self._invalid_semantic = 0
         self._times: list[tuple[float, float, float, float]] = []
         self._publish_gaps_ms: list[float] = []
         self._last_publish_time: float | None = None
         self._last_report = time.monotonic()
         self.get_logger().info(
-            f"shadow road Sem ready: {self._camera_topic} -> {self._output_topic}; "
+            f"road Sem ready: {self._camera_topic} -> "
+            f"{self._output_topic if self._publisher is not None else 'visualization-only'}; "
             f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, threads={threads}"
         )
 
@@ -176,16 +187,23 @@ class RoadSemNode(Node):
         inference_done = time.perf_counter()
 
         if not valid:
-            if not self._fallback_enabled:
+            self._invalid_semantic += 1
+            if self._fallback_enabled:
+                source = "cv_fallback"
+                self._fallbacks += 1
+                road_mask = lane_cv.make_connected_drivable_mask(frame, yellow)
+                drivable_bev = mask_to_bev(road_mask, self._map_x, self._map_y)
+            elif self._publisher is not None:
                 raise RuntimeError(f"invalid semantic road mask without fallback: {reason}")
-            source = "cv_fallback"
-            self._fallbacks += 1
-            road_mask = lane_cv.make_connected_drivable_mask(frame, yellow)
-            drivable_bev = mask_to_bev(road_mask, self._map_x, self._map_y)
+            else:
+                # Validation mode must show the raw failed prediction instead of
+                # silently replacing it with the CV fallback.
+                source = "semantic_invalid"
 
-        drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
-        planning_message = lane_cv.make_planning_lane_message(lane_result, drivable_data)
-        self._publisher.publish(planning_message)
+        if self._publisher is not None:
+            drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
+            planning_message = lane_cv.make_planning_lane_message(lane_result, drivable_data)
+            self._publisher.publish(planning_message)
         finished = time.perf_counter()
         if self._last_publish_time is not None:
             self._publish_gaps_ms.append((finished - self._last_publish_time) * 1e3)
@@ -252,6 +270,9 @@ class RoadSemNode(Node):
             "total_ms_median": round(float(np.median(values[:, 3])), 2),
             "total_ms_p95": round(float(np.percentile(values[:, 3], 95)), 2),
             "fallback_rate": round(self._fallbacks / max(self._processed, 1), 3),
+            "semantic_invalid_rate": round(
+                self._invalid_semantic / max(self._processed, 1), 3
+            ),
             "dropped_callbacks": self._dropped,
             "ncnn_threads": self._ncnn_threads,
         }
@@ -269,6 +290,7 @@ class RoadSemNode(Node):
         self._times.clear()
         self._publish_gaps_ms.clear()
         self._received = self._processed = self._dropped = self._fallbacks = 0
+        self._invalid_semantic = 0
         self._last_report = now
 
 
@@ -277,11 +299,12 @@ def main(args=None) -> None:
     node = RoadSemNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+        with suppress(KeyboardInterrupt):
+            node.destroy_node()
+            rclpy.try_shutdown()
 
 
 if __name__ == "__main__":
