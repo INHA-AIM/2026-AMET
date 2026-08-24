@@ -22,8 +22,11 @@ mkdir -p data/sessions            # 실차 bag 을 여기 남긴다
 
 ```bash
 ros2 run amet_perception camera_pose_hold --ros-args --params-file config/system.yaml &
-./tools/perception/data_collection/record_session.sh   # TAG=vehicle_day1
+TAG=vehicle_day1 ./tools/perception/vehicle_logging/record_vehicle_session.sh
 ```
+
+(시뮬 전용 `record_session.sh` 는 정답 pose 를 내는 `sim_truth_publisher` 를 필수로 요구해
+실차에서 바로 실패한다 — `record_vehicle_session.sh` 는 그 요구 없이 공식 입력 토픽만 담는다.)
 
 콘 배치와 신호등이 보이는 상태로 **천천히 한 바퀴**. 출발선에서 **30 초 정지**(신호등 색 확인용).
 
