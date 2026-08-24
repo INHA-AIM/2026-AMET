@@ -41,6 +41,10 @@ public:
     global_frame_id_ = declare_parameter<std::string>("global_frame_id", "map");
     global_path_horizon_m_ = declare_parameter<float64>("global_path_horizon_m", 2.0);
     maximum_route_distance_m_ = declare_parameter<float64>("maximum_route_distance_m", 1.0);
+    corner_curvature_threshold_per_m_ = declare_parameter<float64>(
+      "corner_curvature_threshold_per_m", 1.0);
+    corner_min_heading_change_rad_ = declare_parameter<float64>(
+      "corner_min_heading_change_rad", 0.10);
     const auto route_file = declare_parameter<std::string>("route_file", "");
 
     const int candidate_count = declare_parameter<int>("candidate_path_count", 11);
@@ -56,20 +60,20 @@ public:
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
-    control_parameters_.cruise_speed_mps = declare_parameter<float64>("cruise_speed_mps", 0.10);
-    control_parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.06);
+    control_parameters_.cruise_speed_mps = declare_parameter<float64>("cruise_speed_mps", 0.50);
+    control_parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.25);
     control_parameters_.corner_slow_distance_m = declare_parameter<float64>("corner_slow_distance_m", 0.65);
     control_parameters_.lookahead_min_m = declare_parameter<float64>("lookahead_min_m", 0.12);
     control_parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 0.40);
     control_parameters_.lookahead_speed_gain_sec = declare_parameter<float64>("lookahead_speed_gain_sec", 1.0);
-    control_parameters_.corner_lookahead_m = declare_parameter<float64>("corner_lookahead_m", 0.06);
+    control_parameters_.corner_lookahead_m = declare_parameter<float64>("corner_lookahead_m", 0.30);
     control_parameters_.minimum_confidence = declare_parameter<float64>("minimum_confidence", 0.50);
     control_parameters_.stanley_gain_low_speed = declare_parameter<float64>("stanley_gain_low_speed", 1.4);
     control_parameters_.stanley_gain_high_speed = declare_parameter<float64>("stanley_gain_high_speed", 0.1);
     control_parameters_.gain_speed_min_mps = declare_parameter<float64>("gain_speed_min_mps", 0.0);
     control_parameters_.gain_speed_max_mps = declare_parameter<float64>("gain_speed_max_mps", 1.0);
     control_parameters_.stanley_softening_mps = declare_parameter<float64>("stanley_softening_mps", 0.3);
-    control_parameters_.maximum_speed_mps = declare_parameter<float64>("maximum_speed_mps", 0.30);
+    control_parameters_.maximum_speed_mps = declare_parameter<float64>("maximum_speed_mps", 0.50);
     control_parameters_.maximum_steering_angle_rad = declare_parameter<float64>("maximum_steering_angle_rad", 0.3490658504);
     control_parameters_.maximum_steering_rate_rps = declare_parameter<float64>("maximum_steering_rate_rps", 10.471975512);
     control_parameters_.maximum_yaw_rate_rps = declare_parameter<float64>("maximum_yaw_rate_rps", 0.80);
@@ -93,6 +97,14 @@ public:
     }
     if (!IsFinite(maximum_route_distance_m_) || maximum_route_distance_m_ <= 0.0) {
       throw std::invalid_argument("maximum_route_distance_m must be positive");
+    }
+    if (!IsFinite(corner_curvature_threshold_per_m_) ||
+      corner_curvature_threshold_per_m_ <= 0.0)
+    {
+      throw std::invalid_argument("corner_curvature_threshold_per_m must be positive");
+    }
+    if (!IsFinite(corner_min_heading_change_rad_) || corner_min_heading_change_rad_ < 0.0) {
+      throw std::invalid_argument("corner_min_heading_change_rad must be non-negative");
     }
     map_route_ = LoadRouteWaypoints(route_file);
 
@@ -167,8 +179,10 @@ private:
     state_.reference_lane.confidence = 1.0;
     state_.reference_lane.frame_sequence = ++global_frame_sequence_;
     state_.reference_lane.heading_rad = global_path.heading_rad;
-    state_.reference_lane.has_corner = false;
-    state_.reference_lane.distance_to_corner_m = 0.0;
+    const PathCorner corner = DetectUpcomingCorner(
+      global_path.path, corner_curvature_threshold_per_m_, corner_min_heading_change_rad_);
+    state_.reference_lane.has_corner = corner.detected;
+    state_.reference_lane.distance_to_corner_m = corner.detected ? corner.distance_m : 0.0;
     state_.reference_lane.drivable_grid = DrivableGrid{};
     state_.reference_lane.path = global_path.path;
     latest_route_segment_index_ = global_path.route_segment_index;
@@ -322,6 +336,8 @@ private:
   float64 pose_timeout_sec_{0.5};
   float64 global_path_horizon_m_{2.0};
   float64 maximum_route_distance_m_{1.0};
+  float64 corner_curvature_threshold_per_m_{1.0};
+  float64 corner_min_heading_change_rad_{0.10};
   std::string global_frame_id_{"map"};
   std::vector<Point2D> map_route_;
   bool publish_planning_debug_{true};

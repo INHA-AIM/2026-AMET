@@ -88,7 +88,9 @@ amet_planning_control:
     lookahead_min_m: 0.12
     lookahead_max_m: 0.40
     lookahead_speed_gain_sec: 1.0
-    corner_lookahead_m: 0.06
+    corner_lookahead_m: 0.30
+    corner_curvature_threshold_per_m: 1.0
+    corner_min_heading_change_rad: 0.10
     stanley_gain_low_speed: 1.4
     stanley_gain_high_speed: 0.1
     gain_speed_min_mps: 0.0
@@ -96,11 +98,11 @@ amet_planning_control:
     stanley_softening_mps: 0.3
 
     # 속도 및 차량 한계
-    cruise_speed_mps: 0.10
-    corner_speed_mps: 0.06
+    cruise_speed_mps: 0.50
+    corner_speed_mps: 0.25
     corner_slow_distance_m: 0.65
     minimum_confidence: 0.0
-    maximum_speed_mps: 0.30
+    maximum_speed_mps: 0.50
     maximum_steering_angle_rad: 0.3490658504
     maximum_steering_rate_rps: 10.471975512
     maximum_yaw_rate_rps: 0.80

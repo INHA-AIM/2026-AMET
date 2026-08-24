@@ -284,6 +284,50 @@ GlobalPathResult BuildVehicleFrameGlobalPath(
   return result;
 }
 
+PathCorner DetectUpcomingCorner(
+  const std::vector<Point2D> & path,
+  float64 curvature_threshold_per_m,
+  float64 minimum_heading_change_rad)
+{
+  PathCorner result;
+  if (path.size() < 3U || !IsFinite(curvature_threshold_per_m) ||
+    curvature_threshold_per_m <= 0.0 || !IsFinite(minimum_heading_change_rad) ||
+    minimum_heading_change_rad < 0.0)
+  {
+    return result;
+  }
+
+  float64 distance_to_vertex = 0.0;
+  for (std::size_t index = 1U; index + 1U < path.size(); ++index) {
+    const float64 first_dx = path[index].x - path[index - 1U].x;
+    const float64 first_dy = path[index].y - path[index - 1U].y;
+    const float64 second_dx = path[index + 1U].x - path[index].x;
+    const float64 second_dy = path[index + 1U].y - path[index].y;
+    const float64 first_length = Normalize2D(first_dx, first_dy);
+    const float64 second_length = Normalize2D(second_dx, second_dy);
+    distance_to_vertex += first_length;
+    if (first_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED) ||
+      second_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED))
+    {
+      continue;
+    }
+
+    const float64 heading_change = std::abs(std::atan2(
+      first_dx * second_dy - first_dy * second_dx,
+      first_dx * second_dx + first_dy * second_dy));
+    const float64 curvature = heading_change / (0.5 * (first_length + second_length));
+    if (heading_change >= minimum_heading_change_rad &&
+      curvature >= curvature_threshold_per_m)
+    {
+      result.detected = true;
+      result.distance_m = distance_to_vertex;
+      result.curvature_per_m = curvature;
+      return result;
+    }
+  }
+  return result;
+}
+
 PathProjection FindClosestPathProjection(
   const std::vector<Point2D> & path, float64 control_point_x)
 {

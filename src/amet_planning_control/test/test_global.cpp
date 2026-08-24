@@ -116,3 +116,21 @@ TEST(GlobalCalculation, RotatesMapRouteAndWrapsAcrossClosedEnd)
   EXPECT_NEAR(result.path.back().x, 0.2, 1.0e-12);
   EXPECT_NEAR(result.path.back().y, 0.3, 1.0e-12);
 }
+
+TEST(GlobalCalculation, DetectsUpcomingCornerAndReturnsPathDistance)
+{
+  const std::vector<Point2D> path{{0.0, 0.0}, {0.5, 0.0}, {0.5, 0.5}};
+  const auto corner = DetectUpcomingCorner(path, 1.0, 0.10);
+
+  ASSERT_TRUE(corner.detected);
+  EXPECT_NEAR(corner.distance_m, 0.5, 1.0e-12);
+  EXPECT_GT(corner.curvature_per_m, 1.0);
+}
+
+TEST(GlobalCalculation, KeepsStraightPathOutOfCornerMode)
+{
+  const std::vector<Point2D> path{{0.0, 0.0}, {0.5, 0.0}, {1.0, 0.0}};
+  const auto corner = DetectUpcomingCorner(path, 1.0, 0.10);
+
+  EXPECT_FALSE(corner.detected);
+}
