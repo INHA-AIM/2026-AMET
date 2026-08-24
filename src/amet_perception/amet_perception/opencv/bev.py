@@ -29,6 +29,7 @@ from std_msgs.msg import Float64
 CAMERA_TOPIC = "/camera/image_raw/compressed"
 CAMERA_TILT_TOPIC = "/camera/tilt"
 CAMERA_TILT_COMMAND_DEG = -15.0
+CAMERA_TILT_COMMAND_PERIOD_SEC = 5.0
 CAMERA_SETTLE_SEC = 0.5
 CAMERA_CAPTURE_TIMEOUT_SEC = 15.0
 
@@ -2405,7 +2406,7 @@ def append_segment(
 # ============================================================
 
 class SimulatorCameraCapture(Node):
-    """Set the PhysiCar camera tilt once and keep the latest JPEG frame."""
+    """Keep the PhysiCar camera tilted and retain the latest JPEG frame."""
 
     def __init__(self, node_name="amet_bev_sim_capture"):
         super().__init__(
@@ -2434,18 +2435,32 @@ class SimulatorCameraCapture(Node):
             )
         )
 
-        self.tilt_timer = (
+        # 최초 명령은 ROS discovery가 끝나는 즉시 보내고, 이후에는
+        # 시뮬레이터의 피치 초기화를 막기 위해 낮은 주기로 재발행한다.
+        self.initial_tilt_timer = (
             self.create_timer(
                 0.1,
-                self.publish_tilt_once
+                self.publish_initial_tilt
+            )
+        )
+        self.tilt_timer = (
+            self.create_timer(
+                CAMERA_TILT_COMMAND_PERIOD_SEC,
+                self.publish_tilt
             )
         )
 
-    def publish_tilt_once(self):
+    def publish_initial_tilt(self):
 
         if self.tilt_sent:
+            self.initial_tilt_timer.cancel()
             return
 
+        self.publish_tilt()
+        if self.tilt_sent:
+            self.initial_tilt_timer.cancel()
+
+    def publish_tilt(self):
         # 생성자에서 바로 발행하면 ROS discovery 전에 유실될 수 있다.
         if (
             self.tilt_publisher
@@ -2463,17 +2478,22 @@ class SimulatorCameraCapture(Node):
             command
         )
 
+        # 최초 명령에서만 카메라 안정화 시간을 적용한다. 이후 주기적인
+        # 재발행 때문에 매번 영상 입력을 막아서는 안 된다.
+        if self.tilt_sent:
+            return
+
         self.tilt_sent = True
         self.camera_ready_at = (
             time.monotonic()
             + CAMERA_SETTLE_SEC
         )
-        self.tilt_timer.cancel()
 
         self.get_logger().info(
-            "Published camera tilt once: "
+            "Publishing camera tilt continuously: "
             f"{CAMERA_TILT_COMMAND_DEG:.1f} deg "
-            f"({command.data:.6f} rad)"
+            f"({command.data:.6f} rad), "
+            f"period={CAMERA_TILT_COMMAND_PERIOD_SEC:.1f}s"
         )
 
     def on_image(self, message):
