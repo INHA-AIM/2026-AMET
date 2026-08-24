@@ -6,7 +6,7 @@
 왜 필요한가
 -----------
 `check_bag.py` 가 같은 것을 보지만 **녹화가 끝난 뒤**다. 2026-08-24 에 정답 재발행 노드를
-`--params-file config/sim/system.yaml` 없이 띄워 `use_sim_time` 이 기본값 false 로 돌았고,
+`--params-file config/system.yaml` 없이 띄워 `use_sim_time` 이 기본값 false 로 돌았고,
 카메라는 시뮬 시계(3119 s)·정답 pose 는 시스템 시계(1787560227 s)로 찍혔다. 주행 130 초를
 녹화한 뒤에야 알았다 — 라벨 생성도 `validate_sim.py` 의 pose 매칭(60 ms 허용)도 전부
 실패하는 bag 이다.

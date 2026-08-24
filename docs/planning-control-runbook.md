@@ -80,44 +80,23 @@ source install/setup.bash
 export ROS_DOMAIN_ID=42
 ```
 
-Run the following commands in separate terminals after sourcing ROS and the
-workspace in every terminal. Replace `sim` with `vehicle` on the real car.
+Camera BEV, LiDAR obstacle detection, and planning-control share
+`config/system.yaml` and start together. The launch file locates the installed
+configuration automatically.
 
-## 1. Hold and verify camera tilt
-
-```bash
-ros2 run amet_perception camera_pose_hold \
-  --ros-args --params-file config/sim/system.yaml
-```
-
-## 2. Run camera yellow-line BEV perception
+## 1. Run the integrated pipeline safely
 
 ```bash
-python3 -m amet_perception.opencv.bev gui
+ros2 launch amet_bringup amet.launch.py enable_motion:=false
 ```
 
-Use `off` instead of `gui` during timed driving to disable visualization load.
-The GUI mode serves the camera colour BEV through the PhysiCar MYAPP page.
-
-## 3. Run LiDAR obstacle detection
+After verifying perception and planned paths, restart with motion enabled.
 
 ```bash
-ros2 run amet_lidar_perception lidar_obstacle_node \
-  --ros-args --params-file config/sim/system.yaml
+ros2 launch amet_bringup amet.launch.py enable_motion:=true
 ```
 
-## 4. Run integrated planning and control safely
-
-```bash
-ros2 run amet_planning_control control_node \
-  --ros-args --params-file config/sim/system.yaml \
-  -p enable_motion:=false
-```
-
-Verify inputs first, then restart only the final command with
-`-p enable_motion:=true` to permit motion.
-
-## 5. Display the top-down debug view
+## 2. Display the top-down debug view
 
 ```bash
 rviz2

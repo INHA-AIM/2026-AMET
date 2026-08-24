@@ -71,7 +71,7 @@
 8. ~~S4 오버레이~~ / ~~신호등 라벨 수정~~ / ~~검출기 시뮬 검증~~ / ~~min_box_px 클래스별~~ /
    ~~패널 기하~~ / ~~색 정제~~ / ~~HSV 후처리~~ / ~~지연 원인 규명~~ — 완료
 
-수집 노드는 **반드시 `--params-file config/sim/system.yaml` 과 함께** 띄운다. 빠뜨리면
+수집 노드는 **반드시 `--params-file config/system.yaml` 과 함께** 띄운다. 빠뜨리면
 `use_sim_time` 이 false 로 돌아 정답 pose 만 시스템 시계로 찍히고, **프레임 수·검출률·지연은
 정상으로 보이는데** 자동 라벨과 `validate_sim.py` pose 매칭이 전부 실패한다(s2-runbook §10.1).
 `record_session.sh` 가 녹화 전에 잡아 준다.
@@ -162,9 +162,9 @@ red/green/red). API 는 상태를 **먼저 커밋하고 롤백하지 않으므�
 - `/camera/tilt` 는 **명령 전용** 토픽이다. echo 해도 현재 각도를 알 수 없다.
   **실제 각도는 `/joint_states`** 의 `camera_tilt_joint` / `camera_pan_joint`.
 - 토픽 규약은 **음수 = 아래**. 15° 아래 = `-0.262`, 20° 아래 = `-0.349`.
-- 시뮬 실측(2026-08-20): `joint = +1 × command`. `config/sim/system.yaml` 에 고정했다.
+- 시뮬 실측(2026-08-20): `joint = +1 × command`이며 통합 `config/system.yaml`은 자동 판별(`0.0`)을 사용한다.
   **실차는 SDF 축(`0 -1 0`)과 URDF 축(`0 1 0`)이 반대라 뒤집힐 수 있다** —
-  `config/vehicle/system.yaml` 은 자동 판별(`0.0`)로 두었고 08-25 에 재측정한다.
+  실차에서도 자동 판별 결과를 확인하고 필요하면 실측 부호로 고정한다.
 - 투영 코드에서 URDF 규약(+ 가 아래)으로 쓰려면 `t_urdf = -joint_value`.
 
 ### 차량과 규정

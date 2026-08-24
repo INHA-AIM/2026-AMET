@@ -51,10 +51,10 @@ curl -s http://localhost/sim/api/world | python3 -m json.tool | head -6
 
 ```bash
 # 터미널 1 — 카메라 각도 고정
-ros2 run amet_perception camera_pose_hold --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception camera_pose_hold --ros-args --params-file config/system.yaml
 
 # 터미널 2 — 시뮬 정답 재발행
-ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/system.yaml
 
 # 터미널 3 — 녹화 (30초면 충분하다)
 SCENARIO="실증 테스트, 정지 상태" ./tools/perception/data_collection/record_session.sh
@@ -935,10 +935,10 @@ ERROR: 검출기가 떠 있는데 그 출력이 녹화 목록에 없다.
 
 ```bash
 ros2 run amet_lidar_perception lidar_obstacle_node --ros-args \
-  --params-file install/amet_bringup/share/amet_bringup/config/sim/system.yaml
+  --params-file install/amet_bringup/share/amet_bringup/config/system.yaml
 python3 src/amet_perception/amet_perception/opencv/bev.py     # /amet/perception/planning_lane
 ros2 run amet_planning_control control_node --ros-args \
-  --params-file install/amet_bringup/share/amet_bringup/config/sim/system.yaml \
+  --params-file install/amet_bringup/share/amet_bringup/config/system.yaml \
   -p minimum_confidence:=0.0 -p input_timeout_sec:=1.5 -p enable_motion:=true
 ```
 
@@ -969,8 +969,8 @@ bag 이었다. 프레임 수·검출률·지연은 전부 정상으로 보이기
 **파라미터 파일을 빠뜨리지 않는다** — `use_sim_time: true` 가 거기 있다.
 
 ```bash
-ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
-ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/system.yaml
+ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/system.yaml
 ```
 
 이제 `record_session.sh` 가 녹화 전에 두 stamp 를 직접 비교한다(`clock_check.py`).

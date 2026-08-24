@@ -20,6 +20,7 @@ setup(
     entry_points={
         "console_scripts": [
             "perception_node = amet_perception.perception_node:main",
+            "bev_node = amet_perception.opencv.bev:main",
             "detector_node = amet_perception.detector_node:main",
             "road_sem_node = amet_perception.road_sem_node:main",
             "camera_pose_hold = amet_perception.camera_pose_hold:main",

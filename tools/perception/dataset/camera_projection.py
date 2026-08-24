@@ -15,7 +15,7 @@ world       : 시뮬 월드 좌표 (평지, z-up).
 vehicle base: base_footprint. +X 전방, +Y 좌측, +Z 상방. 차량 pose(x,y,yaw)로 world 에서 변환.
 camera optical: +X 우측, +Y 하방, +Z 전방(광축). base 에서 tilt 로 변환.
 
-pan 은 이 프로젝트에서 항상 0 으로 커맨드되고(``config/sim/system.yaml`` 의
+pan 은 이 프로젝트에서 항상 0 으로 커맨드되고(``config/system.yaml`` 의
 ``pan_right_deg: 0.0``), ``pan_joint_sign`` 도 아직 미확정이라 여기서는 pan 회전을
 모델링하지 않는다. 실측 pan 이 0 에서 크게 벗어나면 호출자가 경고해야 한다
 (``PAN_WARN_TOLERANCE_RAD`` 참고).
