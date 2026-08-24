@@ -1138,30 +1138,48 @@ def shift_white_boundary_inward(
     if not line.valid or len(points) < 2:
         return []
 
-    # 차량 좌표계에서 +y는 왼쪽이다. 따라서 왼쪽 흰선은 -y,
-    # 오른쪽 흰선은 +y로 이동해야 도로 안쪽이 된다. 피팅된 (a,b,c)의
-    # 전체 부호는 임의이므로 그 부호를 추정해 방향을 정하면 안 된다.
-    inward_y = (
-        -distance_m
-        if side == "left"
-        else distance_m
-    )
-
-    shifted_line = LineModel(
-        a=line.a,
-        b=line.b,
-        c=(
-            line.c
-            - line.b * inward_y
-        ),
-        valid=True
-    )
-    return fitted_line_segment(
-        shifted_line,
+    segment = fitted_line_segment(
+        line,
         points,
         min(point.x for point in points),
         max(point.x for point in points)
     )
+    if len(segment) != 2:
+        return []
+
+    # 정규화된 직선의 법선은 (a,b)다. 차량 좌표계에서 +y는 왼쪽이므로
+    # 왼쪽 흰선은 법선의 y 성분이 음수가 되도록, 오른쪽 흰선은 양수가
+    # 되도록 부호를 선택한다. 이 방식은 계수 (a,b,c)가 통째로 반전돼도
+    # 같은 도로 안쪽 방향과 정확한 수직 이동거리를 유지한다.
+    normal_length = math.hypot(
+        line.a,
+        line.b
+    )
+    if normal_length < 1e-8:
+        return []
+    normal_x = line.a / normal_length
+    normal_y = line.b / normal_length
+    desired_y_sign = -1.0 if side == "left" else 1.0
+
+    # 횡방향에 가까워 법선 y 성분이 없는 선은 좌우 흰선으로부터 도로
+    # 중심 방향을 정의할 수 없으므로 잘못된 CENTER를 만들지 않는다.
+    if abs(normal_y) < 1e-8:
+        return []
+    direction_sign = (
+        desired_y_sign
+        if normal_y > 0.0
+        else -desired_y_sign
+    )
+    shift_x = direction_sign * distance_m * normal_x
+    shift_y = direction_sign * distance_m * normal_y
+
+    return [
+        MetricPoint(
+            point.x + shift_x,
+            point.y + shift_y
+        )
+        for point in segment
+    ]
 
 
 def line_y_at_x(line, x):
