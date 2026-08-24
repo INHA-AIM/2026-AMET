@@ -231,7 +231,7 @@ def generate(
     lag_ns = int(float(pose_lag_ms) * 1e6)
 
     metadata: list[dict] = []
-    skipped_gap = skipped_decode = empty_road = crop_violating_frames = 0
+    skipped_gap = skipped_decode = empty_road = unexpected_empty_road = crop_violating_frames = 0
     layer_invariant_failures = 0
     counts = {name: 0 for name in LAYER_NAMES}
     boundary_alignment_errors: list[int] = []
@@ -285,6 +285,10 @@ def generate(
         )
         if not np.any(layers["road_full"]):
             empty_road += 1
+            # An all-background frame is valid when the ego car points away
+            # from the track.  It is only a projection failure if the 0.3--1 m
+            # route gate says road should have been visible.
+            unexpected_empty_road += int(np.any(projected["crop_relevant_road"]))
         invariant_failed = any(
             np.any((layers[name] > 0) & (layers["road_full"] == 0))
             for name in ("center_marking_yellow", "outer_boundary_white")
@@ -334,6 +338,7 @@ def generate(
         "skipped_gap": skipped_gap,
         "skipped_decode": skipped_decode,
         "empty_road_frames": empty_road,
+        "unexpected_empty_road_frames": unexpected_empty_road,
         "crop_violating_frames": crop_violating_frames,
         "layer_invariant_failures": layer_invariant_failures,
         "visible_boundary_error_p95_px": (
@@ -429,11 +434,13 @@ def main() -> None:
         and stats["visible_boundary_error_p95_px"] > 5.0
     )
     if args.strict and (
-        stats["empty_road_frames"] or stats["layer_invariant_failures"] or boundary_failed
+        stats["unexpected_empty_road_frames"]
+        or stats["layer_invariant_failures"]
+        or boundary_failed
     ):
         raise SystemExit(
             "road label strict gate failed: "
-            f"empty={stats['empty_road_frames']}, "
+            f"unexpected_empty={stats['unexpected_empty_road_frames']}, "
             f"layer_invariants={stats['layer_invariant_failures']}, "
             f"boundary_p95_px={stats['visible_boundary_error_p95_px']}"
         )
