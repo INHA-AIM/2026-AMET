@@ -1071,7 +1071,7 @@ def largest_component_center(
     mask,
     minimum_area=DRIVABLE_CENTER_MIN_AREA_PX
 ):
-    """Return (centre column, area) for the largest filled component."""
+    """Return ((column, row), area) for the largest filled component."""
 
     if mask.size == 0:
         return None, 0.0
@@ -1090,15 +1090,52 @@ def largest_component_center(
     if area < minimum_area or moments["m00"] <= 0.0:
         return None, area
 
-    return float(moments["m10"] / moments["m00"]), area
+    center_column = float(moments["m10"] / moments["m00"])
+    center_row = float(moments["m01"] / moments["m00"])
+
+    # 오목한 contour의 면적 중심은 수학적으로 contour 밖에 생길 수
+    # 있다. 중심 픽셀이 실제 성분 밖이면 가장 가까운 내부 픽셀로
+    # 옮겨, 판단 및 디버그에 쓰는 점이 항상 주행 가능 영역 안에
+    # 있도록 보장한다.
+    rounded_column = int(round(center_column))
+    rounded_row = int(round(center_row))
+    inside_image = (
+        0 <= rounded_column < mask.shape[1]
+        and 0 <= rounded_row < mask.shape[0]
+    )
+    if not inside_image or mask[rounded_row, rounded_column] == 0:
+        component_mask = np.zeros(mask.shape[:2], dtype=np.uint8)
+        cv2.drawContours(
+            component_mask,
+            [contour],
+            -1,
+            255,
+            cv2.FILLED
+        )
+        component_pixels = cv2.findNonZero(component_mask)
+        if component_pixels is None:
+            return None, area
+        coordinates = component_pixels[:, 0, :].astype(np.float64)
+        offsets = coordinates - np.array(
+            [center_column, center_row],
+            dtype=np.float64
+        )
+        nearest_index = int(np.argmin(np.einsum(
+            "ij,ij->i",
+            offsets,
+            offsets
+        )))
+        center_column, center_row = coordinates[nearest_index]
+
+    return (float(center_column), float(center_row)), area
 
 
 def extract_drivable_center_path(drivable_bev):
     """Place the largest component's moment centre in metric BEV.
 
-    2026-HMAAC의 ``largest_component_center()``처럼 contour moment에서
-    영상 열 중심만 계산한다. 따라서 반환값은 다점 궤적이 아니라 BEV의
-    전방 중앙 거리에 놓은 단일 조향 기준점이다.
+    2026-HMAAC의 ``largest_component_center()``처럼 contour moment로
+    중심 열을 계산하고, 실제 위치에 표시하기 위해 중심 행도 함께 쓴다.
+    반환값은 다점 궤적이 아니라 단일 조향 기준점이다.
     """
 
     if drivable_bev.shape != (BEV_HEIGHT, BEV_WIDTH):
@@ -1106,13 +1143,15 @@ def extract_drivable_center_path(drivable_bev):
             "drivable_bev must match the metric BEV size"
         )
 
-    center_column, _area = largest_component_center(
+    center_pixel, _area = largest_component_center(
         drivable_bev
     )
-    if center_column is None:
+    if center_pixel is None:
         return []
+    center_column, center_row = center_pixel
     return [MetricPoint(
-        0.5 * (BEV_X_MIN + BEV_X_MAX),
+        BEV_X_MAX
+        - (center_row + 0.5) * BEV_RESOLUTION,
         BEV_Y_MAX
         - (center_column + 0.5) * BEV_RESOLUTION
     )]
