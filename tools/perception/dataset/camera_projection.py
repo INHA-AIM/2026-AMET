@@ -225,7 +225,10 @@ def optical_to_pixel(optical_point, distort=True, row_offset_px=0.0):
 #: 올려 우연히 비슷해 보였을 뿐이고, joint 는 15.181deg 로 확실히 측정된다.
 #: 콘 접지선이 v=123~209 에만 있어 pitch 와 CY 를 완전히 분리하지는 못했지만,
 #: road 라벨이 쓰는 0.3~4 m 구간이 바로 그 구간이라 실용적으로는 같다.
-ROW_OFFSET_MEASURED_PX = -4.4
+#: **현재 어디에도 적용하지 않는다** (road 라벨은 0.0 을 쓴다). 기준마다 자기 편향이
+#: 있어 값을 확정하지 못했다 — 콘 접지선은 -4.4 px, 도로 가장자리는 +5 px 쪽을 가리킨다.
+#: 확인된 것은 **거리 의존 성분이 없다**는 것뿐이다.
+ROW_OFFSET_MEASURED_PX = 0.0
 
 
 def world_to_pixel(world_point, vehicle_pose, pitch_down_rad, row_offset_px=0.0):

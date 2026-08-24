@@ -265,7 +265,7 @@ def generate(
     metadata: list[dict] = []
     skipped_gap = skipped_decode = empty_road = unexpected_empty_road = crop_violating_frames = 0
     skipped_settling = 0
-    boundary_step_max: list[int] = []
+    boundary_step_max: list[float] = []
     layer_invariant_failures = 0
     counts = {name: 0 for name in LAYER_NAMES}
     boundary_alignment_errors: list[int] = []
@@ -339,7 +339,7 @@ def generate(
         layer_invariant_failures += int(invariant_failed)
         boundary_alignment_errors.extend(
             visible_boundary_alignment_errors(
-                projected["road_geometry"], layers["road_surface"]
+                projected["road_geometry"], layers["white_paint_raw"]
             )
         )
         steps = boundary_row_steps(layers["road_full"])
@@ -399,11 +399,13 @@ def generate(
             round(float(np.median(boundary_alignment_errors)), 3)
             if boundary_alignment_errors else None
         ),
-        "boundary_row_step_p95_px": (
-            round(float(np.percentile(boundary_step_max, 95)), 3)
+        "boundary_row_step_p95_frac": (
+            round(float(np.percentile(boundary_step_max, 95)), 4)
             if boundary_step_max else None
         ),
-        "boundary_row_step_max_px": max(boundary_step_max) if boundary_step_max else None,
+        "boundary_row_step_max_frac": (
+            round(float(max(boundary_step_max)), 4) if boundary_step_max else None
+        ),
         "projection_row_offset_px": ROAD_PROJECTION_ROW_OFFSET_PX,
         "crop_top_candidate_px": 72,
         "overlay_count": len(selected),
@@ -492,8 +494,8 @@ def main() -> None:
         stats["visible_boundary_error_p95_px"] is not None
         and stats["visible_boundary_error_p95_px"] > 12.0
     ) or (
-        stats["boundary_row_step_p95_px"] is not None
-        and stats["boundary_row_step_p95_px"] > 8.0
+        stats["boundary_row_step_p95_frac"] is not None
+        and stats["boundary_row_step_p95_frac"] > 0.20
     )
     if args.strict and (
         stats["unexpected_empty_road_frames"]
@@ -505,7 +507,7 @@ def main() -> None:
             f"unexpected_empty={stats['unexpected_empty_road_frames']}, "
             f"layer_invariants={stats['layer_invariant_failures']}, "
             f"boundary_p95_px={stats['visible_boundary_error_p95_px']}, "
-            f"row_step_p95_px={stats['boundary_row_step_p95_px']}"
+            f"row_step_p95_frac={stats['boundary_row_step_p95_frac']}"
         )
 
 

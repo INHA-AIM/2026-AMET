@@ -16,8 +16,10 @@ from road_label_geometry import (
     local_route_segment_indices,
     project_route_bands,
     route_frame_metrics,
+    boundary_row_steps,
+    fit_road_to_surface,
+    rendered_road_surface,
     select_boundary_white,
-    snap_road_to_visible_boundaries,
     visible_boundary_alignment_errors,
 )
 
@@ -63,8 +65,14 @@ class ProjectionTest(unittest.TestCase):
         layers = build_source_layers(image, projected)
         self.assertGreater(np.count_nonzero(layers["center_marking_yellow"]), 0)
         self.assertGreater(np.count_nonzero(layers["outer_boundary_white"]), 0)
-        for name in ("center_marking_yellow", "outer_boundary_white"):
-            self.assertEqual(np.count_nonzero((layers[name] > 0) & (layers["road_full"] == 0)), 0)
+        # The centre dash is painted on the road, so it must lie inside it.
+        self.assertEqual(
+            np.count_nonzero((layers["center_marking_yellow"] > 0) & (layers["road_full"] == 0)), 0
+        )
+        # The white edge line is its own layer and is no longer merged in.
+        self.assertGreater(
+            np.count_nonzero((layers["outer_boundary_white"] > 0) & (layers["road_full"] == 0)), 0
+        )
 
 
 class DerivationTest(unittest.TestCase):
@@ -90,38 +98,85 @@ class DerivationTest(unittest.TestCase):
         self.assertEqual(np.count_nonzero(cleaned), 900)
         self.assertEqual(int(cleaned[3, 3]), 0)
 
-    def test_visible_white_edge_trims_small_geometry_overshoot(self):
-        road = np.zeros((4, 40), np.uint8)
-        road[:, 4:36] = 255
-        white = np.zeros_like(road)
-        white[:, 8:11] = 255
-        white[:, 30:33] = 255
-        snapped = snap_road_to_visible_boundaries(road, white, max_snap_px=8)
-        self.assertEqual(np.flatnonzero(snapped[2]).tolist(), list(range(8, 33)))
+    def test_projection_overshoot_onto_grass_is_trimmed(self):
+        road = np.zeros((4, 200), np.uint8)
+        road[:, 40:161] = 255
+        grass = np.zeros_like(road)
+        grass[:, :48] = 255               # projection overshoots by 8 px each side
+        grass[:, 153:] = 255
+        fitted = fit_road_to_surface(road, grass)
+        self.assertEqual(np.flatnonzero(fitted[2]).tolist(), list(range(48, 153)))
 
-    def test_visible_boundary_metric_reports_both_edges(self):
-        road = np.zeros((360, 480), np.uint8)
-        road[150:, 80:401] = 255
-        white = np.zeros_like(road)
-        white[150:, 83:88] = 255
-        white[150:, 394:398] = 255
-        self.assertEqual(visible_boundary_alignment_errors(road, white), [3, 3, 3, 3, 3, 3])
-
-    def test_interior_white_cannot_move_a_distant_boundary(self):
+    def test_nothing_is_trimmed_where_there_is_no_grass(self):
+        """A cone or a shadow on the lane is not grass, so it must not trim."""
         road = np.zeros((2, 100), np.uint8)
-        road[:, 5:95] = 255
-        white = np.zeros_like(road)
-        white[:, 45:55] = 255
-        snapped = snap_road_to_visible_boundaries(road, white, max_snap_px=10)
-        np.testing.assert_array_equal(snapped, road)
+        road[:, 20:71] = 255
+        np.testing.assert_array_equal(fit_road_to_surface(road, np.zeros_like(road)), road)
 
-    def test_one_horizon_boundary_does_not_collapse_narrow_road(self):
-        road = np.zeros((2, 40), np.uint8)
-        road[:, 10:31] = 255
-        white = np.zeros_like(road)
-        white[:, 12:15] = 255
-        snapped = snap_road_to_visible_boundaries(road, white, max_snap_px=20)
-        self.assertEqual(int(np.flatnonzero(snapped[0]).max()), 30)
+    def test_trim_is_capped_as_a_fraction_of_road_width(self):
+        """A bad segmentation must not eat the lane."""
+        road = np.zeros((2, 400), np.uint8)
+        road[:, 100:141] = 255            # 41 px wide -> cap is 0.25 * 41 = 10 px
+        grass = np.full_like(road, 255)   # claims the whole row is verge
+        fitted = fit_road_to_surface(road, grass)
+        columns = np.flatnonzero(fitted[0])
+        self.assertEqual(int(columns.min()), 110)
+        self.assertEqual(int(columns.max()), 130)
+
+    def test_interior_grass_cannot_split_the_lane(self):
+        """Only the outermost columns move, so the centre is never touched."""
+        road = np.zeros((2, 200), np.uint8)
+        road[:, 60:141] = 255
+        grass = np.zeros_like(road)
+        grass[:, 95:106] = 255            # a false positive in mid-lane
+        np.testing.assert_array_equal(fit_road_to_surface(road, grass), road)
+
+    def test_row_steps_detect_a_one_row_boundary_jump(self):
+        """This is the spike the overlays showed; the audit has to see it."""
+        smooth = np.zeros((14, 200), np.uint8)
+        for row in range(14):
+            smooth[row, 80 - 2 * row : 120 + 2 * row] = 255
+        self.assertLess(max(boundary_row_steps(smooth)), 0.06)
+
+        spiked = smooth.copy()
+        spiked[10, 120:170] = 255
+        self.assertGreater(max(boundary_row_steps(spiked)), 0.3)
+
+    def test_row_steps_are_scale_free(self):
+        """A far, narrow road and a near, wide one must score the same."""
+        def wedge(width, jump):
+            mask = np.zeros((10, 600), np.uint8)
+            for row in range(9):
+                mask[row, 300 - width // 2 : 300 + width // 2] = 255
+            mask[9, 300 - width // 2 : 300 + width // 2 + jump] = 255
+            return max(boundary_row_steps(mask))
+        self.assertAlmostEqual(wedge(90, 20), wedge(450, 100), places=1)
+
+    def test_rendered_surface_marks_grass_and_not_the_road(self):
+        image = np.zeros((10, 60, 3), dtype=np.uint8)
+        image[:] = (80, 60, 45)                 # asphalt
+        image[:, 40:] = (90, 160, 155)          # grass verge
+        off_road = rendered_road_surface(image)
+        self.assertEqual(int(off_road[5, 20]), 0)
+        self.assertEqual(int(off_road[5, 50]), 255)
+
+    def test_visible_boundary_metric_measures_the_raw_projection(self):
+        """It must compare against the paint, not against its own output."""
+        geometry = np.zeros((360, 480), np.uint8)
+        geometry[150:, 80:401] = 255
+        paint = np.zeros_like(geometry)
+        paint[150:, 83:88] = 255
+        paint[150:, 394:398] = 255
+        self.assertEqual(visible_boundary_alignment_errors(geometry, paint), [3, 3] * 6)
+
+    def test_visible_boundary_metric_can_actually_fail(self):
+        """The old version compared road_full with the mask OR-ed into it."""
+        geometry = np.zeros((360, 480), np.uint8)
+        geometry[150:, 80:401] = 255
+        paint = np.zeros_like(geometry)
+        paint[150:, 95:100] = 255
+        paint[150:, 382:386] = 255
+        self.assertEqual(visible_boundary_alignment_errors(geometry, paint), [15, 15] * 6)
 
     def test_binary_and_multiclass_keep_expected_semantics(self):
         road = np.zeros((8, 8), np.uint8)
