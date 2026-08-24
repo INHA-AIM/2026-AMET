@@ -18,6 +18,7 @@
 #   SKIP_LOCK_CHECK=1      카메라 자세 확인 건너뛰기 (권장하지 않음)
 #   SKIP_DETECTOR_CHECK=1  검출기 출력이 녹화 목록에 없어도 진행
 #   SKIP_LIGHT_CHECK=1     신호등 정답·카메라 불일치를 무시하고 진행
+#   SKIP_CLOCK_CHECK=1     카메라·정답 시계 불일치를 무시하고 진행
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -135,6 +136,26 @@ if [[ "${SKIP_LIGHT_CHECK:-0}" != "1" ]] && grep -qx "/amet_detector/traffic_dia
       http://localhost/sim/api/traffic_lights/light1
   배경과 대응은 docs/perception-s2-runbook.md §10.
   콘·도로 장면만 녹화할 것이면 SKIP_LIGHT_CHECK=1."
+      ;;
+  esac
+fi
+
+# 카메라와 정답 pose 가 같은 시계인지 본다. check_bag.py 가 같은 것을 보지만 녹화 후다.
+# 2026-08-24 에 정답 노드를 --params-file 없이 띄워 use_sim_time 이 false 로 돌았고,
+# 카메라는 시뮬 시계·정답은 시스템 시계로 찍혀 130초 세션이 통째로 못 쓰게 됐다.
+if [[ "${SKIP_CLOCK_CHECK:-0}" != "1" ]]; then
+  echo "카메라·정답 시계 대조 중..."
+  CLOCK="$(python3 "$(dirname "${BASH_SOURCE[0]}")/clock_check.py" 2>/dev/null || echo "skip 시계 확인 실행 실패")"
+  case "$CLOCK" in
+    ok*)   echo "  ${CLOCK#ok }" ;;
+    skip*) echo "  건너뜀 — ${CLOCK#skip }" ;;
+    *)     die "카메라와 정답 pose 가 다른 시계를 쓴다: ${CLOCK#fail }
+  정답 노드를 파라미터 파일과 함께 다시 띄우세요 (use_sim_time: true 가 거기 있습니다):
+
+    ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+
+  이대로 녹화하면 자동 라벨도 validate_sim.py 의 pose 매칭(60ms 허용)도 전부 실패합니다.
+  넘기려면 SKIP_CLOCK_CHECK=1."
       ;;
   esac
 fi

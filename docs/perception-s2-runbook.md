@@ -948,3 +948,51 @@ ros2 run amet_planning_control control_node --ros-args \
 ```bash
 ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist '{linear: {x: 0.0}, angular: {z: 0.0}}'
 ```
+
+### 10.1 카메라·정답 시계 점검 (녹화 전)
+
+`check_bag.py` 가 같은 것을 보지만 **녹화가 끝난 뒤**다. 2026-08-24 에 정답 재발행 노드를
+**`--params-file` 없이** 띄워 `use_sim_time` 이 기본값 false 로 돌았다.
+
+```
+/clock                              header 3119.070   sim
+/camera/image_raw/compressed        header 3119.095   sim
+/joint_states                       header 3119.105   sim
+/odom                               header 3119.100   sim
+/sim_truth_publisher/vehicle_pose   header 1787560227.456   ← 시스템 시계
+```
+
+정답 pose 만 시스템 시계로 찍혀 **시작 시각 차이 −1787557108 s** 가 됐다. 130 초를 녹화한
+뒤에야 알았고, 자동 라벨도 `validate_sim.py` 의 pose 매칭(60 ms 허용)도 전부 실패하는
+bag 이었다. 프레임 수·검출률·지연은 전부 정상으로 보이기 때문에 눈으로는 못 잡는다.
+
+**파라미터 파일을 빠뜨리지 않는다** — `use_sim_time: true` 가 거기 있다.
+
+```bash
+ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/sim/system.yaml
+```
+
+이제 `record_session.sh` 가 녹화 전에 두 stamp 를 직접 비교한다(`clock_check.py`).
+
+```
+카메라·정답 시계 대조 중...
+  같은 시계 (차이 -30 ms)
+```
+
+넘기려면 `SKIP_CLOCK_CHECK=1`.
+
+### 10.2 백그라운드로 녹화할 때 SIGINT 는 듣지 않는다
+
+`record_session.sh` 를 `&` 로 띄우면 `ros2 bag record` 가 **SIGINT 를 무시한다**(프로세스
+그룹이 분리돼 키보드 처리가 꺼진 상태 — U3 와 같은 계열). `kill -INT` 를 프로세스와
+프로세스그룹 양쪽에 보내도 계속 녹화했다. **`SIGTERM` 은 정상 마감한다** — `metadata.yaml`
+이 제대로 쓰인다.
+
+```bash
+kill -TERM <ros2 bag record PID>     # metadata.yaml 까지 정상 기록됨
+```
+
+대화형으로 쓸 때는 Ctrl+C 가 정상 동작하므로 이 문제는 없다. 자동화 스크립트에서만
+주의한다 — **INT 가 안 먹는다고 방치하면 bag 이 계속 커진다**(실제로 1~2 랩 의도가 3 랩
+698 MB 가 됐다).
