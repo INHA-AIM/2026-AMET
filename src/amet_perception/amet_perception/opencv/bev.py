@@ -1138,38 +1138,21 @@ def shift_white_boundary_inward(
     if not line.valid or len(points) < 2:
         return []
 
-    mean_x = sum(
-        point.x
-        for point in points
-    ) / len(points)
-    signed_center_distance = (
-        line.a * mean_x
-        + line.c
+    # 차량 좌표계에서 +y는 왼쪽이다. 따라서 왼쪽 흰선은 -y,
+    # 오른쪽 흰선은 +y로 이동해야 도로 안쪽이 된다. 피팅된 (a,b,c)의
+    # 전체 부호는 임의이므로 그 부호를 추정해 방향을 정하면 안 된다.
+    inward_y = (
+        -distance_m
+        if side == "left"
+        else distance_m
     )
-    if abs(signed_center_distance) > 1e-8:
-        normal_sign = (
-            1.0
-            if signed_center_distance > 0.0
-            else -1.0
-        )
-    else:
-        expected_inward_y = (
-            -1.0
-            if side == "left"
-            else 1.0
-        )
-        normal_sign = (
-            1.0
-            if line.b * expected_inward_y >= 0.0
-            else -1.0
-        )
 
     shifted_line = LineModel(
         a=line.a,
         b=line.b,
         c=(
             line.c
-            - normal_sign * distance_m
+            - line.b * inward_y
         ),
         valid=True
     )
