@@ -195,7 +195,6 @@ WHITE_RIGHT_COLOR = (255, 0, 255)
 WHITE_ROAD_WIDTH_M = 0.700
 WHITE_ROAD_HALF_WIDTH_M = WHITE_ROAD_WIDTH_M / 2.0
 WHITE_ROAD_QUARTER_WIDTH_M = WHITE_ROAD_WIDTH_M / 4.0
-WHITE_GEOMETRY_BOUNDARY_COLOR = (255, 255, 255)
 WHITE_GEOMETRY_CENTER_COLOR = (0, 255, 255)
 WHITE_GEOMETRY_LINE1_COLOR = (255, 128, 0)
 WHITE_GEOMETRY_LINE2_COLOR = (0, 128, 255)
@@ -1098,10 +1097,11 @@ def draw_white_lane_geometry(
 ):
     """Draw white boundaries, road centre, line1 and line2 on one panel."""
 
+    # 흰색 이진 마스크 위에서도 피팅 결과가 보이도록 좌우 고유 색을
+    # 유지한다: 왼쪽 청록색, 오른쪽 자홍색.
     draw_white_boundary_fits(
         bev_image,
-        boundaries,
-        WHITE_GEOMETRY_BOUNDARY_COLOR
+        boundaries
     )
 
     center_candidates = []
@@ -1152,11 +1152,15 @@ def draw_white_lane_geometry(
         )
 
     legend = []
-    if boundaries:
-        legend.extend((
-            ("WHITE", WHITE_GEOMETRY_BOUNDARY_COLOR),
-            ("CENTER", WHITE_GEOMETRY_CENTER_COLOR)
+    for side, _line, _points, color in boundaries:
+        legend.append((
+            "L-WHITE" if side == "left" else "R-WHITE",
+            color
         ))
+    if boundaries:
+        legend.append(
+            ("CENTER", WHITE_GEOMETRY_CENTER_COLOR)
+        )
     if has_line1:
         legend.append(
             ("LINE1", WHITE_GEOMETRY_LINE1_COLOR)
