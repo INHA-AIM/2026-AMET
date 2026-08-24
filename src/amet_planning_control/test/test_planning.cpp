@@ -120,7 +120,7 @@ TEST(ReferenceSelection, FallsBackToLine1WhenCenterAndLine2AreInvalid)
   EXPECT_EQ(selected.source, LaneSource::kWhiteLine1);
 }
 
-TEST(ReferenceSelection, RejectsLaneOutsideObservedWhiteBoundary)
+TEST(ReferenceSelection, RejectsLaneOutsideObservedWhiteBoundaryAndFallsBackToBoundary)
 {
   auto lanes = LaneGeometry();
   lanes.yellow = StraightLane(0.40);
@@ -128,7 +128,35 @@ TEST(ReferenceSelection, RejectsLaneOutsideObservedWhiteBoundary)
   lanes.white_line1.valid = false;
   lanes.white_line2.valid = false;
   const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
-  EXPECT_FALSE(selected.valid());
+  ASSERT_TRUE(selected.valid());
+  EXPECT_EQ(selected.source, LaneSource::kWhiteLeft);
+}
+
+TEST(ReferenceSelection, FallsBackToNearestWhiteBoundaryWhenDerivedPathsAreInvalid)
+{
+  auto lanes = LaneGeometry();
+  lanes.yellow.valid = false;
+  lanes.white_center.valid = false;
+  lanes.white_line1.valid = false;
+  lanes.white_line2.valid = false;
+  lanes.white_left = StraightLane(0.50);
+  lanes.white_right = StraightLane(-0.30);
+  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
+  ASSERT_TRUE(selected.valid());
+  EXPECT_EQ(selected.source, LaneSource::kWhiteRight);
+}
+
+TEST(ReferenceSelection, FallsBackToOnlyVisibleWhiteBoundary)
+{
+  auto lanes = LaneGeometry();
+  lanes.yellow.valid = false;
+  lanes.white_center.valid = false;
+  lanes.white_line1.valid = false;
+  lanes.white_line2.valid = false;
+  lanes.white_left.valid = false;
+  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
+  ASSERT_TRUE(selected.valid());
+  EXPECT_EQ(selected.source, LaneSource::kWhiteRight);
 }
 
 TEST(ReferenceSelection, ReturnsInvalidWhenEveryDrivingLaneIsInvalid)
@@ -138,6 +166,8 @@ TEST(ReferenceSelection, ReturnsInvalidWhenEveryDrivingLaneIsInvalid)
   lanes.white_center.valid = false;
   lanes.white_line1.valid = false;
   lanes.white_line2.valid = false;
+  lanes.white_left.valid = false;
+  lanes.white_right.valid = false;
   const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
   EXPECT_FALSE(selected.valid());
   EXPECT_EQ(selected.source, LaneSource::kNone);
