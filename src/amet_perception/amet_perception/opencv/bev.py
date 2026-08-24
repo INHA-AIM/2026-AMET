@@ -29,6 +29,7 @@ from std_msgs.msg import Float64
 CAMERA_TOPIC = "/camera/image_raw/compressed"
 CAMERA_TILT_TOPIC = "/camera/tilt"
 CAMERA_TILT_COMMAND_DEG = -15.0
+CAMERA_TILT_COMMAND_PERIOD_SEC = 5.0
 CAMERA_SETTLE_SEC = 0.5
 CAMERA_CAPTURE_TIMEOUT_SEC = 15.0
 
@@ -128,8 +129,21 @@ CY = IMAGE_HEIGHT / 2.0
 # ============================================================
 
 
-# config/sim/system.yaml 의 camera_pose_hold 설정과 동일한 시뮬 카메라 pitch
-CAMERA_PITCH_DOWN_DEG = 15
+# 카메라 명령·관측 물리각은 약 15 deg 다(`camera_tilt_joint` 이 15.181 deg 로 분산
+# 1e-6 까지 측정된다). 그런데 이 BEV 투영은 **17 deg 로 계산할 때 road 경계가 가장 잘
+# 맞았다** — 팀 오버레이 검토 결과다.
+#
+# 즉 17 은 물리 실측값이 아니라 **미해결 카메라 모델 오차를 흡수한 경험적 유효각**이다.
+# 같은 계열의 잔차가 물체 투영 쪽에도 남아 있다: 2026-08-24 자율주행 랩에서 자동 라벨
+# 투영과 검출 박스 사이에 가로 ~6.6 px 상수 오프셋이 관측됐고, 카메라 지연을 늘려도
+# 없어지지 않았다(`tools/perception/validate_sim.py` 의 거리 항목을 판정에서 뺀 이유).
+#
+# 실차에서 재보정할 때 이 값을 물리각으로 되돌리려면, road 자동 라벨의
+# `ROAD_EFFECTIVE_PITCH_DOWN_DEG` 와 `camera_projection.ROW_OFFSET_MEASURED_PX`(-6.5)
+# 를 **함께** 재봐야 한다. 셋 다 같은 오차를 서로 다른 자리에서 흡수하고 있다.
+#
+# 담당: 장원태(BEV). 2026-08-24 안승현 확인 후 15 -> 17.
+CAMERA_PITCH_DOWN_DEG = 17
 
 # 내부 계산용 radian
 CAMERA_PITCH_DOWN_RAD = math.radians(
@@ -169,6 +183,35 @@ DISTANT_YELLOW_HIGH = np.array(
     [52, 255, 255],
     dtype=np.uint8
 )
+
+# 흰색 도로 경계. H는 전체 범위를 허용하고 채도가 낮으며
+# 밝은 픽셀만 사용한다.
+WHITE_LOW = np.array(
+    [0, 0, 180],
+    dtype=np.uint8
+)
+WHITE_HIGH = np.array(
+    [179, 60, 255],
+    dtype=np.uint8
+)
+WHITE_ROI_Y_START = 162
+WHITE_MIN_COMPONENT_AREA = 40
+WHITE_ROW_STEP_PX = 2
+WHITE_MIN_FIT_POINTS = 6
+WHITE_FIT_DISTANCE_THRESHOLD_M = 0.035
+WHITE_MIN_FIT_SPAN_M = 0.08
+WHITE_LEFT_COLOR = (255, 255, 0)
+WHITE_RIGHT_COLOR = (255, 0, 255)
+
+# 흰선 바깥쪽 끝 사이의 전체 도로폭. 흰선 기반 도로 센터라인은
+# 0.350m, 각 좌우 주행 중심선은 해당 흰선에서 0.175m 안쪽이다.
+WHITE_ROAD_WIDTH_M = 0.700
+WHITE_ROAD_HALF_WIDTH_M = WHITE_ROAD_WIDTH_M / 2.0
+WHITE_ROAD_QUARTER_WIDTH_M = WHITE_ROAD_WIDTH_M / 4.0
+WHITE_GEOMETRY_BOUNDARY_COLOR = (255, 255, 255)
+WHITE_GEOMETRY_CENTER_COLOR = (0, 255, 255)
+WHITE_GEOMETRY_LINE1_COLOR = (255, 128, 0)
+WHITE_GEOMETRY_LINE2_COLOR = (0, 128, 255)
 
 
 # ============================================================
@@ -250,6 +293,36 @@ ROAD_SEED_Y_MIN_RATIO = 0.82
 ROAD_MIN_COMPONENT_AREA = 200
 ROAD_CONNECT_KERNEL_SIZE = 5
 YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
+
+# 원본 영상에서 통과한 얇은 연결부가 BEV 범위 밖으로 잘리면 떨어진
+# 섬이 생길 수 있다. BEV에서도 차량 가까운 중앙으로부터 이 거리 안에
+# 시작점이 없는 성분은 주행 가능 영역으로 인정하지 않는다.
+ROAD_BEV_MIN_COMPONENT_AREA = 20
+ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
+_road_image_rows, _road_image_columns = np.ogrid[
+    :IMAGE_HEIGHT,
+    :IMAGE_WIDTH
+]
+ROAD_IMAGE_SEED_DISTANCE_SQUARED = (
+    (_road_image_columns - IMAGE_WIDTH // 2) ** 2
+    + (_road_image_rows - (IMAGE_HEIGHT - 1)) ** 2
+).astype(np.float32)
+ROAD_IMAGE_SEED_KERNEL = np.ones(
+    (3, 3),
+    dtype=np.uint8
+)
+_road_bev_rows, _road_bev_columns = np.ogrid[
+    :BEV_HEIGHT,
+    :BEV_WIDTH
+]
+ROAD_BEV_SEED_DISTANCE_SQUARED = (
+    (_road_bev_columns - BEV_WIDTH // 2) ** 2
+    + (_road_bev_rows - (BEV_HEIGHT - 1)) ** 2
+).astype(np.float32)
+ROAD_BEV_SEED_KERNEL = np.ones(
+    (3, 3),
+    dtype=np.uint8
+)
 
 ROAD_BGR_LOW = np.array(
     [ROAD_B_LOW, ROAD_G_LOW, ROAD_R_LOW],
@@ -649,12 +722,13 @@ def metric_to_bev_pixel(point):
 def components_touching_mask(component_mask, contact_mask):
     """Keep complete components that touch at least one contact pixel."""
 
-    (
-        component_count,
-        labels,
-        _stats,
-        _centroids
-    ) = cv2.connectedComponentsWithStats(
+    if (
+        not cv2.countNonZero(component_mask)
+        or not cv2.countNonZero(contact_mask)
+    ):
+        return np.zeros_like(component_mask)
+
+    component_count, labels = cv2.connectedComponents(
         component_mask,
         connectivity=8
     )
@@ -695,14 +769,10 @@ def make_connected_drivable_mask(frame, yellow_mask=None):
         iterations=1
     )
 
-    (
-        component_count,
-        labels,
-        stats,
-        _centroids
-    ) = cv2.connectedComponentsWithStats(
+    stable_road_seed = cv2.erode(
         road_candidate,
-        connectivity=8
+        ROAD_IMAGE_SEED_KERNEL,
+        iterations=1
     )
 
     seed_x_min = int(
@@ -715,31 +785,46 @@ def make_connected_drivable_mask(frame, yellow_mask=None):
         round(frame.shape[0] * ROAD_SEED_Y_MIN_RATIO)
     )
 
-    seed_labels = np.unique(
-        labels[
-            seed_y_min:frame.shape[0],
-            seed_x_min:seed_x_max
-        ]
-    )
-    seed_labels = seed_labels[seed_labels != 0]
-    if seed_labels.size == 0:
-        return np.zeros(frame.shape[:2], dtype=np.uint8)
-
-    valid_seed_labels = [
-        label
-        for label in seed_labels
-        if (
-            0 < label < component_count
-            and stats[label, cv2.CC_STAT_AREA]
-            >= ROAD_MIN_COMPONENT_AREA
-        )
+    # 넓은 seed 사각형의 모든 성분을 유지하지 않고, 차량 하단 중앙에
+    # 가장 가까운 안정된 도로 픽셀 하나에서 flood fill을 시작한다.
+    seed_region = stable_road_seed[
+        seed_y_min:frame.shape[0],
+        seed_x_min:seed_x_max
     ]
-    if not valid_seed_labels:
+    if not cv2.countNonZero(seed_region):
         return np.zeros(frame.shape[:2], dtype=np.uint8)
 
-    keep_label = np.zeros(component_count, dtype=np.uint8)
-    keep_label[valid_seed_labels] = 255
-    connected_road = keep_label[labels]
+    seed_distance_view = ROAD_IMAGE_SEED_DISTANCE_SQUARED[
+        seed_y_min:frame.shape[0],
+        seed_x_min:seed_x_max
+    ]
+    _minimum, _maximum, nearest_seed, _maximum_location = (
+        cv2.minMaxLoc(
+            seed_distance_view,
+            mask=seed_region
+        )
+    )
+    seed_point = (
+        nearest_seed[0] + seed_x_min,
+        nearest_seed[1] + seed_y_min
+    )
+    flood_image = road_candidate.copy()
+    component_area, _image, _mask, _rect = cv2.floodFill(
+        flood_image,
+        None,
+        seedPoint=seed_point,
+        newVal=128,
+        loDiff=0,
+        upDiff=0,
+        flags=8
+    )
+    if component_area < ROAD_MIN_COMPONENT_AREA:
+        return np.zeros(frame.shape[:2], dtype=np.uint8)
+    connected_road = cv2.compare(
+        flood_image,
+        128,
+        cv2.CMP_EQ
+    )
 
     # 노란색 전체를 OR하면 잔디 위 차량까지 주행 영역이 된다.
     # 연결된 도로와 접촉한 노란 성분만 성분 전체를 합친다.
@@ -778,13 +863,66 @@ def make_drivable_bev(
         frame,
         yellow_mask
     )
-    return cv2.remap(
+    drivable_bev = cv2.remap(
         drivable_mask,
         map_x,
         map_y,
         interpolation=cv2.INTER_NEAREST,
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0
+    )
+    return keep_vehicle_connected_bev(
+        drivable_bev
+    )
+
+
+def keep_vehicle_connected_bev(drivable_bev):
+    """Remove BEV islands not connected near the vehicle centreline."""
+
+    # 작은 점이나 한 픽셀 선이 차량에 가장 가깝다는 이유로 seed가 되지
+    # 않도록 3x3 내부를 가진 안정된 영역에서 시작점을 고른다.
+    stable_seed_mask = cv2.erode(
+        drivable_bev,
+        ROAD_BEV_SEED_KERNEL,
+        iterations=1
+    )
+    if not cv2.countNonZero(stable_seed_mask):
+        return np.zeros_like(drivable_bev)
+
+    maximum_distance_px = (
+        ROAD_BEV_MAX_SEED_DISTANCE_M
+        / BEV_RESOLUTION
+    )
+    maximum_distance_squared = maximum_distance_px ** 2
+    (
+        selected_distance_squared,
+        _maximum,
+        seed_point,
+        _maximum_location
+    ) = cv2.minMaxLoc(
+        ROAD_BEV_SEED_DISTANCE_SQUARED,
+        mask=stable_seed_mask
+    )
+    if selected_distance_squared > maximum_distance_squared:
+        return np.zeros_like(drivable_bev)
+
+    flood_image = drivable_bev.copy()
+    component_area, _image, _mask, _rect = cv2.floodFill(
+        flood_image,
+        None,
+        seedPoint=seed_point,
+        newVal=128,
+        loDiff=0,
+        upDiff=0,
+        flags=8
+    )
+    if component_area < ROAD_BEV_MIN_COMPONENT_AREA:
+        return np.zeros_like(drivable_bev)
+
+    return cv2.compare(
+        flood_image,
+        128,
+        cv2.CMP_EQ
     )
 
 
@@ -845,12 +983,221 @@ def draw_result_path(bev_image, result):
         )
 
 
+def draw_white_boundary_fits(
+    bev_image,
+    boundaries,
+    override_color=None
+):
+    """Draw finite observed white-boundary fits on an existing BEV panel."""
+
+    for _side, line, points, color in boundaries:
+        projected_points = ordered_projected_line_points(
+            line,
+            points
+        )
+        if len(projected_points) < 2:
+            continue
+        draw_metric_polyline(
+            bev_image,
+            projected_points,
+            override_color
+            if override_color is not None
+            else color
+        )
+
+
+def ordered_projected_line_points(line, points):
+    """Project observations onto a fitted line and order them along it."""
+
+    if not line.valid or len(points) < 2:
+        return []
+    direction = line_direction(line)
+    projected_points = [
+        project_point_to_line(point, line)
+        for point in points
+    ]
+    projected_points.sort(
+        key=lambda point: (
+            point.x * direction[0]
+            + point.y * direction[1]
+        )
+    )
+    return projected_points
+
+
+def draw_metric_polyline(
+    bev_image,
+    points,
+    color,
+    thickness=2
+):
+    """Draw one vehicle-frame metric polyline on an existing BEV image."""
+
+    pixels = []
+    for point in points:
+        pixel = metric_to_bev_pixel(point)
+        if (
+            0 <= pixel[0] < BEV_WIDTH
+            and 0 <= pixel[1] < BEV_HEIGHT
+        ):
+            pixels.append(pixel)
+    if len(pixels) < 2:
+        return
+    cv2.polylines(
+        bev_image,
+        [np.asarray(pixels, dtype=np.int32)],
+        False,
+        color,
+        thickness,
+        cv2.LINE_AA
+    )
+
+
+def shift_white_boundary_inward(
+    side,
+    line,
+    points,
+    distance_m
+):
+    """Return fitted boundary points shifted toward the road centre."""
+
+    projected_points = ordered_projected_line_points(
+        line,
+        points
+    )
+    if not projected_points:
+        return []
+
+    mean_x = sum(
+        point.x
+        for point in projected_points
+    ) / len(projected_points)
+    signed_center_distance = (
+        line.a * mean_x
+        + line.c
+    )
+    if abs(signed_center_distance) > 1e-8:
+        normal_sign = (
+            1.0
+            if signed_center_distance > 0.0
+            else -1.0
+        )
+    else:
+        expected_inward_y = (
+            -1.0
+            if side == "left"
+            else 1.0
+        )
+        normal_sign = (
+            1.0
+            if line.b * expected_inward_y >= 0.0
+            else -1.0
+        )
+
+    shift_x = normal_sign * distance_m * line.a
+    shift_y = normal_sign * distance_m * line.b
+    return [
+        MetricPoint(
+            point.x + shift_x,
+            point.y + shift_y
+        )
+        for point in projected_points
+    ]
+
+
+def draw_white_lane_geometry(
+    bev_image,
+    boundaries
+):
+    """Draw white boundaries, road centre, line1 and line2 on one panel."""
+
+    draw_white_boundary_fits(
+        bev_image,
+        boundaries,
+        WHITE_GEOMETRY_BOUNDARY_COLOR
+    )
+
+    center_candidates = []
+    has_line1 = False
+    has_line2 = False
+    for side, line, points, _color in boundaries:
+        quarter_points = shift_white_boundary_inward(
+            side,
+            line,
+            points,
+            WHITE_ROAD_QUARTER_WIDTH_M
+        )
+        center_points = shift_white_boundary_inward(
+            side,
+            line,
+            points,
+            WHITE_ROAD_HALF_WIDTH_M
+        )
+        if side == "left":
+            has_line1 = bool(quarter_points)
+            draw_metric_polyline(
+                bev_image,
+                quarter_points,
+                WHITE_GEOMETRY_LINE1_COLOR
+            )
+        else:
+            has_line2 = bool(quarter_points)
+            draw_metric_polyline(
+                bev_image,
+                quarter_points,
+                WHITE_GEOMETRY_LINE2_COLOR
+            )
+        center_candidates.extend(center_points)
+
+    if len(center_candidates) >= 2:
+        center_line = refine_line(
+            center_candidates,
+            list(range(len(center_candidates)))
+        )
+        center_points = ordered_projected_line_points(
+            center_line,
+            center_candidates
+        )
+        draw_metric_polyline(
+            bev_image,
+            center_points,
+            WHITE_GEOMETRY_CENTER_COLOR
+        )
+
+    legend = []
+    if boundaries:
+        legend.extend((
+            ("WHITE", WHITE_GEOMETRY_BOUNDARY_COLOR),
+            ("CENTER", WHITE_GEOMETRY_CENTER_COLOR)
+        ))
+    if has_line1:
+        legend.append(
+            ("LINE1", WHITE_GEOMETRY_LINE1_COLOR)
+        )
+    if has_line2:
+        legend.append(
+            ("LINE2", WHITE_GEOMETRY_LINE2_COLOR)
+        )
+    for index, (label, color) in enumerate(legend):
+        cv2.putText(
+            bev_image,
+            label,
+            (5, 15 + index * 15),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.38,
+            color,
+            1,
+            cv2.LINE_AA
+        )
+
+
 def render_color_bev_path(
     frame,
     result,
     map_x,
     map_y,
-    drivable_bev
+    drivable_bev,
+    hsv_roi
 ):
     """Render color result and drivable mask side by side for debugging."""
 
@@ -862,18 +1209,41 @@ def render_color_bev_path(
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=(0, 0, 0)
     )
-    # 왼쪽: 원본 컬러 BEV와 최종 경로.
-    # 오른쪽: 검출 결과를 바로 검증하기 위한 흰색 이진 마스크.
+    # 왼쪽: 원본 컬러 BEV와 최종 노란 중앙 경로.
+    # 가운데: 주행 가능 영역 이진 마스크.
+    # 오른쪽: 흰선 바깥 경계와 흰선 기반 세 중심 경로.
     drivable_view = cv2.cvtColor(
         drivable_bev,
         cv2.COLOR_GRAY2BGR
     )
+    white_geometry_view = color_bev.copy()
 
+    white_boundaries = detect_white_boundaries(
+        hsv_roi
+    )
+    draw_white_boundary_fits(
+        color_bev,
+        white_boundaries
+    )
+    draw_white_boundary_fits(
+        drivable_view,
+        white_boundaries
+    )
     draw_result_path(color_bev, result)
     draw_result_path(drivable_view, result)
+    draw_white_lane_geometry(
+        white_geometry_view,
+        white_boundaries
+    )
 
     return cv2.hconcat(
-        [color_bev, BEV_VIEW_SEPARATOR, drivable_view]
+        [
+            color_bev,
+            BEV_VIEW_SEPARATOR,
+            drivable_view,
+            BEV_VIEW_SEPARATOR,
+            white_geometry_view
+        ]
     )
 
 
@@ -1386,6 +1756,161 @@ def get_inlier_points(
         )
         < RANSAC_DISTANCE_THRESHOLD
     ]
+
+
+def extract_white_boundary_points(
+    white_mask,
+    side
+):
+    """Extract the road-side edge of the largest white component per side."""
+
+    roi_mask = white_mask[
+        WHITE_ROI_Y_START:IMAGE_HEIGHT,
+        :
+    ]
+    (
+        component_count,
+        labels,
+        stats,
+        centroids
+    ) = cv2.connectedComponentsWithStats(
+        roi_mask,
+        connectivity=8
+    )
+
+    candidate_labels = []
+    for label in range(1, component_count):
+        area = stats[label, cv2.CC_STAT_AREA]
+        center_x = centroids[label, 0]
+        if area < WHITE_MIN_COMPONENT_AREA:
+            continue
+        if side == "left" and center_x >= CX:
+            continue
+        if side == "right" and center_x < CX:
+            continue
+        candidate_labels.append(label)
+
+    if not candidate_labels:
+        return []
+
+    selected_label = max(
+        candidate_labels,
+        key=lambda label: stats[
+            label,
+            cv2.CC_STAT_AREA
+        ]
+    )
+    points = []
+
+    for local_v in range(
+        0,
+        roi_mask.shape[0],
+        WHITE_ROW_STEP_PX
+    ):
+        component_x = np.flatnonzero(
+            labels[local_v] == selected_label
+        )
+        if component_x.size == 0:
+            continue
+
+        # 도로폭 0.700m의 기준이 흰선 바깥쪽 끝이므로 왼쪽 흰선은
+        # 가장 왼쪽, 오른쪽 흰선은 가장 오른쪽 경계를 사용한다.
+        if side == "left":
+            image_u = int(component_x[0])
+        else:
+            image_u = int(component_x[-1])
+        image_v = local_v + WHITE_ROI_Y_START
+        metric = pixel_to_ground(
+            image_u,
+            image_v
+        )
+        if metric is None:
+            continue
+        if not (
+            BEV_X_MIN <= metric.x <= BEV_X_MAX
+            and BEV_Y_MIN <= metric.y <= BEV_Y_MAX
+        ):
+            continue
+        points.append(metric)
+
+    return points
+
+
+def fit_white_boundary(points):
+    """Fit and trim one observed white road boundary in metric coordinates."""
+
+    if len(points) < WHITE_MIN_FIT_POINTS:
+        return LineModel(), []
+
+    initial_line = refine_line(
+        points,
+        list(range(len(points)))
+    )
+    if not initial_line.valid:
+        return LineModel(), []
+
+    inlier_points = [
+        point
+        for point in points
+        if point_line_distance(
+            point,
+            initial_line
+        ) <= WHITE_FIT_DISTANCE_THRESHOLD_M
+    ]
+    if len(inlier_points) < WHITE_MIN_FIT_POINTS:
+        return LineModel(), []
+    if point_set_span(inlier_points) < WHITE_MIN_FIT_SPAN_M:
+        return LineModel(), []
+
+    fitted_line = refine_line(
+        inlier_points,
+        list(range(len(inlier_points)))
+    )
+    if not fitted_line.valid:
+        return LineModel(), []
+
+    final_points = [
+        point
+        for point in inlier_points
+        if point_line_distance(
+            point,
+            fitted_line
+        ) <= WHITE_FIT_DISTANCE_THRESHOLD_M
+    ]
+    if len(final_points) < WHITE_MIN_FIT_POINTS:
+        return LineModel(), []
+
+    return fitted_line, final_points
+
+
+def detect_white_boundaries(hsv_roi):
+    """Return fitted left/right white boundaries for debug visualization."""
+
+    white_mask = make_roi_color_mask(
+        hsv_roi,
+        WHITE_LOW,
+        WHITE_HIGH
+    )
+    white_mask[:WHITE_ROI_Y_START, :] = 0
+
+    boundaries = []
+    for side, color in (
+        ("left", WHITE_LEFT_COLOR),
+        ("right", WHITE_RIGHT_COLOR)
+    ):
+        points = extract_white_boundary_points(
+            white_mask,
+            side
+        )
+        line, inliers = fit_white_boundary(
+            points
+        )
+        if line.valid and inliers:
+            boundaries.append(
+                (side, line, inliers, color)
+            )
+
+    return boundaries
 
 
 def build_primary_chain(points, start, second):
@@ -2176,7 +2701,7 @@ def append_segment(
 # ============================================================
 
 class SimulatorCameraCapture(Node):
-    """Set the PhysiCar camera tilt once and keep the latest JPEG frame."""
+    """Keep the PhysiCar camera tilted and retain the latest JPEG frame."""
 
     def __init__(self, node_name="amet_bev_sim_capture"):
         super().__init__(
@@ -2205,18 +2730,32 @@ class SimulatorCameraCapture(Node):
             )
         )
 
-        self.tilt_timer = (
+        # 최초 명령은 ROS discovery가 끝나는 즉시 보내고, 이후에는
+        # 시뮬레이터의 피치 초기화를 막기 위해 낮은 주기로 재발행한다.
+        self.initial_tilt_timer = (
             self.create_timer(
                 0.1,
-                self.publish_tilt_once
+                self.publish_initial_tilt
+            )
+        )
+        self.tilt_timer = (
+            self.create_timer(
+                CAMERA_TILT_COMMAND_PERIOD_SEC,
+                self.publish_tilt
             )
         )
 
-    def publish_tilt_once(self):
+    def publish_initial_tilt(self):
 
         if self.tilt_sent:
+            self.initial_tilt_timer.cancel()
             return
 
+        self.publish_tilt()
+        if self.tilt_sent:
+            self.initial_tilt_timer.cancel()
+
+    def publish_tilt(self):
         # 생성자에서 바로 발행하면 ROS discovery 전에 유실될 수 있다.
         if (
             self.tilt_publisher
@@ -2234,17 +2773,22 @@ class SimulatorCameraCapture(Node):
             command
         )
 
+        # 최초 명령에서만 카메라 안정화 시간을 적용한다. 이후 주기적인
+        # 재발행 때문에 매번 영상 입력을 막아서는 안 된다.
+        if self.tilt_sent:
+            return
+
         self.tilt_sent = True
         self.camera_ready_at = (
             time.monotonic()
             + CAMERA_SETTLE_SEC
         )
-        self.tilt_timer.cancel()
 
         self.get_logger().info(
-            "Published camera tilt once: "
+            "Publishing camera tilt continuously: "
             f"{CAMERA_TILT_COMMAND_DEG:.1f} deg "
-            f"({command.data:.6f} rad)"
+            f"({command.data:.6f} rad), "
+            f"period={CAMERA_TILT_COMMAND_PERIOD_SEC:.1f}s"
         )
 
     def on_image(self, message):
@@ -2770,7 +3314,8 @@ def main():
                     result,
                     bev_map_x,
                     bev_map_y,
-                    drivable_bev
+                    drivable_bev,
+                    hsv_roi
                 )
                 web_viewer.publish(color_bev)
                 visualization_time_total_sec += (

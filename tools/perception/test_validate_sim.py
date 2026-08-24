@@ -9,6 +9,7 @@ import math
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -83,6 +84,35 @@ def test_truth_light_state_prefers_red():
     assert V.truth_light_state(_lights("green")) == "GREEN"
 
 
+def test_load_records_rejects_missing_validation_topics():
+    """토픽을 빼먹은 bag 이 수치 몇 개만으로 거짓 합격하면 안 된다."""
+    class IncompleteBag:
+        types = {
+            V.STATE_TOPIC: "amet_msgs/msg/PerceptionState",
+            V.OBJECTS_TOPIC: "std_msgs/msg/String",
+            V.POSE_TOPIC: "geometry_msgs/msg/PoseStamped",
+        }
+
+        def messages(self, _topics):
+            return iter(())
+
+    class BagContext:
+        def __enter__(self):
+            return IncompleteBag()
+
+        def __exit__(self, *_args):
+            return False
+
+    with mock.patch.object(V, "open_bag", return_value=BagContext()):
+        try:
+            V.load_records(Path("incomplete-bag"))
+        except SystemExit as exc:
+            assert V.LATENCY_TOPIC in str(exc)
+            assert V.GREEN_FLAG_TOPIC in str(exc)
+        else:
+            raise AssertionError("필수 검증 토픽 누락을 받아들였다")
+
+
 # ── 판정 ────────────────────────────────────────────────────────────────
 
 def _records(states, cones=((1.5, 0.4),), light="green", flags=(), duration=4.0):
@@ -116,7 +146,7 @@ def test_correct_bearing_passes_sign_check():
     assert _check(report, "방위 부호")[3]
     assert _check(report, "방위 오차")[3]
     assert _check(report, "콘 recall")[3]
-    # 거리는 게이트가 아니다 — 아래 test_range_is_reported_not_gated 참고
+    # 거리는 게이트가 아니다 — test_range_is_reported_not_gated 참고
     assert not any(c[0].startswith("거리 오차") for c in report["checks"])
 
 
@@ -150,7 +180,7 @@ def test_green_confirmed_on_green_is_not_false_go():
 
 
 def test_stale_green_latch_is_caught():
-    """지난 주행의 래치가 넘어온 경우. 정답이 RED 인데 깃발이 서 있다."""
+    """지난 주행의 래치가 넘어온 경우. 정답 GREEN 보다 깃발이 먼저 선다."""
     states = [_state(t / 10.0) for t in range(20)]
     records = _records(states, light="red", flags=[(0.0, True)])
     assert not _check(V.evaluate(records), "green_flag 이월")[3]
@@ -167,13 +197,12 @@ def test_fresh_green_latch_passes():
 
 
 def test_green_latch_not_judged_when_light_is_green_from_the_start():
-    """정답이 처음부터 GREEN 이면 이월인지 아닌지 **알 수 없다** — 불합격 처리하면 오진이다.
+    """정답이 처음부터 GREEN 이면 이월인지 아닌지 **알 수 없다** — 불합격은 오진이다.
 
-    2026-08-24 v15 자율주행 랩(신호등 초록 고정)을 실제로 오진했다.
+    2026-08-24 v15 자율주행 랩(신호등 초록 고정)을 실제로 그렇게 오진했다.
     """
     states = [_state(t / 10.0) for t in range(20)]
-    records = _records(states, light="green", flags=[(0.0, True)])
-    report = V.evaluate(records)
+    report = V.evaluate(_records(states, light="green", flags=[(0.0, True)]))
     assert not any(c[0].startswith("green_flag 이월") for c in report["checks"])
     assert any("판정하지 않았다" in n for n in report["notes"])
 
@@ -200,7 +229,7 @@ def test_range_is_reported_not_gated():
     """거리는 **판정하지 않는다.**
 
     2026-08-24 에 게이트로 썼다가 v15 를 오진했다 — "1.5~3 m 편향 +1.3 m" 로 모델
-    회귀라 결론냈는데, 오버레이를 보니 v15 박스는 콘에 맞고 **우리 정답 투영이**
+    회귀라 결론냈는데, 확대 오버레이를 보니 v15 박스는 콘에 맞고 **우리 정답 투영이**
     어긋나 있었다. 정답이 틀렸을 때 모델을 탓하지 않도록 게이트에서 뺐다.
     """
     truth = V.truth_cones(_objects((1.5, 0.4)), (0.0, 0.0, 0.0, 0.0), PITCH)[0]

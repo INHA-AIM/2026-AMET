@@ -16,6 +16,7 @@
 | 학습 세트 (폐기) | `cones_v1` — 신호등 라벨이 박스 하나만큼 아래로 | **쓰지 말 것** |
 | **배포 모델** | `models/object_detection/v15_refined/best_ncnn_model/` | **현재** |
 | 검출기 노드 | `amet_perception/detector_node.py` + `amet_bringup/launch/detector.launch.py` | 완료 |
+| **v15 시뮬 통합 검증** | [`docs/perception-v15-sim-validation.md`](docs/perception-v15-sim-validation.md) | 도구·회귀 테스트 완료, **v15 bag 녹화 대기** |
 | road source layer/학습 도구 | `generate_road_labels.py` + `build_road_sem_dataset.py` | 구현·샘플 검증 완료 |
 | road runtime | `road_sem_node.py` + 독립 `road_sem.launch.py` | shadow 준비, **모델 미학습** |
 
@@ -48,7 +49,10 @@
 
 **다음 (우선순위 순)**
 
-1. **Pi 실측** — 아래 2번과 함께 08-25 에 한다. 배포 모델은 `v15_refined` 로 교체 완료
+1. **v15 시뮬 통합 검증** — 자율주행 1랩(`20260824_083924_v15_auto_lap`)은 **합격**했다
+   (지연 35.6 ms, 근거리 콘 recall 1.000, 유령 검출 0.059 = v12 와 동일, 거짓 GO 0).
+   남은 것은 **출발선 세션을 빨강에서 시작해** 다시 녹화하는 것이다 — 초록 고정 세션은
+   `green_flag` 이월을 판정할 수 없다
 2. **Pi 실측** — 프레임 예산 66.7 ms 안에 드는지. **`ncnn_threads` 를 1/2/4 로 바꿔가며,
    다른 노드를 모두 띄운 상태에서** 잰다(한가한 Pi 값은 의미가 적다). NCNN 스레드 수가
    가용 코어보다 많으면 스핀 대기로 **15배** 느려진다 — 코드스페이스에서 320 ms 였던 것이
@@ -66,6 +70,11 @@
 7. **남은 데이터 보강** — ~~콘 재배치~~(08-23 완료: 슬라럼 + 분산 2 세션), 속도 변화
 8. ~~S4 오버레이~~ / ~~신호등 라벨 수정~~ / ~~검출기 시뮬 검증~~ / ~~min_box_px 클래스별~~ /
    ~~패널 기하~~ / ~~색 정제~~ / ~~HSV 후처리~~ / ~~지연 원인 규명~~ — 완료
+
+수집 노드는 **반드시 `--params-file config/sim/system.yaml` 과 함께** 띄운다. 빠뜨리면
+`use_sim_time` 이 false 로 돌아 정답 pose 만 시스템 시계로 찍히고, **프레임 수·검출률·지연은
+정상으로 보이는데** 자동 라벨과 `validate_sim.py` pose 매칭이 전부 실패한다(s2-runbook §10.1).
+`record_session.sh` 가 녹화 전에 잡아 준다.
 
 수집을 다시 할 때는 노드 둘을 띄우고:
 
@@ -112,6 +121,15 @@ lamp_r 0.02784` 로 들어온다). 시뮬 카메라에는 렌즈 왜곡도 설�
 (`k1=-0.045, k2=-0.0001, k3=0.001, p1=-0.0003, p2=-0.0001`, center 0.5 0.5) — 우리 투영은
 핀홀이라 화면 중앙 근처는 0.3 px 수준이지만 가장자리에서는 커진다. 둘 다 **S4 오버레이로
 화면 중앙/가장자리를 나눠 재측정한 뒤** 필요하면 모델링한다.
+
+**신호등 색 변경이 카메라에 반영되지 않을 수 있다** (2026-08-24 확인). 시뮬은 색 변경을
+'램프색이 구워진 모델 remove+create' 로 하는데 gz **센서** 렌더 씬이 그 교체를 놓친다 —
+웹 뷰어는 바뀌는데 `/camera/image_raw` 는 그대로다(실측: 점등 GREEN 550 px 고정, API 는
+red/green/red). API 는 상태를 **먼저 커밋하고 롤백하지 않으므로**(`sim_api.py`
+`_set_light_target` / `_finish_yellow`) 이때 **틀리는 쪽은 정답이다.** `/sim/api/reset` 은
+"Light STATES are preserved" 라 못 고친다. **뷰어를 근거로 삼지 말 것** — 녹화 전에
+`record_session.sh` 가 카메라와 대조한다. 색 전환 장면은 08-23 세션 재생으로 검증한다
+(s2-runbook §10).
 
 **신호등 색(적/녹)은 `/sim/api/objects` 에 없다.** `/sim/api/traffic_lights` 의 `state` 에만
 있고, 그래서 `sim_truth_publisher` 가 `~/traffic_lights` 로 재발행하며 녹화 필수 토픽이다.

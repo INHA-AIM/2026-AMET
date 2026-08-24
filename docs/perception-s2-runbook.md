@@ -841,15 +841,171 @@ ROAD_G_HIGH   seed 도달   면적    변동
 **VNC·SSH 에서 트랙바는 느리고 기록이 안 남는다.** 표로 내면 그대로 커밋해서 근거가 된다.
 신호등 HSV 를 그렇게 잡았고 한 번에 답이 나왔다(학습 runbook §21).
 
+## 11. 신호등 색이 카메라에 반영되지 않는다 (2026-08-24, 시뮬 쪽 문제)
+
+**`POST /sim/api/traffic_lights/<name>` 이 `/camera/image_raw` 에 반영되지 않는 경우가 있다.**
+웹 뷰어에서는 색이 바뀌는데 ROS 카메라 이미지는 그대로다. 뷰어를 근거로 삼으면 안 된다.
+
+실측 (차량 출발선 정지, 원본 프레임의 램프 영역 픽셀을 직접 셈):
+
+| POST | `/sim/api/traffic_lights` | 카메라 점등 픽셀 |
+|---|---|---|
+| red | red | GREEN 550 px |
+| green | green | GREEN 550 px |
+| red | red | GREEN 550 px |
+
+같은 세 프레임에서 `traffic_diag` 도 `G=1.00` 고정이었다. 18 초 녹화에서 정답은
+red→green→yellow 로 바뀌는데 이미지는 한 번도 변하지 않았다.
+
+### 왜 정답이 틀린 값이 되나
+
+시뮬은 색 변경을 **램프색이 구워진 SDF 변형 모델을 remove + create** 하는 방식으로 한다
+(`sim_api.py:_apply_light_state`). 문제는 상태를 먼저 커밋한다는 것이다.
+
+```python
+_lights[name] = sig                          # 상태를 먼저 커밋
+if not _apply_light_state(world, name, sig): # 재스폰
+    return False, sig, "state change failed" # 롤백하지 않는다
+```
+
+`green→red`(노랑 경유) 경로는 반환값조차 확인하지 않는다.
+
+```python
+_lights[name] = sig
+_apply_light_state(world, name, sig)          # 반환값 무시
+logging.info("light %s: yellow -> %s", ...)   # 실패해도 성공처럼 기록
+```
+
+그래서 gz **센서** 렌더 씬이 교체를 반영하지 못하면 **API·정답만 새 색이 되고 이미지는 옛
+색으로 남는다.** `sim_truth_publisher` 가 그 API 를 재발행하므로 **bag 의 정답이 틀린다** —
+검출기는 맞게 봤는데 `validate_sim.py` 가 거짓 GO 로 판정한다. 조도 슬라이더가 gz 센서
+렌더에 닿지 않는 것과 같은 계열이다(CLAUDE.md "카메라").
+
+`/sim/api/reset` 은 주석에 *"Light STATES are preserved"* 라고 못 박혀 있어 **멈춘 램프를
+되돌리지 못한다.** 시뮬은 대회 제공물이라 우리가 고칠 수 없다(임의 변경은 실격).
+
+### 대응
+
+**녹화 전에 카메라를 근거로 정답을 맞춘다.** `record_session.sh` 가 자동으로 대조한다
+(`light_consistency.py`) — 어긋나면 녹화를 거부하고, 신호등이 멀어 검출기가 색을 확신하지
+못할 때는 건너뛴다(콘 장면을 막지 않는다).
+
+```
+신호등 정답·카메라 대조 중...
+  카메라 GREEN = 정답 GREEN
+```
+
+어긋났을 때는 **카메라가 보고 있는 색을 POST** 해서 정답을 이미지에 맞춘다. 색을 바꾸는 게
+아니라 **정답을 고치는 것**이고, 이러면 bag 이 내부적으로 정합한다.
+
+```bash
+curl -X POST -H 'Content-Type: application/json' -d '{"state":"green"}' \
+  http://localhost/sim/api/traffic_lights/light1
+```
+
+색 **전환**이 필요한 장면(거짓 GO·출발 래치 검증)은 이 상태에서 시뮬로 만들 수 없다.
+대신 **08-23 세션을 새 모델로 재생**한다 — 같은 입력이라 v12 와 직접 비교되고, 시뮬의
+렌더 문제를 통째로 우회한다(§6.5의 격리 도메인 재생).
+
+```bash
+ROS_DOMAIN_ID=42 ros2 launch amet_bringup detector.launch.py profile:=sim \
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
+ROS_DOMAIN_ID=42 ros2 bag play data/sessions/20260823_204456_detector_v12_red2green/bag \
+  --clock </dev/null
+```
+
+### 검출기 출력이 빠진 채 녹화되는 것도 막는다
+
+같은 날 `EXTRA_TOPICS` 를 export 한 셸이 아닌 곳에서 실행해 **세션 3개를 검출기 토픽 없이**
+녹화했다(주행은 정상, 13 토픽). `validate_sim.py` 가 쓸 수 없어 전부 버렸다. 이제
+검출기가 떠 있는데 그 출력이 녹화 목록에 없으면 거부한다.
+
+```
+ERROR: 검출기가 떠 있는데 그 출력이 녹화 목록에 없다.
+  EXTRA_TOPICS 를 녹화 명령과 같은 줄에 주세요 (export 는 셸을 옮기면 날아갑니다).
+```
+
+넘기려면 `SKIP_DETECTOR_CHECK=1` / `SKIP_LIGHT_CHECK=1`.
+
+### 자율주행 상태로 녹화하기
+
+손주행과 자율주행은 궤적 분포가 다르다(자율은 라인이 일정하고 코너 진입이 반복적). 둘 다
+모은다. 자율 스택은 세 노드가 필요하고 **차로 인지(`bev.py`)가 멈추면 차가 서기만 한다** —
+`planning_lane` 이 0 Hz 면 그걸 먼저 확인한다(2026-08-24 에 CPU 0.0% 로 멈춰 있었다).
+
+```bash
+ros2 run amet_lidar_perception lidar_obstacle_node --ros-args \
+  --params-file install/amet_bringup/share/amet_bringup/config/sim/system.yaml
+python3 src/amet_perception/amet_perception/opencv/bev.py     # /amet/perception/planning_lane
+ros2 run amet_planning_control control_node --ros-args \
+  --params-file install/amet_bringup/share/amet_bringup/config/sim/system.yaml \
+  -p minimum_confidence:=0.0 -p input_timeout_sec:=1.5 -p enable_motion:=true
+```
+
+제어 노드를 죽이면 **잔여 명령으로 차가 천천히 계속 돈다**(90 초에 26°). 정지시키려면
+`/cmd_vel` 에 0 을 몇 번 쏘고 나서 텔레포트한다 — 안 그러면 텔레포트가 곧 흐트러진다.
+
+```bash
+ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist '{linear: {x: 0.0}, angular: {z: 0.0}}'
+```
+
+### 11.1 카메라·정답 시계 점검 (녹화 전)
+
+`check_bag.py` 가 같은 것을 보지만 **녹화가 끝난 뒤**다. 2026-08-24 에 정답 재발행 노드를
+**`--params-file` 없이** 띄워 `use_sim_time` 이 기본값 false 로 돌았다.
+
+```
+/clock                              header 3119.070   sim
+/camera/image_raw/compressed        header 3119.095   sim
+/joint_states                       header 3119.105   sim
+/odom                               header 3119.100   sim
+/sim_truth_publisher/vehicle_pose   header 1787560227.456   ← 시스템 시계
+```
+
+정답 pose 만 시스템 시계로 찍혀 **시작 시각 차이 −1787557108 s** 가 됐다. 130 초를 녹화한
+뒤에야 알았고, 자동 라벨도 `validate_sim.py` 의 pose 매칭(60 ms 허용)도 전부 실패하는
+bag 이었다. 프레임 수·검출률·지연은 전부 정상으로 보이기 때문에 눈으로는 못 잡는다.
+
+**파라미터 파일을 빠뜨리지 않는다** — `use_sim_time: true` 가 거기 있다.
+
+```bash
+ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/sim/system.yaml
+```
+
+이제 `record_session.sh` 가 녹화 전에 두 stamp 를 직접 비교한다(`clock_check.py`).
+
+```
+카메라·정답 시계 대조 중...
+  같은 시계 (차이 -30 ms)
+```
+
+넘기려면 `SKIP_CLOCK_CHECK=1`.
+
+### 11.2 백그라운드로 녹화할 때 SIGINT 는 듣지 않는다
+
+`record_session.sh` 를 `&` 로 띄우면 `ros2 bag record` 가 **SIGINT 를 무시한다**(프로세스
+그룹이 분리돼 키보드 처리가 꺼진 상태 — U3 와 같은 계열). `kill -INT` 를 프로세스와
+프로세스그룹 양쪽에 보내도 계속 녹화했다. **`SIGTERM` 은 정상 마감한다** — `metadata.yaml`
+이 제대로 쓰인다.
+
+```bash
+kill -TERM <ros2 bag record PID>     # metadata.yaml 까지 정상 기록됨
+```
+
+대화형으로 쓸 때는 Ctrl+C 가 정상 동작하므로 이 문제는 없다. 자동화 스크립트에서만
+주의한다 — **INT 가 안 먹는다고 방치하면 bag 이 계속 커진다**(실제로 1~2 랩 의도가 3 랩
+698 MB 가 됐다).
+
 ---
 
-## 11. 시뮬 통합 검증 — 합격/불합격을 도구가 낸다 (2026-08-24)
+## 12. 시뮬 통합 검증 — 합격/불합격을 도구가 낸다 (2026-08-24)
 
 `val mAP` 는 **모델**을 재고 이건 **파이프라인**을 잰다. 둘은 다르다. mAP 0.97 인
 모델이라도 방위 부호가 뒤집혀 있거나, 지연이 예산을 넘거나, 지난 주행의 출발 래치가
 살아 있으면 주행은 실패한다 — 그리고 그 셋 중 어느 것도 mAP 에 나타나지 않는다.
 
-### 11.1 왜 bag 하나로 다 되나
+### 12.1 왜 bag 하나로 다 되나
 
 녹화한 bag 안에 **검출기 출력과 시뮬 정답이 같이** 들어 있다.
 
@@ -862,7 +1018,7 @@ ROAD_G_HIGH   seed 도달   면적    변동
 같은 레코더가 같은 시계로 기록했으므로 추가 실행 없이 대조된다. 그래서 판정 도구는
 **ROS 없이 학습 PC 에서도** 돈다(`bag_reader`).
 
-### 11.2 절차
+### 12.2 절차
 
 ```bash
 # 1) 검출기를 띄운 채 녹화한다 (§6 과 같다)
@@ -888,7 +1044,7 @@ python3 tools/perception/validate_sim.py A/bag B/bag --label v12 --label v15
 콘을 **주행 중에 옮기지 않는다.** 물체 정답은 5 Hz 라, 움직이는 콘은 방위·거리 오차에
 지연분이 섞인다. 도구가 이걸 감지하면 경고한다.
 
-### 11.3 판정 항목과 근거
+### 12.3 판정 항목과 근거
 
 | 항목 | 기준 | 왜 이 값인가 |
 |---|---|---|
@@ -908,24 +1064,36 @@ python3 tools/perception/validate_sim.py A/bag B/bag --label v12 --label v15
 비슷한 거리의 콘이 양옆에 있을 때 짝이 어긋나 부호가 틀린 것처럼 보인다 — 실제로
 v12 에서 10.8% 가 그렇게 나와 한 번 오진했다. 거울상 대조는 짝짓기와 무관하다.
 
-### 11.4 거리 추정은 3 m 밖에서 발산한다
+### 12.4 거리는 **판정하지 않는다** — 우리 정답이 먼저 틀린다
 
-이 도구를 만들면서 처음 정량화됐다. `light_sweep` 세션에서 원거리 콘만 있을 때
-거리 오차 중앙값이 **22.5 m** 였다.
+처음엔 거리 오차를 게이트로 썼다. 그리고 **v15 를 오진했다.**
 
-지면 가정(`_range_from_ground`)은 박스 아랫변이 지평선에 가까워질수록 발산한다 —
-1 px 의 차이가 먼 거리에서 몇 미터다. 구조적인 것이라 모델을 바꿔도 안 없어진다.
+자율주행 랩에서 "1.5~3 m 편향 +1.3 m" 가 나와 "v15 가 콘 박스를 타이트하게 잡으면서
+아랫변이 올라가 거리가 과대추정된다"고 결론냈다. 근거도 갖췄다 — 콘이 하나만 보이는
+프레임으로 좁혀도 편향이 남았고, PyTorch 와 NCNN 이 같은 값을 냈으니 배포 경로 문제도
+아니었다.
 
-| 참 거리 | 오차 중앙값 (v12, red2green) |
-|---|---|
-| ≤ 1.5 m | 0.13 m |
-| 1.5~3 m | 0.2 m 대 |
-| > 5 m | **수십 m** |
+**틀렸다.** 확대 오버레이를 그려 보니 v15 박스는 콘에 정확히 맞고, **우리 정답 투영이**
+어긋나 있었다. 재고 있던 것이 모델 오차가 아니라 우리 투영 오차였다.
 
-**그래서 `cone_range_m` 은 3 m 이내에서만 믿는다.** 판제에 그 이상을 쓰지 않는다.
-판정도 3 m 이내만 하고, 구간별 값은 참고로 출력한다.
+원인 두 가지:
 
-### 11.5 출발 래치가 지난 주행에서 넘어온다 ★
+* 이 도구의 정답은 `generate_labels` 가 쓰는 **카메라 지연 보정을 적용하지 않는다.**
+* 지연을 0~160 ms 로 쓸어도 **가로 ~6.6 px 상수 오프셋**이 남는다. 지연으로 설명되지
+  않는 잔차이고, `bev.py` 의 경험적 17 deg·`ROW_OFFSET_MEASURED_PX = -6.5` 와 같은
+  계열로 보인다(§12.5 아래 주석).
+
+그래서 거리는 **참고값으로만 출력한다.** 정답이 틀렸을 때 모델을 탓하는 게이트는
+없는 것만 못하다.
+
+구간별 값도 같이 낸다 — 지면 가정 거리는 원거리에서 구조적으로 발산하기 때문이다
+(`light_sweep` 에서 원거리만 있을 때 중앙값 22.5 m). 판제에 `cone_range_m` 을 3 m 밖에서
+쓰지 않는 근거는 그대로 유효하다.
+
+**교훈:** 자동 판정 도구는 자기 정답이 맞다고 가정한다. 그 가정이 깨지면 도구는
+조용히 틀린 결론을 낸다. **눈으로 한 장 확인하는 절차를 게이트 위에 둔다.**
+
+### 12.5 출발 래치가 지난 주행에서 넘어온다 ★
 
 `/traffic_light/green_flag` 는 `TRANSIENT_LOCAL` 이다. 늦게 붙는 구독자가 마지막
 표본을 즉시 받게 하려던 것인데, **검출기를 재시작하지 않고 두 번째 주행을 하면 그
@@ -946,7 +1114,7 @@ ros2 topic pub --once /amet_detector/reset_green_flag std_msgs/msg/Empty {}
 판정 도구의 `green_flag 이월 없음` 항목이 이걸 잡는다. **실차 주행 전에 반드시
 한 번 돌린다** — 예선에서 이게 나오면 되돌릴 방법이 없다.
 
-### 11.6 기준선 (v12_refined, 2026-08-23 세션)
+### 12.6 기준선 (v12_refined, 2026-08-23 세션)
 
 새 모델은 이 값과 비교한다.
 
@@ -960,12 +1128,26 @@ ros2 topic pub --once /amet_detector/reset_green_flag std_msgs/msg/Empty {}
 | 거짓 GO | 0 | 0 | 0 |
 | **판정** | 합격 | 합격 | 합격 |
 
-**v15 는 유령 검출을 여기와 비교한다** — val 의 FP/frame 이 v12 의 두 배로 나왔는데
-(학습 runbook §30.4), 그중 얼마가 측정 아티팩트고 얼마가 진짜인지는 이 표가 답한다.
-val 은 라벨 규약이 바뀌어 비교가 안 되지만, 여기 유령 검출은 **정답 콘이 0 개인
-프레임에서 검출이 났는가**라 규약과 무관하다.
+#### v15 자율주행 1랩 (`20260824_083924_v15_auto_lap`) — **합격**
 
-### 11.7 테스트
+| 지연 중앙값 | p95 | 방위 오차 | 근거리 콘 recall | 유령 검출 | 거짓 GO |
+|---|---|---|---|---|---|
+| 35.6 ms | 67.7 ms | 0.71 deg | 1.000 (2123/2123) | 0.059 | 0 |
+
+**유령 검출 0.059 는 v12 `cones_scattered` 와 정확히 같다.** val 에서 v15 의 FP/frame 이
+v12 의 두 배로 나왔던 것(학습 runbook §30.4)은 **라벨 규약이 바뀌어 생긴 측정
+아티팩트**였다는 뜻이다 — 실제 주행에서는 늘지 않았다. val 은 규약이 달라 비교가
+안 되지만, 여기 유령 검출은 **정답 콘이 0 개인 프레임에서 검출이 났는가**라 규약과
+무관하다.
+
+주의: **p95 67.7 ms 가 프레임 예산 66.7 ms 를 이미 넘었다.** 시뮬 PC 기준이고 Pi 는
+더 느리다.
+
+`green_flag` 이월은 **판정하지 못했다** — 이 세션은 시뮬 렌더 버그(§11) 때문에 신호등을
+초록으로 고정해 두어서, 깃발이 이월된 것인지 정상인지 구분할 근거가 없다. 출발선
+세션은 **빨강에서 시작**해 빨강 → 초록 전이를 담아야 한다.
+
+### 12.7 테스트
 
 ```bash
 python3 tools/perception/test_validate_sim.py     # pytest 없이도 돈다
