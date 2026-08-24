@@ -4,6 +4,13 @@
 #include "Global/global.hpp"
 
 void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플래닝 YAML 파라미터를 검증한다.
+[[nodiscard]] bool IsUsableReferenceLane(const PlanningLane & lane);  // 경로점과 메타데이터의 기본 추종 조건을 검사한다.
+[[nodiscard]] bool IsReferenceInsideWhiteBoundaries(
+  const PlanningLane & lane, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary);  // 겹치는 관측 구간에서 차량 중심 경로가 흰 경계 안인지 검사한다.
+[[nodiscard]] ReferenceLaneSelection SelectReferenceLane(
+  const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters);  // Yellow 우선으로 안전한 기준 경로 하나를 선택한다.
 [[nodiscard]] std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path, const PlanningParameters & parameters);  // 중심선을 일정 간격으로 재샘플링한다.
 [[nodiscard]] std::vector<Point2D> CalculateCandidatePath(

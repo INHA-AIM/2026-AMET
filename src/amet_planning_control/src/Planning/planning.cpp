@@ -11,6 +11,8 @@ using namespace std;
 
 namespace
 {
+constexpr float64 kBoundaryClearanceM = 0.08;
+
 void RequirePositive(float64 value, const char * name)
 {
   if (!IsFinite(value) || value <= 0.0) {
@@ -22,6 +24,29 @@ float64 SmoothStep(float64 ratio)
 {
   const float64 t = ClampValue(ratio, 0.0, 1.0);
   return t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
+}
+
+bool PathYAtX(const std::vector<Point2D> & path, float64 x, float64 & y)
+{
+  for (std::size_t index = 0; index + 1U < path.size(); ++index) {
+    const auto & first = path[index];
+    const auto & second = path[index + 1U];
+    const float64 minimum_x = std::min(first.x, second.x);
+    const float64 maximum_x = std::max(first.x, second.x);
+    if (x < minimum_x || x > maximum_x || maximum_x - minimum_x <= 1.0e-8) continue;
+    const float64 ratio = (x - first.x) / (second.x - first.x);
+    y = first.y + ratio * (second.y - first.y);
+    return IsFinite(y);
+  }
+  return false;
+}
+
+float64 MeanAbsoluteLateralOffset(const std::vector<Point2D> & path)
+{
+  if (path.empty()) return std::numeric_limits<float64>::infinity();
+  float64 total = 0.0;
+  for (const auto & point : path) total += std::abs(point.y);
+  return total / static_cast<float64>(path.size());
 }
 }  // namespace
 
@@ -42,6 +67,93 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
+}
+
+bool IsUsableReferenceLane(const PlanningLane & lane)
+{
+  if (!lane.valid || lane.path.size() < 2U || !IsFinite(lane.heading_rad)) return false;
+  for (const auto & point : lane.path) {
+    if (!IsFinite(point.x) || !IsFinite(point.y)) return false;
+  }
+  return true;
+}
+
+bool IsReferenceInsideWhiteBoundaries(
+  const PlanningLane & lane, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary)
+{
+  if (!IsUsableReferenceLane(lane)) return false;
+  const bool use_left = IsUsableReferenceLane(left_boundary);
+  const bool use_right = IsUsableReferenceLane(right_boundary);
+  if (!use_left && !use_right) return true;
+
+  std::size_t compared = 0U;
+  std::size_t outside = 0U;
+  for (const auto & point : lane.path) {
+    float64 left_y = 0.0;
+    float64 right_y = 0.0;
+    const bool has_left = use_left && PathYAtX(left_boundary.path, point.x, left_y);
+    const bool has_right = use_right && PathYAtX(right_boundary.path, point.x, right_y);
+    if (!has_left && !has_right) continue;
+    ++compared;
+    if ((has_left && point.y > left_y - kBoundaryClearanceM) ||
+      (has_right && point.y < right_y + kBoundaryClearanceM))
+    {
+      ++outside;
+    }
+  }
+  return compared == 0U || outside * 4U <= compared;
+}
+
+ReferenceLaneSelection SelectReferenceLane(
+  const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters)
+{
+  const auto is_safe = [&](const PlanningLane & lane) {
+      if (!IsUsableReferenceLane(lane) ||
+        !IsReferenceInsideWhiteBoundaries(lane, lanes.white_left, lanes.white_right) ||
+        IsPathCollision(lane.path, obstacles, parameters))
+      {
+        return false;
+      }
+      if (IsDrivableGridValid(lanes.drivable_grid)) {
+        const std::size_t outside = CountNonDrivablePathPoints(lane.path, lanes.drivable_grid);
+        if (outside * 4U > lane.path.size()) return false;
+      }
+      return true;
+    };
+
+  const auto select = [&](LaneSource source, const PlanningLane & input) {
+      ReferenceLaneSelection result;
+      result.source = source;
+      result.lane = input;
+      result.lane.drivable_grid = lanes.drivable_grid;
+      if (source != LaneSource::kYellow) {
+        result.lane.confidence = 1.0;
+        result.lane.has_corner = false;
+        result.lane.distance_to_corner_m = 0.0;
+      }
+      return result;
+    };
+
+  if (is_safe(lanes.yellow)) return select(LaneSource::kYellow, lanes.yellow);
+  if (is_safe(lanes.white_center)) {
+    return select(LaneSource::kWhiteCenter, lanes.white_center);
+  }
+
+  const bool line1_safe = is_safe(lanes.white_line1);
+  const bool line2_safe = is_safe(lanes.white_line2);
+  if (line1_safe && line2_safe) {
+    if (MeanAbsoluteLateralOffset(lanes.white_line1.path) <=
+      MeanAbsoluteLateralOffset(lanes.white_line2.path))
+    {
+      return select(LaneSource::kWhiteLine1, lanes.white_line1);
+    }
+    return select(LaneSource::kWhiteLine2, lanes.white_line2);
+  }
+  if (line1_safe) return select(LaneSource::kWhiteLine1, lanes.white_line1);
+  if (line2_safe) return select(LaneSource::kWhiteLine2, lanes.white_line2);
+  return {};
 }
 
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
@@ -300,7 +412,7 @@ PlanningResult PlanLocalPath(
     result.candidates.push_back(candidate_debug);
     if (!candidate_debug.collision) ++result.collision_free_count;
     const float64 cost = candidate_debug.cost;
-    if (cost < best_cost) {
+    if (!candidate_debug.collision && cost < best_cost) {
       best_cost = cost;
       result.status = PlanningStatus::kPlanned;
       result.selected_lateral_offset_m = offset;

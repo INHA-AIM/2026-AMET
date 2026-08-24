@@ -51,8 +51,29 @@ struct PlanningLane
   DrivableGrid drivable_grid;
 };
 
+enum class LaneSource {kNone, kYellow, kWhiteCenter, kWhiteLine1, kWhiteLine2};
+
+struct PerceivedLaneGeometry
+{
+  PlanningLane yellow;
+  PlanningLane white_left;
+  PlanningLane white_center;
+  PlanningLane white_line1;
+  PlanningLane white_line2;
+  PlanningLane white_right;
+  DrivableGrid drivable_grid;
+};
+
+struct ReferenceLaneSelection
+{
+  LaneSource source{LaneSource::kNone};
+  PlanningLane lane;
+  [[nodiscard]] bool valid() const noexcept {return source != LaneSource::kNone && lane.valid;}
+};
+
 struct SharedDrivingState
 {
+  PerceivedLaneGeometry perceived_lanes;
   PlanningLane reference_lane;
   PlanningLane selected_lane;
   std::vector<Obstacle2D> obstacles;
@@ -172,6 +193,7 @@ struct PathTarget
 [[nodiscard]] float64 BicycleYawRate(
   float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
 [[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
+[[nodiscard]] std::string_view LaneSourceName(LaneSource source) noexcept;
 [[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;
 
 #endif  // AMET_PLANNING_CONTROL__GLOBAL__GLOBAL_HPP_
