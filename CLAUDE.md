@@ -202,6 +202,7 @@ ROS 없이 도는 순수 로직 테스트:
 ```bash
 PYTHONPATH=src/amet_perception python3 -m unittest discover -s src/amet_perception/test -p 'test_*.py'
 python3 -m unittest discover -s tools/perception/data_collection -p 'test_*.py'
+python3 -m unittest discover -s tools/perception/vehicle_logging -p 'test_*.py'
 PYTHONPATH=tools/perception/dataset python3 -m unittest discover -s tools/perception/dataset -p 'test_*.py'
 ```
 

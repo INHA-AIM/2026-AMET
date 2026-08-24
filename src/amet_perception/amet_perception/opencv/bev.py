@@ -321,38 +321,9 @@ YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
 ROAD_BEV_MIN_COMPONENT_AREA = 20
 ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
 
-# 주행 가능 영역 중심 궤적은 차량 가까운 BEV 행부터 5cm 간격으로
-# 연속 구간을 추적한다. 다른 갈래로 갑자기 넘어가지 않도록 한 샘플당
-# 허용하는 횡방향 중심 이동을 제한한다.
-DRIVABLE_CENTER_SAMPLE_STEP_M = 0.05
-DRIVABLE_CENTER_SAMPLE_STEP_PX = max(
-    1,
-    int(round(
-        DRIVABLE_CENTER_SAMPLE_STEP_M
-        / BEV_RESOLUTION
-    ))
-)
-DRIVABLE_CENTER_MIN_WIDTH_M = 0.20
-DRIVABLE_CENTER_MIN_WIDTH_PX = max(
-    1,
-    int(round(
-        DRIVABLE_CENTER_MIN_WIDTH_M
-        / BEV_RESOLUTION
-    ))
-)
-DRIVABLE_CENTER_MAX_LATERAL_STEP_M = 0.15
-DRIVABLE_CENTER_MAX_LATERAL_STEP_PX = (
-    DRIVABLE_CENTER_MAX_LATERAL_STEP_M
-    / BEV_RESOLUTION
-)
-DRIVABLE_CENTER_MAX_WIDTH_GROWTH_M = 0.10
-DRIVABLE_CENTER_MAX_WIDTH_GROWTH_PX = (
-    DRIVABLE_CENTER_MAX_WIDTH_GROWTH_M
-    / BEV_RESOLUTION
-)
-DRIVABLE_CENTER_MAX_MISSING_ROWS = 2
-DRIVABLE_CENTER_MIN_POINTS = 3
-DRIVABLE_CENTER_TURN_MIN_POINTS = 2
+# 2026-HMAAC의 largest_component_center()와 동일하게 가장 큰 contour가
+# 이 면적보다 작으면 중심점을 무효로 처리한다.
+DRIVABLE_CENTER_MIN_AREA_PX = 1000.0
 DRIVABLE_CENTER_COLOR = (0, 0, 255)
 _road_image_rows, _road_image_columns = np.ogrid[
     :IMAGE_HEIGHT,
@@ -1096,383 +1067,55 @@ def keep_vehicle_connected_bev(drivable_bev):
     )
 
 
-def mask_line_segments(mask_line):
-    """Return [start, end) nonzero runs in one BEV row or column."""
-
-    active = mask_line > 0
-    padded = np.empty(active.size + 2, dtype=np.int8)
-    padded[0] = 0
-    padded[-1] = 0
-    padded[1:-1] = active
-    changes = np.flatnonzero(np.diff(padded))
-    return list(zip(changes[0::2], changes[1::2]))
-
-
-def segment_distance_to_position(segment, position):
-    """Return the pixel gap from one position to a 1-D mask segment."""
-
-    start, end = segment
-    if position < start:
-        return float(start) - position
-    if position >= end:
-        return position - float(end - 1)
-    return 0.0
-
-
-def smooth_drivable_center_points(points):
-    """Suppress one-row lateral noise without moving path endpoints."""
-
-    if len(points) < 3:
-        return points
-
-    y_values = np.asarray(
-        [point.y for point in points],
-        dtype=np.float64
-    )
-    smoothed_y = y_values.copy()
-    smoothed_y[1:-1] = np.median(
-        np.stack((
-            y_values[:-2],
-            y_values[1:-1],
-            y_values[2:]
-        )),
-        axis=0
-    )
-    return [
-        MetricPoint(point.x, float(y))
-        for point, y in zip(points, smoothed_y)
-    ]
-
-
-def extract_drivable_turn_direction(
-    drivable_bev,
-    corner_row,
-    corner_column,
-    incoming_width,
-    column_direction
+def largest_component_center(
+    mask,
+    minimum_area=DRIVABLE_CENTER_MIN_AREA_PX
 ):
-    """Track one possible horizontal exit from a row-tracked corner."""
+    """Return (centre column, area) for the largest filled component."""
 
-    start_offset = int(round(
-        0.5 * incoming_width
-        + DRIVABLE_CENTER_SAMPLE_STEP_PX
-    ))
-    start_column = int(round(
-        corner_column
-        + column_direction * start_offset
-    ))
-    stop_column = (
-        -1
-        if column_direction < 0
-        else BEV_WIDTH
+    if mask.size == 0:
+        return None, 0.0
+
+    contours, _hierarchy = cv2.findContours(
+        cv2.convertScaleAbs(mask),
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE
     )
-    column_step = (
-        column_direction
-        * DRIVABLE_CENTER_SAMPLE_STEP_PX
-    )
-    if not 0 <= start_column < BEV_WIDTH:
-        return []
+    if not contours:
+        return None, 0.0
 
-    previous_center_row = None
-    previous_previous_center_row = None
-    missing_columns = 0
-    points = []
+    contour = max(contours, key=cv2.contourArea)
+    area = float(cv2.contourArea(contour))
+    moments = cv2.moments(contour)
+    if area < minimum_area or moments["m00"] <= 0.0:
+        return None, area
 
-    for column in range(
-        start_column,
-        stop_column,
-        column_step
-    ):
-        column_start = max(0, column - 1)
-        column_end = min(BEV_WIDTH, column + 2)
-        column_mask = np.any(
-            drivable_bev[:, column_start:column_end] > 0,
-            axis=1
-        )
-        segments = [
-            segment
-            for segment in mask_line_segments(column_mask)
-            if segment[1] - segment[0]
-            >= DRIVABLE_CENTER_MIN_WIDTH_PX
-        ]
-
-        target_row = float(corner_row)
-        if previous_center_row is not None:
-            target_row = previous_center_row
-            if previous_previous_center_row is not None:
-                target_row += (
-                    previous_center_row
-                    - previous_previous_center_row
-                )
-
-        candidates = []
-        for segment in segments:
-            center_row = 0.5 * (
-                segment[0] + segment[1] - 1
-            )
-            if (
-                previous_center_row is not None
-                and abs(center_row - target_row)
-                > DRIVABLE_CENTER_MAX_LATERAL_STEP_PX
-            ):
-                continue
-            candidates.append((
-                segment_distance_to_position(
-                    segment,
-                    target_row
-                ),
-                abs(center_row - target_row),
-                center_row
-            ))
-
-        if not candidates:
-            missing_columns += 1
-            if (
-                points
-                and missing_columns
-                > DRIVABLE_CENTER_MAX_MISSING_ROWS
-            ):
-                break
-            continue
-
-        _gap, _offset, center_row = min(candidates)
-        missing_columns = 0
-        previous_previous_center_row = previous_center_row
-        previous_center_row = center_row
-        points.append(MetricPoint(
-            BEV_X_MAX
-            - (center_row + 0.5) * BEV_RESOLUTION,
-            BEV_Y_MAX
-            - (column + 0.5) * BEV_RESOLUTION
-        ))
-
-    if len(points) < DRIVABLE_CENTER_TURN_MIN_POINTS:
-        return []
-    return points
-
-
-def append_drivable_turn(
-    drivable_bev,
-    incoming_points,
-    corner_hint
-):
-    """Append the only connected left/right exit on an L-shaped road."""
-
-    if corner_hint is None or not incoming_points:
-        return incoming_points
-
-    corner_row, corner_column, incoming_width = corner_hint
-    turn_candidates = []
-    for column_direction in (-1, 1):
-        turn_points = extract_drivable_turn_direction(
-            drivable_bev,
-            corner_row,
-            corner_column,
-            incoming_width,
-            column_direction
-        )
-        if turn_points:
-            lateral_span = abs(
-                turn_points[-1].y
-                - turn_points[0].y
-            )
-            turn_candidates.append((
-                lateral_span,
-                len(turn_points),
-                turn_points
-            ))
-
-    if not turn_candidates:
-        return incoming_points
-
-    _span, _count, turn_points = max(
-        turn_candidates,
-        key=lambda candidate: (
-            candidate[0],
-            candidate[1]
-        )
-    )
-    corner_x = float(np.median([
-        point.x
-        for point in turn_points[:3]
-    ]))
-    corner_y = (
-        BEV_Y_MAX
-        - (corner_column + 0.5) * BEV_RESOLUTION
-    )
-
-    # 가로 스캔은 코너의 먼 쪽 경계까지 직진할 수 있으므로, 진출 도로
-    # 중심 x까지만 남긴 뒤 같은 점에서 좌우 방향 궤적을 연결한다.
-    trimmed_incoming = [
-        point
-        for point in incoming_points
-        if point.x <= corner_x
-        + 0.5 * DRIVABLE_CENTER_SAMPLE_STEP_M
-    ]
-    if not trimmed_incoming:
-        trimmed_incoming = incoming_points[:1]
-    trimmed_incoming.append(MetricPoint(
-        corner_x,
-        corner_y
-    ))
-    trimmed_incoming.extend(turn_points)
-    return trimmed_incoming
+    return float(moments["m10"] / moments["m00"]), area
 
 
 def extract_drivable_center_path(drivable_bev):
-    """Track row centres from near to far in the vehicle-connected road."""
+    """Place the largest component's moment centre in metric BEV.
+
+    2026-HMAAC의 ``largest_component_center()``처럼 contour moment에서
+    영상 열 중심만 계산한다. 따라서 반환값은 다점 궤적이 아니라 BEV의
+    전방 중앙 거리에 놓은 단일 조향 기준점이다.
+    """
 
     if drivable_bev.shape != (BEV_HEIGHT, BEV_WIDTH):
         raise ValueError(
             "drivable_bev must match the metric BEV size"
         )
 
-    vehicle_center_column = (
-        BEV_Y_MAX / BEV_RESOLUTION - 0.5
+    center_column, _area = largest_component_center(
+        drivable_bev
     )
-    previous_center = None
-    previous_previous_center = None
-    previous_width = None
-    missing_rows = 0
-    points = []
-    corner_hint = None
-    last_tracked_row = None
-
-    for row in range(
-        BEV_HEIGHT - 1,
-        -1,
-        -DRIVABLE_CENTER_SAMPLE_STEP_PX
-    ):
-        # 인접 세 행의 합집합을 사용해 한 행에만 생긴 작은 검은 틈이
-        # 중심 구간을 둘로 나누는 현상을 줄인다. 원본 마스크는 바꾸지 않는다.
-        row_start = max(0, row - 1)
-        row_end = min(BEV_HEIGHT, row + 2)
-        row_mask = np.any(
-            drivable_bev[row_start:row_end] > 0,
-            axis=0
-        )
-        segments = [
-            segment
-            for segment in mask_line_segments(row_mask)
-            if segment[1] - segment[0]
-            >= DRIVABLE_CENTER_MIN_WIDTH_PX
-        ]
-
-        if not segments:
-            if previous_center is None:
-                continue
-            missing_rows += 1
-            if missing_rows > DRIVABLE_CENTER_MAX_MISSING_ROWS:
-                if (
-                    corner_hint is None
-                    and last_tracked_row is not None
-                    and previous_width is not None
-                ):
-                    corner_hint = (
-                        last_tracked_row,
-                        previous_center,
-                        previous_width
-                    )
-                break
-            continue
-
-        target_center = vehicle_center_column
-        if previous_center is not None:
-            target_center = previous_center
-            if previous_previous_center is not None:
-                target_center += (
-                    previous_center
-                    - previous_previous_center
-                )
-
-        candidates = []
-        for segment in segments:
-            start, end = segment
-            center = 0.5 * (start + end - 1)
-            if (
-                previous_center is not None
-                and abs(center - target_center)
-                > DRIVABLE_CENTER_MAX_LATERAL_STEP_PX
-            ):
-                continue
-            candidates.append((
-                segment_distance_to_position(
-                    segment,
-                    target_center
-                ),
-                abs(center - target_center),
-                center,
-                segment
-            ))
-
-        if not candidates:
-            missing_rows += 1
-            if (
-                previous_center is not None
-                and missing_rows
-                > DRIVABLE_CENTER_MAX_MISSING_ROWS
-            ):
-                if (
-                    corner_hint is None
-                    and last_tracked_row is not None
-                    and previous_width is not None
-                ):
-                    corner_hint = (
-                        last_tracked_row,
-                        previous_center,
-                        previous_width
-                    )
-                break
-            continue
-
-        _gap, _offset, center, selected_segment = min(candidates)
-        selected_width = (
-            selected_segment[1]
-            - selected_segment[0]
-        )
-        if (
-            previous_width is not None
-            and selected_width
-            > previous_width
-            + DRIVABLE_CENTER_MAX_WIDTH_GROWTH_PX
-            and selected_segment[0]
-            <= target_center
-            < selected_segment[1]
-        ):
-            # 교차로·옆 갈래 때문에 한쪽 경계만 갑자기 넓어진 경우
-            # 전체 폭의 중점을 사용하면 경로가 갈래 쪽으로 끌린다.
-            # 기존 도로 폭 안에 예측 중심이 계속 있으므로 그 중심과
-            # 직전 폭을 유지한다. 이 위치는 세로 스캔을 시작할 코너
-            # 후보로 저장한다.
-            if corner_hint is None:
-                corner_hint = (
-                    row,
-                    target_center,
-                    previous_width
-                )
-            center = target_center
-            selected_width = previous_width
-
-        missing_rows = 0
-        previous_previous_center = previous_center
-        previous_center = center
-        previous_width = selected_width
-        last_tracked_row = row
-        points.append(MetricPoint(
-            BEV_X_MAX - (row + 0.5) * BEV_RESOLUTION,
-            BEV_Y_MAX - (center + 0.5) * BEV_RESOLUTION
-        ))
-
-    if len(points) < DRIVABLE_CENTER_MIN_POINTS:
+    if center_column is None:
         return []
-    incoming_points = smooth_drivable_center_points(
-        points
-    )
-    return append_drivable_turn(
-        drivable_bev,
-        incoming_points,
-        corner_hint
-    )
+    return [MetricPoint(
+        0.5 * (BEV_X_MIN + BEV_X_MAX),
+        BEV_Y_MAX
+        - (center_column + 0.5) * BEV_RESOLUTION
+    )]
 
 
 def make_planning_drivable_data(drivable_bev):
@@ -1548,7 +1191,7 @@ def draw_result_path(
 
 
 def draw_drivable_center_path(bev_image, path):
-    """Draw the row-tracked drivable-area centre trajectory."""
+    """Draw the largest drivable component's moment centre."""
 
     pixels = np.asarray(
         [metric_to_bev_pixel(point) for point in path],
@@ -1567,7 +1210,7 @@ def draw_drivable_center_path(bev_image, path):
         cv2.circle(
             bev_image,
             tuple(pixel),
-            2,
+            6,
             DRIVABLE_CENTER_COLOR,
             -1,
             cv2.LINE_AA
@@ -4534,7 +4177,8 @@ def main():
                     f"centroids={result.accepted_centroid_count}/"
                     f"{result.raw_centroid_count}, "
                     f"path={len(result.path)}, "
-                    f"drivable_path={len(drivable_center_path)}, "
+                    "drivable_center="
+                    f"{bool(drivable_center_path)}, "
                     f"corner={result.has_corner}, "
                     f"confidence={result.confidence:.2f}"
                 )

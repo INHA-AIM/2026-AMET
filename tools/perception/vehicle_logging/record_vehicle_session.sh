@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# 실차에서 공식 입력 토픽을 bag 으로 남긴다. sim 전용 record_session.sh 와 달리
+# 정답(pose/월드) 검증은 하지 않는다 — 실차에는 sim_truth_publisher 가 없어서 정답
+# 자체가 존재하지 않는다(docs/vehicle-day1-checklist.md §10.1). 자동 라벨은 못 만들고,
+# 이 bag 은 캘리브레이션(틸트 부호·내참·지연 등)과 색 전이 재학습(§10)의 입력으로 쓴다.
+#
+#   source /opt/ros/jazzy/setup.bash && source install/setup.bash
+#   ./tools/perception/vehicle_logging/record_vehicle_session.sh
+#
+# 사전에 camera_pose_hold 가 떠 있어야 한다 (docs/vehicle-day1-checklist.md §0).
+#   ros2 run amet_perception camera_pose_hold --ros-args --params-file config/system.yaml &
+#
+# 환경변수
+#   AMET_SESSION_ROOT   세션 저장 루트 (기본 <레포>/data/sessions — data/README.md 참고)
+#   LOCATION             coex | space_share (펜스 유무가 달라 별도 시나리오로 다룬다 — docs/operations.md)
+#   SCENARIO             시나리오 메모 (예: "콘 6개 예선배치, 출발선 30초 정지")
+#   NOTES                자유 메모
+#   TAG                  세션 폴더명에 덧붙일 짧은 태그 (예: vehicle_day1)
+#   EXTRA_TOPICS          추가로 녹화할 토픽 (공백 구분). 인지/제어 노드 출력까지 같이 담을 때 쓴다.
+#                         예: EXTRA_TOPICS="/amet/perception/state /amet_detector/debug/compressed /cmd_vel"
+#   SKIP_LOCK_CHECK=1      카메라 자세 확인 건너뛰기 (권장하지 않음)
+#   SKIP_DETECTOR_CHECK=1  검출기 출력이 녹화 목록에 없어도 진행
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# 데이터 실체는 레포 안 data/ 로 모은다(.gitignore 제외 대상). 규칙은 data/README.md.
+ROOT="${AMET_SESSION_ROOT:-$REPO_ROOT/data/sessions}"
+STAMP="$(date +%Y%m%d_%H%M%S)"
+STAMP="${STAMP}${TAG:+_${TAG}}"
+SESSION="${ROOT}/${STAMP}"
+
+# docs/interfaces.md §Official inputs — 실차가 실제로 쏘는 공식 토픽. /clock 은 없다
+# (실차는 use_sim_time=false, 시스템 시계를 쓴다 — sim 재생용 /clock 이 아예 없다).
+TOPICS=(
+  /camera/image_raw/compressed
+  /joint_states
+  /camera/tilt
+  /scan
+  /scan_filtered
+  /odom
+  /imu
+  /battery_state
+  /camera_pose_hold/locked
+)
+
+# 인지/제어 결과까지 같은 bag 에 담고 싶을 때 쓴다. 없는 토픽은 rosbag2 가 기다리기만
+# 하므로 무해하지만, 필수 목록에는 넣지 않는다 — 노드가 안 떠 있어도 원본 수집은 돼야 한다.
+if [[ -n "${EXTRA_TOPICS:-}" ]]; then
+  # shellcheck disable=SC2206
+  TOPICS+=(${EXTRA_TOPICS})
+fi
+
+# 카메라 프레임과 그때의 카메라 각도가 없으면 나중에 캘리브레이션도 라벨링도 못 한다.
+REQUIRED=(
+  /camera/image_raw/compressed
+  /joint_states
+)
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+TOPIC_LIST="$(ros2 topic list 2>/dev/null || true)"
+[[ -n "$TOPIC_LIST" ]] || die "ros2 topic list 실패. ROS_DOMAIN_ID 와 source 를 확인."
+
+missing=()
+for t in "${REQUIRED[@]}"; do
+  grep -qx "$t" <<<"$TOPIC_LIST" || missing+=("$t")
+done
+if (( ${#missing[@]} )); then
+  printf 'ERROR: 필수 토픽이 없다:\n' >&2
+  printf '  %s\n' "${missing[@]}" >&2
+  echo "차량 드라이버(physicar_ws/run.sh)가 떠 있는지 확인." >&2
+  exit 1
+fi
+
+# 카메라 각도가 틀어진 채 모으면 이후 캘리브레이션·라벨링이 전부 어긋난다.
+# camera_pose_hold 는 시뮬 전용이 아니다 — /joint_states 로 실측하는 노드라 실차에서도
+# 그대로 쓴다(docs/vehicle-day1-checklist.md §0, §1).
+if [[ "${SKIP_LOCK_CHECK:-0}" != "1" ]]; then
+  echo "카메라 자세 정합 확인 중..."
+  LOCKED="$(timeout 10 ros2 topic echo /camera_pose_hold/locked std_msgs/msg/Bool \
+              --once --field data 2>/dev/null || true)"
+  if grep -qiw 'true' <<<"$LOCKED"; then
+    echo "  정합 확인."
+  elif grep -qiw 'false' <<<"$LOCKED"; then
+    die "카메라 자세가 목표에서 벗어나 있다. camera_pose_hold 로그를 확인."
+  else
+    die "/camera_pose_hold/locked 를 읽지 못했다. 받은 출력: '${LOCKED}'
+  camera_pose_hold 가 --params-file config/system.yaml 과 함께 떠 있는지 확인.
+  임시로 넘어가려면 SKIP_LOCK_CHECK=1."
+  fi
+fi
+
+# 검출기가 떠 있는데 그 출력이 녹화 목록에 없으면 막는다 — 나중에 EXTRA_TOPICS 를 export 한
+# 셸이 아닌 곳에서 실행하는 실수는 사람이 알아채기 어렵다(sim 수집에서 실제로 있었던 일).
+if [[ "${SKIP_DETECTOR_CHECK:-0}" != "1" ]] && grep -qx "/amet/perception/state" <<<"$TOPIC_LIST"; then
+  in_list=0
+  for t in "${TOPICS[@]}"; do [[ "$t" == "/amet/perception/state" ]] && in_list=1; done
+  if (( ! in_list )); then
+    die "검출기가 떠 있는데 그 출력이 녹화 목록에 없다.
+  EXTRA_TOPICS 를 녹화 명령과 같은 줄에 주세요 (export 는 셸을 옮기면 날아갑니다).
+  검출기 출력 없이 원본만 모을 것이면 SKIP_DETECTOR_CHECK=1."
+  fi
+fi
+
+mkdir -p "$SESSION"
+
+git_sha="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+git_dirty="$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | head -c1)"
+[[ -n "$git_dirty" ]] && git_sha="${git_sha}-dirty"
+
+tilt_raw="$(timeout 5 ros2 param get /camera_pose_hold tilt_down_deg 2>/dev/null || echo '')"
+
+# JSON 조립은 vehicle_session_meta.py 에 맡긴다 — ros2 param get 출력 형식이 배포판마다
+# 달라 셸에서 조립하면 깨진 JSON 이 조용히 만들어진다(session_meta.py 의 이유와 같다).
+STAMP="$STAMP" GIT_SHA="$git_sha" HOSTNAME_="$(hostname)" \
+TILT_RAW="$tilt_raw" LOCATION="${LOCATION:-}" \
+SCENARIO="${SCENARIO:-}" NOTES="${NOTES:-}" \
+  python3 "$(dirname "${BASH_SOURCE[0]}")/vehicle_session_meta.py" "$SESSION/meta.json"
+
+read_meta() {
+  python3 -c 'import json,sys;v=json.load(open(sys.argv[1])).get(sys.argv[2]);print("" if v is None else v)' \
+    "$SESSION/meta.json" "$1" 2>/dev/null || echo ''
+}
+tilt_deg="$(read_meta camera_tilt_down_deg)"
+
+printf '%s\n' "${TOPICS[@]}" > "$SESSION/topics.txt"
+
+echo
+echo "SESSION : $SESSION"
+echo "tilt    : ${tilt_deg} deg 아래"
+echo "topics  : ${#TOPICS[@]}개"
+echo
+echo "재생   : ros2 bag play ${SESSION}/bag"
+echo "종료   : Ctrl+C"
+echo
+
+# 목록에 없는 토픽은 조용히 빠진다. 있는 것만 기록한다.
+present=()
+for t in "${TOPICS[@]}"; do
+  if grep -qx "$t" <<<"$TOPIC_LIST"; then
+    present+=("$t")
+  else
+    echo "  건너뜀 (미발행): $t"
+  fi
+done
+
+exec ros2 bag record -o "$SESSION/bag" "${present[@]}"
