@@ -271,6 +271,20 @@ ROAD_MIN_COMPONENT_AREA = 200
 ROAD_CONNECT_KERNEL_SIZE = 5
 YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
 
+# 원본 영상에서 통과한 얇은 연결부가 BEV 범위 밖으로 잘리면 떨어진
+# 섬이 생길 수 있다. BEV에서도 차량 가까운 중앙으로부터 이 거리 안에
+# 시작점이 없는 성분은 주행 가능 영역으로 인정하지 않는다.
+ROAD_BEV_MIN_COMPONENT_AREA = 20
+ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
+_road_bev_rows, _road_bev_columns = np.ogrid[
+    :BEV_HEIGHT,
+    :BEV_WIDTH
+]
+ROAD_BEV_SEED_DISTANCE_SQUARED = (
+    (_road_bev_columns - BEV_WIDTH // 2) ** 2
+    + (_road_bev_rows - (BEV_HEIGHT - 1)) ** 2
+).astype(np.float32)
+
 ROAD_BGR_LOW = np.array(
     [ROAD_B_LOW, ROAD_G_LOW, ROAD_R_LOW],
     dtype=np.uint8
@@ -757,8 +771,33 @@ def make_connected_drivable_mask(frame, yellow_mask=None):
     if not valid_seed_labels:
         return np.zeros(frame.shape[:2], dtype=np.uint8)
 
+    # 넓은 seed 사각형에 들어온 모든 성분을 유지하면 서로 연결되지
+    # 않은 잔디나 벽도 독립적으로 통과한다. 차량 바로 앞 하단 중앙에
+    # 가장 가까운 도로 성분 하나만 실제 seed로 선택한다.
+    seed_region = labels[
+        seed_y_min:frame.shape[0],
+        seed_x_min:seed_x_max
+    ]
+    anchor_x = frame.shape[1] // 2
+    anchor_y = frame.shape[0] - 1
+
+    def seed_distance_squared(label):
+        local_y, local_x = np.nonzero(
+            seed_region == label
+        )
+        image_x = local_x + seed_x_min
+        image_y = local_y + seed_y_min
+        return int(np.min(
+            (image_x - anchor_x) ** 2
+            + (image_y - anchor_y) ** 2
+        ))
+
+    selected_label = min(
+        valid_seed_labels,
+        key=seed_distance_squared
+    )
     keep_label = np.zeros(component_count, dtype=np.uint8)
-    keep_label[valid_seed_labels] = 255
+    keep_label[selected_label] = 255
     connected_road = keep_label[labels]
 
     # 노란색 전체를 OR하면 잔디 위 차량까지 주행 영역이 된다.
@@ -798,7 +837,7 @@ def make_drivable_bev(
         frame,
         yellow_mask
     )
-    return cv2.remap(
+    drivable_bev = cv2.remap(
         drivable_mask,
         map_x,
         map_y,
@@ -806,6 +845,72 @@ def make_drivable_bev(
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0
     )
+    return keep_vehicle_connected_bev(
+        drivable_bev
+    )
+
+
+def keep_vehicle_connected_bev(drivable_bev):
+    """Remove BEV islands not connected near the vehicle centreline."""
+
+    (
+        component_count,
+        labels,
+        stats,
+        _centroids
+    ) = cv2.connectedComponentsWithStats(
+        drivable_bev,
+        connectivity=8
+    )
+    if component_count <= 1:
+        return np.zeros_like(drivable_bev)
+
+    maximum_distance_px = (
+        ROAD_BEV_MAX_SEED_DISTANCE_M
+        / BEV_RESOLUTION
+    )
+    maximum_distance_squared = maximum_distance_px ** 2
+    valid_labels = (
+        stats[:, cv2.CC_STAT_AREA]
+        >= ROAD_BEV_MIN_COMPONENT_AREA
+    )
+    valid_labels[0] = False
+    candidate_labels = np.flatnonzero(
+        valid_labels
+    )
+    if candidate_labels.size == 0:
+        return np.zeros_like(drivable_bev)
+
+    selected_label = None
+    selected_distance_squared = float("inf")
+    for label in candidate_labels:
+        left = stats[label, cv2.CC_STAT_LEFT]
+        top = stats[label, cv2.CC_STAT_TOP]
+        width = stats[label, cv2.CC_STAT_WIDTH]
+        height = stats[label, cv2.CC_STAT_HEIGHT]
+        component_slice = np.s_[
+            top:top + height,
+            left:left + width
+        ]
+        component_mask = (
+            labels[component_slice] == label
+        ).astype(np.uint8)
+        distance_squared = cv2.minMaxLoc(
+            ROAD_BEV_SEED_DISTANCE_SQUARED[component_slice],
+            mask=component_mask
+        )[0]
+        if distance_squared < selected_distance_squared:
+            selected_label = int(label)
+            selected_distance_squared = distance_squared
+
+    if selected_distance_squared > maximum_distance_squared:
+        return np.zeros_like(drivable_bev)
+
+    return np.where(
+        labels == selected_label,
+        255,
+        0
+    ).astype(np.uint8)
 
 
 def make_planning_drivable_data(drivable_bev):
