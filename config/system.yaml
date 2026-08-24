@@ -36,7 +36,7 @@ amet_perception:
 amet_bev_sim_capture:
   ros__parameters:
     planning_lane_topic: /amet/perception/planning_lane
-    visualization_mode: off
+    visualization_mode: "off"
     web_gui_port: 5000
 
 lidar_obstacle_detector:
