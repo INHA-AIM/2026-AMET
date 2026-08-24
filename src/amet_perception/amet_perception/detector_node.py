@@ -342,12 +342,6 @@ class DetectorNode(Node):
         diag["green_flag"] = self._green_flag
         self._pub_diag.publish(String(data=json.dumps(diag)))
 
-    def _on_reset_green(self, _msg):
-        """출발 래치를 푼다. 주행 사이에 검출기를 재시작하지 않을 때 쓴다."""
-        self._green_flag = False
-        self._pub_green.publish(Bool(data=False))
-        self.get_logger().warning("출발 래치 초기화 — green_flag=false")
-
         self._pub.publish(state)
         t3 = time.perf_counter()
         self._record((t1 - t0) * 1e3, (t2 - t1) * 1e3, (t3 - t2) * 1e3)
