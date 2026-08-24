@@ -194,7 +194,7 @@ WHITE_HIGH = np.array(
     [179, 60, 255],
     dtype=np.uint8
 )
-WHITE_ROI_Y_START = 150
+WHITE_ROI_Y_START = 134
 WHITE_MIN_COMPONENT_AREA = 40
 WHITE_ROW_STEP_PX = 2
 WHITE_MIN_FIT_POINTS = 6
@@ -320,6 +320,40 @@ YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
 # 시작점이 없는 성분은 주행 가능 영역으로 인정하지 않는다.
 ROAD_BEV_MIN_COMPONENT_AREA = 20
 ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
+
+# 주행 가능 영역 중심 궤적은 차량 가까운 BEV 행부터 5cm 간격으로
+# 연속 구간을 추적한다. 다른 갈래로 갑자기 넘어가지 않도록 한 샘플당
+# 허용하는 횡방향 중심 이동을 제한한다.
+DRIVABLE_CENTER_SAMPLE_STEP_M = 0.05
+DRIVABLE_CENTER_SAMPLE_STEP_PX = max(
+    1,
+    int(round(
+        DRIVABLE_CENTER_SAMPLE_STEP_M
+        / BEV_RESOLUTION
+    ))
+)
+DRIVABLE_CENTER_MIN_WIDTH_M = 0.20
+DRIVABLE_CENTER_MIN_WIDTH_PX = max(
+    1,
+    int(round(
+        DRIVABLE_CENTER_MIN_WIDTH_M
+        / BEV_RESOLUTION
+    ))
+)
+DRIVABLE_CENTER_MAX_LATERAL_STEP_M = 0.15
+DRIVABLE_CENTER_MAX_LATERAL_STEP_PX = (
+    DRIVABLE_CENTER_MAX_LATERAL_STEP_M
+    / BEV_RESOLUTION
+)
+DRIVABLE_CENTER_MAX_WIDTH_GROWTH_M = 0.10
+DRIVABLE_CENTER_MAX_WIDTH_GROWTH_PX = (
+    DRIVABLE_CENTER_MAX_WIDTH_GROWTH_M
+    / BEV_RESOLUTION
+)
+DRIVABLE_CENTER_MAX_MISSING_ROWS = 2
+DRIVABLE_CENTER_MIN_POINTS = 3
+DRIVABLE_CENTER_TURN_MIN_POINTS = 2
+DRIVABLE_CENTER_COLOR = (0, 0, 255)
 _road_image_rows, _road_image_columns = np.ogrid[
     :IMAGE_HEIGHT,
     :IMAGE_WIDTH
@@ -472,7 +506,72 @@ class LaneResult:
     accepted_centroid_count: int
 
 
-def make_planning_lane_message(result, drivable_data):
+@dataclass(frozen=True)
+class WhitePathResult:
+    """One validated white-boundary or derived path in vehicle metres."""
+
+    valid: bool
+    path: List[MetricPoint]
+    heading_rad: Optional[float]
+
+
+@dataclass(frozen=True)
+class WhiteLaneResult:
+    """Five synchronized paths derived from the current white boundaries."""
+
+    left: WhitePathResult
+    right: WhitePathResult
+    center: WhitePathResult
+    line1: WhitePathResult
+    line2: WhitePathResult
+
+
+def empty_white_path_result():
+    return WhitePathResult(False, [], None)
+
+
+def empty_white_lane_result():
+    empty = empty_white_path_result()
+    return WhiteLaneResult(empty, empty, empty, empty, empty)
+
+
+def metric_points_to_ros(points):
+    """Convert vehicle-frame metric points to the shared ROS point type."""
+
+    ros_points = []
+    for point in points:
+        ros_point = LanePointMessage()
+        ros_point.x = float(point.x)
+        ros_point.y = float(point.y)
+        ros_points.append(ros_point)
+    return ros_points
+
+
+def set_white_message_path(message, field_name, path_result):
+    """Populate one valid/heading/path triplet on PlanningLaneResult."""
+
+    setattr(message, f"{field_name}_valid", bool(path_result.valid))
+    setattr(
+        message,
+        f"{field_name}_heading_rad",
+        float(
+            path_result.heading_rad
+            if path_result.heading_rad is not None
+            else 0.0
+        )
+    )
+    setattr(
+        message,
+        f"{field_name}_path",
+        metric_points_to_ros(path_result.path)
+    )
+
+
+def make_planning_lane_message(
+    result,
+    drivable_data,
+    white_result=None
+):
     """Convert an internal LaneResult to the minimal planning ROS contract.
 
     전달 좌표계:
@@ -484,6 +583,11 @@ def make_planning_lane_message(result, drivable_data):
     has_corner가 False이면 distance_to_corner_m를 사용하면 안 된다.
     """
 
+    if white_result is None:
+        # 기존 import API 호출자는 흰선 파이프라인을 넘기지 않아도
+        # 메시지 형식 변경으로 중단되지 않으며 명시적인 무효값을 보낸다.
+        white_result = empty_white_lane_result()
+
     message = PlanningLaneResult()
     message.valid = bool(result.valid)
     message.frame_sequence = int(result.frame_sequence)
@@ -491,12 +595,7 @@ def make_planning_lane_message(result, drivable_data):
 
     # path는 진입 선분부터 코너와 진출 선분까지 약 3cm 간격으로
     # 이어 붙인 차량 기준 미터 좌표 배열이다.
-    message.path = []
-    for point in result.path:
-        path_point = LanePointMessage()
-        path_point.x = float(point.x)
-        path_point.y = float(point.y)
-        message.path.append(path_point)
+    message.path = metric_points_to_ros(result.path)
 
     message.heading_rad = float(
         result.incoming_heading_rad
@@ -528,6 +627,21 @@ def make_planning_lane_message(result, drivable_data):
         DRIVABLE_HEIGHT
     )
     message.drivable_data = drivable_data
+
+    # 흰 경계선 2개와 그로부터 만든 CENTER/LINE1/LINE2도 같은
+    # frame_sequence에 넣는다. 각 valid가 False인 경로는 비어 있다.
+    for field_name, path_result in (
+        ("white_left", white_result.left),
+        ("white_right", white_result.right),
+        ("white_center", white_result.center),
+        ("white_line1", white_result.line1),
+        ("white_line2", white_result.line2)
+    ):
+        set_white_message_path(
+            message,
+            field_name,
+            path_result
+        )
     return message
 
 
@@ -982,6 +1096,385 @@ def keep_vehicle_connected_bev(drivable_bev):
     )
 
 
+def mask_line_segments(mask_line):
+    """Return [start, end) nonzero runs in one BEV row or column."""
+
+    active = mask_line > 0
+    padded = np.empty(active.size + 2, dtype=np.int8)
+    padded[0] = 0
+    padded[-1] = 0
+    padded[1:-1] = active
+    changes = np.flatnonzero(np.diff(padded))
+    return list(zip(changes[0::2], changes[1::2]))
+
+
+def segment_distance_to_position(segment, position):
+    """Return the pixel gap from one position to a 1-D mask segment."""
+
+    start, end = segment
+    if position < start:
+        return float(start) - position
+    if position >= end:
+        return position - float(end - 1)
+    return 0.0
+
+
+def smooth_drivable_center_points(points):
+    """Suppress one-row lateral noise without moving path endpoints."""
+
+    if len(points) < 3:
+        return points
+
+    y_values = np.asarray(
+        [point.y for point in points],
+        dtype=np.float64
+    )
+    smoothed_y = y_values.copy()
+    smoothed_y[1:-1] = np.median(
+        np.stack((
+            y_values[:-2],
+            y_values[1:-1],
+            y_values[2:]
+        )),
+        axis=0
+    )
+    return [
+        MetricPoint(point.x, float(y))
+        for point, y in zip(points, smoothed_y)
+    ]
+
+
+def extract_drivable_turn_direction(
+    drivable_bev,
+    corner_row,
+    corner_column,
+    incoming_width,
+    column_direction
+):
+    """Track one possible horizontal exit from a row-tracked corner."""
+
+    start_offset = int(round(
+        0.5 * incoming_width
+        + DRIVABLE_CENTER_SAMPLE_STEP_PX
+    ))
+    start_column = int(round(
+        corner_column
+        + column_direction * start_offset
+    ))
+    stop_column = (
+        -1
+        if column_direction < 0
+        else BEV_WIDTH
+    )
+    column_step = (
+        column_direction
+        * DRIVABLE_CENTER_SAMPLE_STEP_PX
+    )
+    if not 0 <= start_column < BEV_WIDTH:
+        return []
+
+    previous_center_row = None
+    previous_previous_center_row = None
+    missing_columns = 0
+    points = []
+
+    for column in range(
+        start_column,
+        stop_column,
+        column_step
+    ):
+        column_start = max(0, column - 1)
+        column_end = min(BEV_WIDTH, column + 2)
+        column_mask = np.any(
+            drivable_bev[:, column_start:column_end] > 0,
+            axis=1
+        )
+        segments = [
+            segment
+            for segment in mask_line_segments(column_mask)
+            if segment[1] - segment[0]
+            >= DRIVABLE_CENTER_MIN_WIDTH_PX
+        ]
+
+        target_row = float(corner_row)
+        if previous_center_row is not None:
+            target_row = previous_center_row
+            if previous_previous_center_row is not None:
+                target_row += (
+                    previous_center_row
+                    - previous_previous_center_row
+                )
+
+        candidates = []
+        for segment in segments:
+            center_row = 0.5 * (
+                segment[0] + segment[1] - 1
+            )
+            if (
+                previous_center_row is not None
+                and abs(center_row - target_row)
+                > DRIVABLE_CENTER_MAX_LATERAL_STEP_PX
+            ):
+                continue
+            candidates.append((
+                segment_distance_to_position(
+                    segment,
+                    target_row
+                ),
+                abs(center_row - target_row),
+                center_row
+            ))
+
+        if not candidates:
+            missing_columns += 1
+            if (
+                points
+                and missing_columns
+                > DRIVABLE_CENTER_MAX_MISSING_ROWS
+            ):
+                break
+            continue
+
+        _gap, _offset, center_row = min(candidates)
+        missing_columns = 0
+        previous_previous_center_row = previous_center_row
+        previous_center_row = center_row
+        points.append(MetricPoint(
+            BEV_X_MAX
+            - (center_row + 0.5) * BEV_RESOLUTION,
+            BEV_Y_MAX
+            - (column + 0.5) * BEV_RESOLUTION
+        ))
+
+    if len(points) < DRIVABLE_CENTER_TURN_MIN_POINTS:
+        return []
+    return points
+
+
+def append_drivable_turn(
+    drivable_bev,
+    incoming_points,
+    corner_hint
+):
+    """Append the only connected left/right exit on an L-shaped road."""
+
+    if corner_hint is None or not incoming_points:
+        return incoming_points
+
+    corner_row, corner_column, incoming_width = corner_hint
+    turn_candidates = []
+    for column_direction in (-1, 1):
+        turn_points = extract_drivable_turn_direction(
+            drivable_bev,
+            corner_row,
+            corner_column,
+            incoming_width,
+            column_direction
+        )
+        if turn_points:
+            lateral_span = abs(
+                turn_points[-1].y
+                - turn_points[0].y
+            )
+            turn_candidates.append((
+                lateral_span,
+                len(turn_points),
+                turn_points
+            ))
+
+    if not turn_candidates:
+        return incoming_points
+
+    _span, _count, turn_points = max(
+        turn_candidates,
+        key=lambda candidate: (
+            candidate[0],
+            candidate[1]
+        )
+    )
+    corner_x = float(np.median([
+        point.x
+        for point in turn_points[:3]
+    ]))
+    corner_y = (
+        BEV_Y_MAX
+        - (corner_column + 0.5) * BEV_RESOLUTION
+    )
+
+    # 가로 스캔은 코너의 먼 쪽 경계까지 직진할 수 있으므로, 진출 도로
+    # 중심 x까지만 남긴 뒤 같은 점에서 좌우 방향 궤적을 연결한다.
+    trimmed_incoming = [
+        point
+        for point in incoming_points
+        if point.x <= corner_x
+        + 0.5 * DRIVABLE_CENTER_SAMPLE_STEP_M
+    ]
+    if not trimmed_incoming:
+        trimmed_incoming = incoming_points[:1]
+    trimmed_incoming.append(MetricPoint(
+        corner_x,
+        corner_y
+    ))
+    trimmed_incoming.extend(turn_points)
+    return trimmed_incoming
+
+
+def extract_drivable_center_path(drivable_bev):
+    """Track row centres from near to far in the vehicle-connected road."""
+
+    if drivable_bev.shape != (BEV_HEIGHT, BEV_WIDTH):
+        raise ValueError(
+            "drivable_bev must match the metric BEV size"
+        )
+
+    vehicle_center_column = (
+        BEV_Y_MAX / BEV_RESOLUTION - 0.5
+    )
+    previous_center = None
+    previous_previous_center = None
+    previous_width = None
+    missing_rows = 0
+    points = []
+    corner_hint = None
+    last_tracked_row = None
+
+    for row in range(
+        BEV_HEIGHT - 1,
+        -1,
+        -DRIVABLE_CENTER_SAMPLE_STEP_PX
+    ):
+        # 인접 세 행의 합집합을 사용해 한 행에만 생긴 작은 검은 틈이
+        # 중심 구간을 둘로 나누는 현상을 줄인다. 원본 마스크는 바꾸지 않는다.
+        row_start = max(0, row - 1)
+        row_end = min(BEV_HEIGHT, row + 2)
+        row_mask = np.any(
+            drivable_bev[row_start:row_end] > 0,
+            axis=0
+        )
+        segments = [
+            segment
+            for segment in mask_line_segments(row_mask)
+            if segment[1] - segment[0]
+            >= DRIVABLE_CENTER_MIN_WIDTH_PX
+        ]
+
+        if not segments:
+            if previous_center is None:
+                continue
+            missing_rows += 1
+            if missing_rows > DRIVABLE_CENTER_MAX_MISSING_ROWS:
+                if (
+                    corner_hint is None
+                    and last_tracked_row is not None
+                    and previous_width is not None
+                ):
+                    corner_hint = (
+                        last_tracked_row,
+                        previous_center,
+                        previous_width
+                    )
+                break
+            continue
+
+        target_center = vehicle_center_column
+        if previous_center is not None:
+            target_center = previous_center
+            if previous_previous_center is not None:
+                target_center += (
+                    previous_center
+                    - previous_previous_center
+                )
+
+        candidates = []
+        for segment in segments:
+            start, end = segment
+            center = 0.5 * (start + end - 1)
+            if (
+                previous_center is not None
+                and abs(center - target_center)
+                > DRIVABLE_CENTER_MAX_LATERAL_STEP_PX
+            ):
+                continue
+            candidates.append((
+                segment_distance_to_position(
+                    segment,
+                    target_center
+                ),
+                abs(center - target_center),
+                center,
+                segment
+            ))
+
+        if not candidates:
+            missing_rows += 1
+            if (
+                previous_center is not None
+                and missing_rows
+                > DRIVABLE_CENTER_MAX_MISSING_ROWS
+            ):
+                if (
+                    corner_hint is None
+                    and last_tracked_row is not None
+                    and previous_width is not None
+                ):
+                    corner_hint = (
+                        last_tracked_row,
+                        previous_center,
+                        previous_width
+                    )
+                break
+            continue
+
+        _gap, _offset, center, selected_segment = min(candidates)
+        selected_width = (
+            selected_segment[1]
+            - selected_segment[0]
+        )
+        if (
+            previous_width is not None
+            and selected_width
+            > previous_width
+            + DRIVABLE_CENTER_MAX_WIDTH_GROWTH_PX
+            and selected_segment[0]
+            <= target_center
+            < selected_segment[1]
+        ):
+            # 교차로·옆 갈래 때문에 한쪽 경계만 갑자기 넓어진 경우
+            # 전체 폭의 중점을 사용하면 경로가 갈래 쪽으로 끌린다.
+            # 기존 도로 폭 안에 예측 중심이 계속 있으므로 그 중심과
+            # 직전 폭을 유지한다. 이 위치는 세로 스캔을 시작할 코너
+            # 후보로 저장한다.
+            if corner_hint is None:
+                corner_hint = (
+                    row,
+                    target_center,
+                    previous_width
+                )
+            center = target_center
+            selected_width = previous_width
+
+        missing_rows = 0
+        previous_previous_center = previous_center
+        previous_center = center
+        previous_width = selected_width
+        last_tracked_row = row
+        points.append(MetricPoint(
+            BEV_X_MAX - (row + 0.5) * BEV_RESOLUTION,
+            BEV_Y_MAX - (center + 0.5) * BEV_RESOLUTION
+        ))
+
+    if len(points) < DRIVABLE_CENTER_MIN_POINTS:
+        return []
+    incoming_points = smooth_drivable_center_points(
+        points
+    )
+    return append_drivable_turn(
+        drivable_bev,
+        incoming_points,
+        corner_hint
+    )
+
+
 def make_planning_drivable_data(drivable_bev):
     """Convert debug-oriented BEV pixels to vehicle-frame 1cm grid data."""
 
@@ -1016,8 +1509,8 @@ def make_planning_drivable_data(drivable_bev):
     return grid_data
 
 
-def draw_result_path(bev_image, result):
-    """Draw the fitted vehicle-frame path on one BEV image."""
+def result_path_pixels(result):
+    """Convert one metric result path to reusable BEV pixels."""
 
     path_pixels = []
     for point in result.path:
@@ -1027,11 +1520,26 @@ def draw_result_path(bev_image, result):
             and 0 <= pixel[1] < BEV_HEIGHT
         ):
             path_pixels.append(pixel)
+    return np.asarray(
+        path_pixels,
+        dtype=np.int32
+    )
+
+
+def draw_result_path(
+    bev_image,
+    result=None,
+    path_pixels=None
+):
+    """Draw one precomputed or metric vehicle-frame path."""
+
+    if path_pixels is None:
+        path_pixels = result_path_pixels(result)
 
     if len(path_pixels) >= 2:
         cv2.polylines(
             bev_image,
-            [np.asarray(path_pixels, dtype=np.int32)],
+            [path_pixels],
             False,
             (0, 255, 0),
             2,
@@ -1039,26 +1547,30 @@ def draw_result_path(bev_image, result):
         )
 
 
-def draw_white_boundary_fits(
-    bev_image,
-    boundaries,
-    override_color=None
-):
-    """Draw each white fit once from its lower start to upper end."""
+def draw_drivable_center_path(bev_image, path):
+    """Draw the row-tracked drivable-area centre trajectory."""
 
-    for _side, line, points, color in boundaries:
-        segment = fitted_line_segment(
-            line,
-            points
-        )
-        if len(segment) < 2:
-            continue
-        draw_metric_segment(
+    pixels = np.asarray(
+        [metric_to_bev_pixel(point) for point in path],
+        dtype=np.int32
+    )
+    if len(pixels) >= 2:
+        cv2.polylines(
             bev_image,
-            segment,
-            override_color
-            if override_color is not None
-            else color
+            [pixels],
+            False,
+            DRIVABLE_CENTER_COLOR,
+            2,
+            cv2.LINE_AA
+        )
+    for pixel in pixels:
+        cv2.circle(
+            bev_image,
+            tuple(pixel),
+            2,
+            DRIVABLE_CENTER_COLOR,
+            -1,
+            cv2.LINE_AA
         )
 
 
@@ -1110,45 +1622,23 @@ def fitted_line_segment(
     return [projected[0], projected[-1]]
 
 
-def draw_metric_segment(
-    bev_image,
-    points,
-    color,
-    thickness=2
-):
-    """Draw exactly one constant-width line between two metric endpoints."""
-
-    if len(points) != 2:
-        return
-    start_pixel = metric_to_bev_pixel(points[0])
-    end_pixel = metric_to_bev_pixel(points[1])
-    cv2.line(
-        bev_image,
-        start_pixel,
-        end_pixel,
-        color,
-        thickness,
-        cv2.LINE_AA
-    )
-
-
 def shift_white_boundary_inward(
     side,
     line,
     points,
-    distance_m
+    distance_m,
+    segment=None
 ):
     """Return a parallel two-endpoint segment shifted toward road centre."""
 
     if not line.valid or len(points) < 2:
         return []
 
-    segment = fitted_line_segment(
-        line,
-        points,
-        min(point.x for point in points),
-        max(point.x for point in points)
-    )
+    if segment is None:
+        segment = fitted_line_segment(
+            line,
+            points
+        )
     if len(segment) != 2:
         return []
 
@@ -1291,97 +1781,202 @@ def pair_white_centers(
     return endpoints
 
 
-def draw_white_lane_geometry(
-    bev_image,
-    boundaries
-):
-    """Draw white boundaries, road centre, line1 and line2 on one panel."""
+def make_white_path_result(segment):
+    """Sample one two-endpoint metric segment from near to far."""
 
-    # 흰색 이진 마스크 위에서도 피팅 결과가 보이도록 좌우 고유 색을
-    # 유지한다: 왼쪽 청록색, 오른쪽 자홍색.
-    draw_white_boundary_fits(
-        bev_image,
-        boundaries
+    if len(segment) != 2:
+        return empty_white_path_result()
+
+    start, end = sorted(
+        segment,
+        key=lambda point: math.hypot(point.x, point.y)
+    )
+    path = []
+    append_segment(path, start, end, True)
+    if len(path) < 2:
+        return empty_white_path_result()
+
+    return WhitePathResult(
+        True,
+        path,
+        normalize_angle(math.atan2(
+            end.y - start.y,
+            end.x - start.x
+        ))
     )
 
-    center_points_by_side = {}
-    has_line1 = False
-    has_line2 = False
-    for side, line, points, _color in boundaries:
-        quarter_points = shift_white_boundary_inward(
+
+def build_white_lane_result(boundaries):
+    """Build a coherent five-path result from detected white boundaries.
+
+    Raw left/right boundaries remain available independently. Derived paths
+    use both sides only after the pair checks pass; otherwise only the best
+    side contributes CENTER and its corresponding LINE1/LINE2.
+    """
+
+    boundary_by_side = {
+        side: (line, points)
+        for side, line, points, _color in boundaries
+    }
+    boundary_segments = {
+        side: fitted_line_segment(line, points)
+        for side, (line, points) in boundary_by_side.items()
+    }
+    raw_paths = {
+        side: make_white_path_result(segment)
+        for side, segment in boundary_segments.items()
+    }
+
+    quarter_segments = {}
+    center_segments = {}
+    for side, (line, points) in boundary_by_side.items():
+        quarter_segments[side] = shift_white_boundary_inward(
             side,
             line,
             points,
-            WHITE_ROAD_QUARTER_WIDTH_M
+            WHITE_ROAD_QUARTER_WIDTH_M,
+            boundary_segments[side]
         )
-        center_points = shift_white_boundary_inward(
+        center_segments[side] = shift_white_boundary_inward(
             side,
             line,
             points,
-            WHITE_ROAD_HALF_WIDTH_M
+            WHITE_ROAD_HALF_WIDTH_M,
+            boundary_segments[side]
         )
-        if side == "left":
-            has_line1 = len(quarter_points) == 2
-            draw_metric_segment(
-                bev_image,
-                quarter_points,
-                WHITE_GEOMETRY_LINE1_COLOR
-            )
-        else:
-            has_line2 = len(quarter_points) == 2
-            draw_metric_segment(
-                bev_image,
-                quarter_points,
-                WHITE_GEOMETRY_LINE2_COLOR
-            )
-        center_points_by_side[side] = center_points
 
     center_segment = pair_white_centers(
         boundaries,
-        center_points_by_side
+        center_segments
     )
-    if not center_segment and center_points_by_side:
-        # 두 경계가 서로 평행하지 않거나 폭·관측 범위가 맞지 않으면
-        # 억지로 평균하지 않는다. 더 길고 가까운 한쪽 관측을 도로폭의
-        # 절반만큼 이동한 결과를 센터라인으로 사용한다.
-        boundary_by_side = {
-            side: points
-            for side, _line, points, _color in boundaries
-        }
-        best_side = max(
-            center_points_by_side,
-            key=lambda side: white_boundary_quality(
-                boundary_by_side.get(side, [])
+    line1_segment = []
+    line2_segment = []
+
+    if center_segment:
+        # 두 경계의 방향·폭·공통 관측 범위가 모두 맞는 경우에만
+        # 양쪽 차로 중심을 동시에 유효 처리한다.
+        line1_segment = quarter_segments.get("left", [])
+        line2_segment = quarter_segments.get("right", [])
+    else:
+        usable_sides = [
+            side
+            for side, segment in center_segments.items()
+            if len(segment) == 2
+        ]
+        if usable_sides:
+            best_side = max(
+                usable_sides,
+                key=lambda side: white_boundary_quality(
+                    boundary_by_side[side][1]
+                )
             )
-        )
-        center_segment = center_points_by_side[best_side]
+            center_segment = center_segments[best_side]
+            if best_side == "left":
+                line1_segment = quarter_segments.get("left", [])
+            else:
+                line2_segment = quarter_segments.get("right", [])
 
-    has_center = len(center_segment) == 2
-    if has_center:
-        draw_metric_segment(
+    return WhiteLaneResult(
+        left=raw_paths.get("left", empty_white_path_result()),
+        right=raw_paths.get("right", empty_white_path_result()),
+        center=make_white_path_result(center_segment),
+        line1=make_white_path_result(line1_segment),
+        line2=make_white_path_result(line2_segment)
+    )
+
+
+def process_white_lanes(
+    hsv_roi,
+    map_x,
+    white_map_y,
+    drivable_bev
+):
+    """Detect and fit white paths once for ROS output and optional GUI."""
+
+    white_mask = make_white_roi_mask(hsv_roi)
+    white_bev = cv2.remap(
+        white_mask,
+        map_x,
+        white_map_y,
+        interpolation=cv2.INTER_NEAREST,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0
+    )
+    white_bev, component_data = filter_white_bev_by_drivable(
+        white_bev,
+        drivable_bev,
+        return_component_data=True
+    )
+    boundaries = detect_white_boundaries(
+        white_bev,
+        component_data,
+        drivable_bev
+    )
+    return white_bev, build_white_lane_result(boundaries)
+
+
+def white_path_pixels(path_result):
+    """Convert one white metric path once for reuse across GUI panels."""
+
+    if not path_result.valid:
+        return np.empty((0, 2), dtype=np.int32)
+    return np.asarray(
+        [metric_to_bev_pixel(point) for point in path_result.path],
+        dtype=np.int32
+    )
+
+
+def draw_white_path_result(
+    bev_image,
+    path_result,
+    color,
+    path_pixels=None
+):
+    """Draw exactly the metric path that is exposed on the ROS topic."""
+
+    if not path_result.valid:
+        return
+    if path_pixels is None:
+        path_pixels = white_path_pixels(path_result)
+    if len(path_pixels) >= 2:
+        cv2.polylines(
             bev_image,
-            center_segment,
-            WHITE_GEOMETRY_CENTER_COLOR
+            [path_pixels],
+            False,
+            color,
+            2,
+            cv2.LINE_AA
         )
 
+
+def draw_white_lane_geometry(
+    bev_image,
+    white_result,
+    path_pixels_by_name=None
+):
+    """Draw the same five validated paths that are published to planning."""
+
+    entries = (
+        ("L-WHITE", white_result.left, WHITE_LEFT_COLOR),
+        ("R-WHITE", white_result.right, WHITE_RIGHT_COLOR),
+        ("CENTER", white_result.center, WHITE_GEOMETRY_CENTER_COLOR),
+        ("LINE1", white_result.line1, WHITE_GEOMETRY_LINE1_COLOR),
+        ("LINE2", white_result.line2, WHITE_GEOMETRY_LINE2_COLOR)
+    )
     legend = []
-    for side, _line, _points, color in boundaries:
-        legend.append((
-            "L-WHITE" if side == "left" else "R-WHITE",
-            color
-        ))
-    if has_center:
-        legend.append(
-            ("CENTER", WHITE_GEOMETRY_CENTER_COLOR)
+    if path_pixels_by_name is None:
+        path_pixels_by_name = {}
+    for label, path_result, color in entries:
+        if not path_result.valid:
+            continue
+        draw_white_path_result(
+            bev_image,
+            path_result,
+            color,
+            path_pixels_by_name.get(label)
         )
-    if has_line1:
-        legend.append(
-            ("LINE1", WHITE_GEOMETRY_LINE1_COLOR)
-        )
-    if has_line2:
-        legend.append(
-            ("LINE2", WHITE_GEOMETRY_LINE2_COLOR)
-        )
+        legend.append((label, color))
+
     for index, (label, color) in enumerate(legend):
         cv2.putText(
             bev_image,
@@ -1401,7 +1996,9 @@ def render_color_bev_path(
     map_x,
     map_y,
     drivable_bev,
-    hsv_roi
+    drivable_center_path,
+    white_bev,
+    white_result
 ):
     """Render color result and drivable mask side by side for debugging."""
 
@@ -1414,54 +2011,59 @@ def render_color_bev_path(
         borderValue=(0, 0, 0)
     )
     # 왼쪽: 원본 컬러 BEV와 최종 노란 중앙 경로.
-    # 가운데: 주행 가능 영역 이진 마스크.
-    # 오른쪽: 흰색 이진 BEV와 흰선 기반 세 중심 경로.
+    # 가운데: 주행 가능 영역 이진 마스크와 그 중심 궤적만 표시한다.
+    # 오른쪽: 흰색 이진 BEV와 토픽으로 전달하는 5개 흰선 경로.
     drivable_view = cv2.cvtColor(
         drivable_bev,
         cv2.COLOR_GRAY2BGR
     )
 
-    white_mask = make_white_mask(
-        hsv_roi
-    )
-    white_bev = cv2.remap(
-        white_mask,
-        map_x,
-        map_y,
-        interpolation=cv2.INTER_NEAREST,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=0
-    )
-    (
-        white_bev,
-        white_component_data
-    ) = filter_white_bev_by_drivable(
-        white_bev,
-        drivable_bev,
-        return_component_data=True
-    )
-    white_boundaries = detect_white_boundaries(
-        white_bev,
-        white_component_data,
-        drivable_bev
-    )
     white_geometry_view = cv2.cvtColor(
         white_bev,
         cv2.COLOR_GRAY2BGR
     )
-    draw_white_boundary_fits(
+    white_entries = (
+        ("L-WHITE", white_result.left, WHITE_LEFT_COLOR),
+        ("R-WHITE", white_result.right, WHITE_RIGHT_COLOR),
+        ("CENTER", white_result.center, WHITE_GEOMETRY_CENTER_COLOR),
+        ("LINE1", white_result.line1, WHITE_GEOMETRY_LINE1_COLOR),
+        ("LINE2", white_result.line2, WHITE_GEOMETRY_LINE2_COLOR)
+    )
+    white_pixels = {
+        name: white_path_pixels(path_result)
+        for name, path_result, _color in white_entries
+    }
+    for name, path_result, color in white_entries[:2]:
+        pixels = white_pixels[name]
+        draw_white_path_result(
+            color_bev,
+            path_result,
+            color,
+            pixels
+        )
+    path_pixels = result_path_pixels(result)
+    draw_result_path(
         color_bev,
-        white_boundaries
+        path_pixels=path_pixels
     )
-    draw_white_boundary_fits(
+    draw_drivable_center_path(
         drivable_view,
-        white_boundaries
+        drivable_center_path
     )
-    draw_result_path(color_bev, result)
-    draw_result_path(drivable_view, result)
+    cv2.putText(
+        drivable_view,
+        "DRIVABLE CENTER",
+        (5, BEV_HEIGHT - 8),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.38,
+        DRIVABLE_CENTER_COLOR,
+        1,
+        cv2.LINE_AA
+    )
     draw_white_lane_geometry(
         white_geometry_view,
-        white_boundaries
+        white_result,
+        white_pixels
     )
 
     return cv2.hconcat(
@@ -1943,40 +2545,17 @@ def point_line_distance(
     )
 
 
-def refine_line(
-    points,
-    inlier_indices
-):
+def fit_line_xy(fit_points, inlier_indices=None):
+    """Fit normalized ax+by+c=0 coefficients from one Nx2 array."""
 
-    if len(inlier_indices) < 2:
+    if len(fit_points) < 2:
         return LineModel()
-
-    fit_points = np.array(
-        [
-            [
-                points[i].x,
-                points[i].y
-            ]
-            for i in inlier_indices
-        ],
-        dtype=np.float32
-    )
-
-    fit_points = (
-        fit_points.reshape(
-            -1,
-            1,
-            2
-        )
-    )
-
-    (
-        vx,
-        vy,
-        x0,
-        y0
-    ) = cv2.fitLine(
+    cv_points = np.asarray(
         fit_points,
+        dtype=np.float32
+    ).reshape(-1, 1, 2)
+    vx, vy, x0, y0 = cv2.fitLine(
+        cv_points,
         cv2.DIST_L2,
         0,
         0.01,
@@ -1985,31 +2564,49 @@ def refine_line(
 
     a = -float(vy)
     b = float(vx)
-
-    norm = math.hypot(
-        a,
-        b
-    )
-
+    norm = math.hypot(a, b)
     if norm < 1e-8:
         return LineModel()
-
     a /= norm
     b /= norm
-
-    c = -(
-        a * float(x0)
-        + b * float(y0)
-    )
 
     return LineModel(
         a=a,
         b=b,
-        c=c,
-        inliers=list(
-            inlier_indices
+        c=-(
+            a * float(x0)
+            + b * float(y0)
+        ),
+        inliers=(
+            list(inlier_indices)
+            if inlier_indices is not None
+            else list(range(len(fit_points)))
         ),
         valid=True
+    )
+
+
+def refine_line(
+    points,
+    inlier_indices
+):
+
+    if len(inlier_indices) < 2:
+        return LineModel()
+
+    fit_points = np.asarray(
+        [
+            (
+                points[i].x,
+                points[i].y
+            )
+            for i in inlier_indices
+        ],
+        dtype=np.float64
+    )
+    return fit_line_xy(
+        fit_points,
+        inlier_indices
     )
 
 
@@ -2055,6 +2652,8 @@ def classify_white_component_side(
     white_u_sum = 0.0
     white_pixel_count = 0
 
+    # 검사 행이 최대 12개뿐이라 작은 NumPy 누적합 배열을 매번 만드는
+    # 것보다 이 짧은 반복과 OpenCV 구간 합산이 실제 측정에서 더 빠르다.
     for bev_v in range(band_start_v, start_v + 1):
         component_u = np.flatnonzero(
             labels[bev_v] == label
@@ -2250,56 +2849,72 @@ def fit_white_boundary(points):
     if len(points) < WHITE_MIN_FIT_POINTS:
         return LineModel(), []
 
-    initial_line = refine_line(
-        points,
-        list(range(len(points)))
+    point_array = np.asarray(
+        [(point.x, point.y) for point in points],
+        dtype=np.float64
+    )
+    initial_line = fit_line_xy(
+        point_array
     )
     if not initial_line.valid:
         return LineModel(), []
 
-    inlier_points = [
-        point
-        for point in points
-        if point_line_distance(
-            point,
-            initial_line
-        ) <= WHITE_FIT_DISTANCE_THRESHOLD_M
-    ]
-    if len(inlier_points) < WHITE_MIN_FIT_POINTS:
+    initial_distances = np.abs(
+        point_array[:, 0] * initial_line.a
+        + point_array[:, 1] * initial_line.b
+        + initial_line.c
+    )
+    inlier_indices = np.flatnonzero(
+        initial_distances <= WHITE_FIT_DISTANCE_THRESHOLD_M
+    )
+    if len(inlier_indices) < WHITE_MIN_FIT_POINTS:
         return LineModel(), []
-    if point_set_span(inlier_points) < WHITE_MIN_FIT_SPAN_M:
+    inlier_array = point_array[inlier_indices]
+    direction_x, direction_y = line_direction(initial_line)
+    projected = (
+        inlier_array[:, 0] * direction_x
+        + inlier_array[:, 1] * direction_y
+    )
+    if float(np.ptp(projected)) < WHITE_MIN_FIT_SPAN_M:
         return LineModel(), []
 
-    fitted_line = refine_line(
-        inlier_points,
-        list(range(len(inlier_points)))
+    fitted_line = fit_line_xy(
+        inlier_array
     )
     if not fitted_line.valid:
         return LineModel(), []
 
-    final_points = [
-        point
-        for point in inlier_points
-        if point_line_distance(
-            point,
-            fitted_line
-        ) <= WHITE_FIT_DISTANCE_THRESHOLD_M
-    ]
-    if len(final_points) < WHITE_MIN_FIT_POINTS:
+    final_distances = np.abs(
+        inlier_array[:, 0] * fitted_line.a
+        + inlier_array[:, 1] * fitted_line.b
+        + fitted_line.c
+    )
+    final_local_indices = np.flatnonzero(
+        final_distances <= WHITE_FIT_DISTANCE_THRESHOLD_M
+    )
+    if len(final_local_indices) < WHITE_MIN_FIT_POINTS:
         return LineModel(), []
+    final_points = [
+        points[int(inlier_indices[local_index])]
+        for local_index in final_local_indices
+    ]
 
     return fitted_line, final_points
 
 
-def make_white_mask(hsv_roi):
-    """Create the full-camera binary white mask used by fitting and GUI."""
+def make_white_roi_mask(hsv_roi):
+    """Create only the camera ROI white mask consumed by direct BEV remap."""
 
-    white_mask = make_roi_color_mask(
+    white_mask = cv2.inRange(
         hsv_roi,
         WHITE_LOW,
         WHITE_HIGH
     )
-    white_mask[:WHITE_ROI_Y_START, :] = 0
+    white_start_in_roi = max(
+        0,
+        WHITE_ROI_Y_START - ROI_Y_START
+    )
+    white_mask[:white_start_in_roi, :] = 0
     return white_mask
 
 
@@ -2633,9 +3248,27 @@ def line_intersection(
     )
 
 
-def point_set_span(points):
-    """Return the largest observed distance within a small centroid set."""
+def point_set_span(points, line=None):
+    """Return point span, using O(n) projection for an existing fit line."""
 
+    if len(points) < 2:
+        return 0.0
+
+    if line is not None and line.valid:
+        direction_x, direction_y = line_direction(line)
+        projected_min = float("inf")
+        projected_max = -float("inf")
+        for point in points:
+            projected = (
+                point.x * direction_x
+                + point.y * direction_y
+            )
+            projected_min = min(projected_min, projected)
+            projected_max = max(projected_max, projected)
+        return projected_max - projected_min
+
+    # 아직 선 모델이 없는 소수 노란점 체인은 기존의 정확한 2차원 최대
+    # 거리를 유지한다.
     best = 0.0
 
     for i in range(len(points)):
@@ -2678,7 +3311,10 @@ def connected_corner_candidate(
     if len(line2_points) < MIN_SECOND_LINE_INLIERS:
         return None
 
-    if point_set_span(line2_points) < MIN_SECOND_LINE_SPAN_M:
+    if point_set_span(
+        line2_points,
+        line2
+    ) < MIN_SECOND_LINE_SPAN_M:
         return None
 
     if line_angle_deg(line1, line2) < CORNER_MIN_ANGLE_DEG:
@@ -2895,7 +3531,10 @@ def fit_connected_second_line(
                     continue
                 tested_chains.add(chain_key)
 
-                chain_span = point_set_span(chain)
+                chain_span = point_set_span(
+                    chain,
+                    candidate
+                )
                 if chain_span < MIN_SECOND_LINE_SPAN_M:
                     continue
 
@@ -2936,7 +3575,10 @@ def fit_connected_second_line(
                     accepted_corner,
                     line1_points
                 )
-                span = point_set_span(refined_chain)
+                span = point_set_span(
+                    refined_chain,
+                    refined
+                )
                 score = (
                     len(refined_chain),
                     span,
@@ -3685,6 +4327,11 @@ def main():
         visualization_mode == VISUALIZATION_MODE_GUI
     )
     bev_map_x, bev_map_y = build_metric_bev_map()
+    # 흰 마스크는 ROI 높이만 만들기 때문에 원본 영상 기준 map_y를
+    # ROI 기준으로 한 번만 옮겨 프레임마다 전체 마스크 생성을 피한다.
+    white_bev_map_y = (
+        bev_map_y - float(ROI_Y_START)
+    ).astype(np.float32)
     web_viewer = None
 
     if show_gui:
@@ -3777,12 +4424,24 @@ def main():
                 bev_map_y,
                 yellow_mask
             )
+            drivable_center_path = extract_drivable_center_path(
+                drivable_bev
+            )
+            # 흰선은 GUI 전용 정보가 아니다. 시각화 OFF에서도 계산해
+            # 같은 프레임의 판단제어 메시지에 5개 경로를 포함한다.
+            white_bev, white_result = process_white_lanes(
+                hsv_roi,
+                bev_map_x,
+                white_bev_map_y,
+                drivable_bev
+            )
             drivable_data = make_planning_drivable_data(
                 drivable_bev
             )
             planning_message = make_planning_lane_message(
                 result,
-                drivable_data
+                drivable_data,
+                white_result
             )
             processing_time_sec = (
                 time.perf_counter()
@@ -3805,7 +4464,9 @@ def main():
                     bev_map_x,
                     bev_map_y,
                     drivable_bev,
-                    hsv_roi
+                    drivable_center_path,
+                    white_bev,
+                    white_result
                 )
                 web_viewer.publish(color_bev)
                 visualization_time_total_sec += (
@@ -3873,6 +4534,7 @@ def main():
                     f"centroids={result.accepted_centroid_count}/"
                     f"{result.raw_centroid_count}, "
                     f"path={len(result.path)}, "
+                    f"drivable_path={len(drivable_center_path)}, "
                     f"corner={result.has_corner}, "
                     f"confidence={result.confidence:.2f}"
                 )

@@ -30,3 +30,28 @@ float32 drivable_y_min_m
 uint16 drivable_width
 uint16 drivable_height
 int8[] drivable_data
+
+# White-boundary-derived paths generated from this same frame.
+# Every path is ordered near-to-far in the vehicle frame (+x forward,
+# +y left), in metres. A path/heading is usable only when its valid flag
+# is true. The left/right paths are detected outer white boundaries;
+# center, line1 and line2 are derived driving paths.
+bool white_left_valid
+float32 white_left_heading_rad
+amet_msgs/LanePoint[] white_left_path
+
+bool white_right_valid
+float32 white_right_heading_rad
+amet_msgs/LanePoint[] white_right_path
+
+bool white_center_valid
+float32 white_center_heading_rad
+amet_msgs/LanePoint[] white_center_path
+
+bool white_line1_valid
+float32 white_line1_heading_rad
+amet_msgs/LanePoint[] white_line1_path
+
+bool white_line2_valid
+float32 white_line2_heading_rad
+amet_msgs/LanePoint[] white_line2_path
