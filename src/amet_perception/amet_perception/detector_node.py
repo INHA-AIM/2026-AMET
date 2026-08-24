@@ -36,7 +36,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Empty, String
 
 from amet_msgs.msg import PerceptionState
 from amet_perception import cpu_budget, traffic_light_color as tlc
@@ -158,6 +158,13 @@ class DetectorNode(Node):
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                        reliability=ReliabilityPolicy.RELIABLE))
         self._pub_green.publish(Bool(data=False))
+        # 래치는 **프로세스 안에서만** 풀린다. TRANSIENT_LOCAL 이라 늦게 붙는 구독자는
+        # 마지막 표본을 즉시 받는데, 검출기를 재시작하지 않고 두 번째 주행을 하면
+        # 그 표본이 지난 주행의 ``true`` 다 — 빨간불인데 판제가 출발한다(10 초 패널티).
+        # 2026-08-23 light_sweep 세션 bag 에 실제로 그렇게 찍혔다: 정답이 111 초 내내
+        # RED 인데 green_flag 는 t=0 에 true 하나뿐이었다.
+        # 그래서 ① 주행마다 검출기를 재시작하거나 ② 이 토픽으로 초기화한다.
+        self.create_subscription(Empty, "~/reset_green_flag", self._on_reset_green, 1)
         # 실차에서 임계를 다시 잡고 **검출 거리 상한을 보려면** 근거가 필요하다.
         self._pub_diag = self.create_publisher(String, "~/traffic_diag", 5)
         self._pub_debug = (self.create_publisher(CompressedImage, "~/debug/compressed", 2)
@@ -333,6 +340,12 @@ class DetectorNode(Node):
                 f"conf {state.traffic_confidence:.2f})")
         diag["green_flag"] = self._green_flag
         self._pub_diag.publish(String(data=json.dumps(diag)))
+
+    def _on_reset_green(self, _msg):
+        """출발 래치를 푼다. 주행 사이에 검출기를 재시작하지 않을 때 쓴다."""
+        self._green_flag = False
+        self._pub_green.publish(Bool(data=False))
+        self.get_logger().warning("출발 래치 초기화 — green_flag=false")
 
         self._pub.publish(state)
         t3 = time.perf_counter()

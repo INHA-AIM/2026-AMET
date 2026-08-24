@@ -155,11 +155,11 @@ ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
 
 | 거리 | 시뮬 recall | 실차 판정 |
 |---|---:|---|
-| 1.7 m 이내 | 1.000 | ✅ 여기가 안 되면 심각하다 |
-| 2.8 m | 0.972 | |
-| 5.5 m | 0.919 | 떨어져도 치명적이지 않다 |
+| 1.7 m 이내 | 0.994 | ✅ 여기가 안 되면 심각하다 |
+| 2.8 m | 0.993 | |
+| 5.5 m | 0.869 | 떨어져도 치명적이지 않다 |
 
-**실패 시:** ① `conf` 를 0.30 → 0.20 으로 (recall 이 평평한 구간이다) ② 그래도 안 되면
+**실패 시:** ① `conf` 를 0.25 → 0.15 으로 (recall 0.965 → 0.969, 대신 FP 도 는다 — 학습 runbook §30.4) ② 그래도 안 되면
 **실차 프레임으로 재학습** — 0 번에서 녹화한 bag 을 로컬로 가져간다.
 
 ---
@@ -212,7 +212,7 @@ python3 tools/perception/opencv/tune_bev_thresholds.py sweep --bag ... --target 
 | ❌ | 어떤 값에서도 90% 가 안 나옴 → BGR 로는 안 된다. 판제와 대안 협의 |
 
 **적용:** `opencv/bev.py` 의 `ROAD_R/G/B_LOW/HIGH`, `YELLOW_LOW/HIGH`.
-자세한 배경은 [perception-s2-runbook.md](./perception-s2-runbook.md) §9.
+자세한 배경은 [perception-s2-runbook.md](./perception-s2-runbook.md) §10.
 
 ---
 
@@ -240,3 +240,124 @@ git push
 | `processed_fps` | — | | |
 | `lamp_min_saturation` | 150 | | |
 | `ROAD_G_HIGH` 평평 구간 | 70~130 | | |
+| 유채색 화소 비율 (§10.3) | 0.95 | | |
+| Lab L 평균±표준편차 | 117.7 ± 66.4 | | |
+| Lab a 평균 (색조) | 125.4 | | |
+| Lab b 평균 (색조) | 120.0 | | |
+| 선명도 (Laplacian var) | 400 | | |
+
+---
+
+## 10. (저녁 작업) 실차 색감을 시뮬 데이터에 입혀 재학습
+
+낮에는 차량 시간이 비싸다. 이건 **차를 반납한 뒤** 하는 일이다. 0 번에서 녹화한
+bag 만 있으면 된다.
+
+### 10.1 왜 실차 프레임을 그냥 학습에 못 넣나
+
+실차 트랙에는 **정답 기하가 없다.** 우리 라벨은 전부 시뮬의 물체 위치에서 나오는데
+(학습 runbook §16~§25) 실차에는 그 정보가 없다. 손라벨을 하지 않는 한 실차 프레임은
+학습에 넣을 수 없다.
+
+반대로 시뮬에는 라벨이 공짜다. 그래서 방향을 뒤집는다 — **라벨이 있는 쪽을 없는 쪽처럼
+보이게** 만든다. 색 변환은 **기하 불변**이라 라벨을 한 글자도 고칠 필요가 없다.
+
+### 10.2 순서
+
+```bash
+# ① 실차 색감을 잰다
+python3 tools/perception/dataset/color_transfer.py measure \
+    --bag data/sessions/<0번 세션>/bag --limit 400 \
+    --out data/training/real_stats.json
+
+# ② 눈으로 먼저 본다. 이 단계를 건너뛰지 않는다
+python3 tools/perception/dataset/color_transfer.py preview \
+    --stats data/training/real_stats.json \
+    --src data/training/cones_v15 --out /tmp/transfer.jpg
+
+# ③ 학습셋 전체에 입힌다 (라벨·yaml 은 그대로 복사된다)
+python3 tools/perception/dataset/color_transfer.py apply \
+    --stats data/training/real_stats.json \
+    --src data/training/cones_v15 --dst data/training/cones_v16_real \
+    --jitter 0.25
+
+# ④ 학습 — 설정은 v15 와 같게 둔다. 바꾸는 것은 데이터 하나뿐이어야 한다
+yolo detect train model=yolo26n.pt data=data/training/cones_v16_real/amet.yaml \
+    imgsz=320 epochs=100 batch=64 name=v16_real
+```
+
+`--jitter` 는 **측정값 하나에 딱 맞추지 않기 위한 것**이다. 대회장 조명은 시간에 따라
+변하는데 실측은 한 번뿐이다. 0.25 면 채널 표준편차의 ±0.25 만큼 평균을 흔든다 —
+모델이 "이 색"이 아니라 "이 근방"을 배운다.
+
+> 처음엔 평균을 **비율**로 흔들었는데, Lab 의 a·b 는 128 을 중심에 둔 채널이라
+> 25% 가 ±32 단위가 됐다. 하늘이 보라색이 됐다. σ 기준으로 바꿨다.
+
+### 10.3 먼저 확인할 것 — IR 카메라에 색이 있나
+
+`measure` 가 **유채색 화소 비율**을 같이 낸다. 시뮬은 0.95 다.
+
+| 유채색 비율 | 뜻 | 해야 할 일 |
+|---|---|---|
+| 0.6 이상 | 보통 컬러 카메라 | 그대로 진행 |
+| 0.2~0.6 | 채도가 낮다 | 진행하되 신호등 HSV 임계를 7 번에서 반드시 다시 잡는다 |
+| 0.05 미만 | **사실상 흑백** | 색 변환은 의미가 적다. **7 번이 먼저다** — HSV 색 판정 자체가 성립하지 않으면 출발 신호를 못 만든다 |
+
+마지막 칸이면 재학습보다 신호등 판정 대안(밝은 램프의 **위치**로 판별 등)이 급하다.
+그건 이 문서가 아니라 그 자리에서 판단할 문제다.
+
+### 10.4 이게 고치는 것과 못 고치는 것
+
+| 고친다 | 못 고친다 |
+|---|---|
+| 전반적 조도 | 렌즈 왜곡 차이 (3 번에서 따로) |
+| 화이트밸런스·색조 | 카메라 내참 차이 (2 번에서 따로) |
+| 채널별 대비 | 모션 블러, 센서 노이즈 |
+| | 노면·콘의 **질감**과 반사 |
+
+그래서 이것만으로 실차 성능이 크게 오를 거라 기대하지 않는다. **싸고 라벨이 공짜라서**
+하는 것이다 — 저녁에 한 시간이면 된다.
+
+### 10.5 좋아졌는지 어떻게 아나 — gold set 없이는 모른다
+
+여기가 정직해야 하는 부분이다. **정답이 없으면 실차 성능을 잴 방법이 없다.**
+val mAP 는 여전히 시뮬 기준이라 이 질문에 답하지 못한다.
+
+방법은 하나뿐이다 — 실차 프레임 **100 장 정도를 손으로 라벨링**해서 고정 정답
+(`gold`)을 만든다. 콘과 신호등만이라 장당 20~30 초, 총 40 분 정도다.
+
+```bash
+# 프레임 뽑기
+python3 tools/perception/dataset/color_transfer.py export \
+    --bag data/sessions/<0번 세션>/bag --stride 15 --limit 100 \
+    --out data/training/real_gold/images/val
+
+# 라벨링 후 (Roboflow 든 labelImg 든), 두 모델을 같은 gold 로 잰다
+yolo detect val model=models/object_detection/v15_refined/weights/best.pt \
+    data=data/training/real_gold/amet.yaml imgsz=320
+yolo detect val model=runs/detect/v16_real/weights/best.pt \
+    data=data/training/real_gold/amet.yaml imgsz=320
+```
+
+**gold 는 절대 학습에 넣지 않는다.** 넣는 순간 판정 능력을 잃는다.
+
+| 결과 | 조치 |
+|---|---|
+| v16 이 gold 에서 더 낫다 | 교체한다. 매니페스트에 등록하고 커밋 |
+| 차이가 없다 | **v15 를 유지한다.** 검증된 쪽이 낫다 |
+| v16 이 더 나쁘다 | `--jitter` 를 0.1 로 줄여 한 번만 더. 그래도 아니면 접는다 |
+
+시간이 없으면 **10 번 전체를 건너뛴다.** v15 는 시뮬에서 검증된 모델이고,
+검증 안 된 모델로 바꾸는 것보다 낫다.
+
+### 10.6 시뮬 통합 검증도 같이 돌린다
+
+색감을 바꾼 모델이든 아니든, 실차에 올리기 전에 파이프라인 판정을 한 번 통과시킨다:
+
+```bash
+python3 tools/perception/validate_sim.py data/sessions/<검출기 녹화 세션>/bag
+```
+
+절차와 항목은 [perception-s2-runbook.md](./perception-s2-runbook.md) §11.
+**특히 `green_flag 이월` 항목** — 주행 사이에 검출기를 재시작하지 않으면 지난 주행의
+출발 래치가 그대로 넘어온다(§11.5). 빨간불 출발은 10 초 패널티다.
