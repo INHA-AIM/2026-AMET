@@ -201,6 +201,11 @@ WHITE_MIN_FIT_POINTS = 6
 WHITE_FIT_DISTANCE_THRESHOLD_M = 0.035
 WHITE_MIN_FIT_SPAN_M = 0.08
 WHITE_ROAD_CONTACT_DILATION_PX = 7
+WHITE_SIDE_START_BAND_ROWS = 12
+WHITE_SIDE_ROAD_SEARCH_PX = 12
+WHITE_SIDE_MIN_ROAD_PIXELS = 3
+WHITE_SIDE_DOMINANCE_RATIO = 1.5
+WHITE_SIDE_CENTER_MARGIN_PX = 2.0
 WHITE_MAX_PAIR_ANGLE_DEG = 15.0
 WHITE_ROAD_WIDTH_TOLERANCE_M = 0.15
 WHITE_MIN_PAIR_OVERLAP_M = 0.08
@@ -1437,7 +1442,8 @@ def render_color_bev_path(
     )
     white_boundaries = detect_white_boundaries(
         white_bev,
-        white_component_data
+        white_component_data,
+        drivable_bev
     )
     white_geometry_view = cv2.cvtColor(
         white_bev,
@@ -2026,10 +2032,105 @@ def get_inlier_points(
     ]
 
 
+def classify_white_component_side(
+    labels,
+    stats,
+    label,
+    drivable_bev
+):
+    """Classify one white component by the road beside its near end."""
+
+    component_top = stats[label, cv2.CC_STAT_TOP]
+    start_v = (
+        component_top
+        + stats[label, cv2.CC_STAT_HEIGHT]
+        - 1
+    )
+    band_start_v = max(
+        component_top,
+        start_v - WHITE_SIDE_START_BAND_ROWS + 1
+    )
+    road_on_left = 0
+    road_on_right = 0
+    white_u_sum = 0.0
+    white_pixel_count = 0
+
+    for bev_v in range(band_start_v, start_v + 1):
+        component_u = np.flatnonzero(
+            labels[bev_v] == label
+        )
+        if component_u.size == 0:
+            continue
+
+        left_u = int(component_u[0])
+        right_u = int(component_u[-1])
+        white_u_sum += float(np.sum(component_u))
+        white_pixel_count += int(component_u.size)
+
+        road_on_left += cv2.countNonZero(
+            drivable_bev[
+                bev_v,
+                max(0, left_u - WHITE_SIDE_ROAD_SEARCH_PX):left_u
+            ]
+        )
+        road_on_right += cv2.countNonZero(
+            drivable_bev[
+                bev_v,
+                right_u + 1:min(
+                    BEV_WIDTH,
+                    right_u + 1 + WHITE_SIDE_ROAD_SEARCH_PX
+                )
+            ]
+        )
+
+    if white_pixel_count == 0:
+        return None
+
+    # 영상 왼쪽에 도로가 붙으면 도로의 오른쪽 흰선이고, 영상 오른쪽에
+    # 도로가 붙으면 도로의 왼쪽 흰선이다.
+    if (
+        road_on_left >= WHITE_SIDE_MIN_ROAD_PIXELS
+        and road_on_left
+        > road_on_right * WHITE_SIDE_DOMINANCE_RATIO
+    ):
+        return "right"
+    if (
+        road_on_right >= WHITE_SIDE_MIN_ROAD_PIXELS
+        and road_on_right
+        > road_on_left * WHITE_SIDE_DOMINANCE_RATIO
+    ):
+        return "left"
+
+    # 접촉량이 비슷하면 BEV 전체 중앙이 아니라 동일한 근거리 행 구간의
+    # 주행 가능 영역 중심과 흰선 시작부 중심을 비교한다.
+    road_band = drivable_bev[
+        band_start_v:start_v + 1,
+        :
+    ]
+    _road_v, road_u = np.nonzero(road_band)
+    if road_u.size == 0:
+        return None
+
+    white_center_u = white_u_sum / white_pixel_count
+    road_center_u = float(np.mean(road_u))
+    if (
+        white_center_u
+        < road_center_u - WHITE_SIDE_CENTER_MARGIN_PX
+    ):
+        return "left"
+    if (
+        white_center_u
+        > road_center_u + WHITE_SIDE_CENTER_MARGIN_PX
+    ):
+        return "right"
+    return None
+
+
 def extract_white_boundary_points(
     white_bev,
     side,
-    component_data=None
+    component_data=None,
+    component_sides=None
 ):
     """Extract the outer edge of the largest BEV white component per side."""
 
@@ -2054,6 +2155,12 @@ def extract_white_boundary_points(
     for label in allowed_labels:
         area = stats[label, cv2.CC_STAT_AREA]
         if area < WHITE_MIN_COMPONENT_AREA:
+            continue
+
+        if component_sides is not None:
+            if component_sides.get(int(label)) != side:
+                continue
+            candidate_labels.append(label)
             continue
 
         # BEV 아래쪽이 차량과 가장 가까운 시작점이다. 코너에서 흰색
@@ -2247,7 +2354,8 @@ def filter_white_bev_by_drivable(
 
 def detect_white_boundaries(
     white_bev,
-    component_data=None
+    component_data=None,
+    drivable_bev=None
 ):
     """Return fitted left/right boundaries from the filtered BEV mask."""
 
@@ -2256,6 +2364,35 @@ def detect_white_boundaries(
             white_bev,
             connectivity=8
         )
+    component_sides = None
+    if drivable_bev is not None:
+        if len(component_data) == 4:
+            (
+                component_count,
+                labels,
+                stats,
+                _centroids
+            ) = component_data
+            allowed_labels = range(1, component_count)
+        else:
+            (
+                _component_count,
+                labels,
+                stats,
+                _centroids,
+                allowed_labels
+            ) = component_data
+        component_sides = {
+            int(label): classify_white_component_side(
+                labels,
+                stats,
+                int(label),
+                drivable_bev
+            )
+            for label in allowed_labels
+            if stats[int(label), cv2.CC_STAT_AREA]
+            >= WHITE_MIN_COMPONENT_AREA
+        }
     boundaries = []
     for side, color in (
         ("left", WHITE_LEFT_COLOR),
@@ -2264,7 +2401,8 @@ def detect_white_boundaries(
         points = extract_white_boundary_points(
             white_bev,
             side,
-            component_data
+            component_data,
+            component_sides
         )
         line, inliers = fit_white_boundary(
             points
