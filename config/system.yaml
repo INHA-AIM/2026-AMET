@@ -33,7 +33,7 @@ amet_perception:
 amet_bev_sim_capture:
   ros__parameters:
     planning_lane_topic: /amet/perception/planning_lane
-    visualization_mode: gui
+    visualization_mode: off
     web_gui_port: 5000
 
 lidar_obstacle_detector:
@@ -68,7 +68,7 @@ amet_planning_control:
     planning_debug_topic: /amet/planning/debug_markers
     publish_planning_debug: true
     publish_rate_hz: 20.0
-    input_timeout_sec: 0.5
+    input_timeout_sec: 1.5
     obstacle_timeout_sec: 0.5
     odom_timeout_sec: 0.5
 
