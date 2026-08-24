@@ -1475,6 +1475,18 @@ def process_white_lanes(
     return white_bev, build_white_lane_result(boundaries)
 
 
+def add_filtered_white_to_drivable(drivable_bev, filtered_white_bev):
+    """Include only road-contact-validated white pixels as drivable cells."""
+
+    # filtered_white_bev는 이미 차량 연결 도로와 접촉한 성분만 남아 있다.
+    # 원본 흰 마스크를 합치지 않아 잔디·벽의 고립된 흰 영역이 주행 가능
+    # 격자로 다시 들어오는 것을 막는다.
+    return cv2.bitwise_or(
+        drivable_bev,
+        filtered_white_bev
+    )
+
+
 def white_path_pixels(path_result):
     """Convert one white metric path once for reuse across GUI panels."""
 
@@ -3986,6 +3998,12 @@ def main():
                 bev_map_x,
                 white_bev_map_y,
                 drivable_bev
+            )
+            # 오검출 필터를 통과한 흰 경계만 주행 가능 영역에 포함한다.
+            # 이후 격자 변환과 GUI 모두 이 결합 결과를 사용한다.
+            drivable_bev = add_filtered_white_to_drivable(
+                drivable_bev,
+                white_bev
             )
             drivable_data = make_planning_drivable_data(
                 drivable_bev
