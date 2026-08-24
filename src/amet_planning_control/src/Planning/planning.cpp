@@ -119,10 +119,6 @@ ReferenceLaneSelection SelectReferenceLane(
       {
         return false;
       }
-      if (IsDrivableGridValid(lanes.drivable_grid)) {
-        const std::size_t outside = CountNonDrivablePathPoints(lane.path, lanes.drivable_grid);
-        if (outside * 4U > lane.path.size()) return false;
-      }
       return true;
     };
 

@@ -100,6 +100,22 @@ TEST(ReferenceSelection, PrefersYellowWhenAllLanesAreUsable)
   EXPECT_EQ(selected.source, LaneSource::kYellow);
 }
 
+TEST(ReferenceSelection, DoesNotRejectLaneBecauseDrivableGridMarksEveryPointNonDrivable)
+{
+  auto lanes = LaneGeometry();
+  lanes.drivable_grid.resolution_m = 1.0;
+  lanes.drivable_grid.x_min_m = 0.0;
+  lanes.drivable_grid.y_min_m = -1.0;
+  lanes.drivable_grid.width = 2U;
+  lanes.drivable_grid.height = 2U;
+  lanes.drivable_grid.data = {100, 100, 100, 100};
+
+  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
+
+  ASSERT_TRUE(selected.valid());
+  EXPECT_EQ(selected.source, LaneSource::kYellow);
+}
+
 TEST(ReferenceSelection, FallsBackToWhiteCenterWhenYellowIsInvalid)
 {
   auto lanes = LaneGeometry();

@@ -33,7 +33,7 @@ amet_perception:
 amet_bev_sim_capture:
   ros__parameters:
     planning_lane_topic: /amet/perception/planning_lane
-    visualization_mode: "off"
+    visualization_mode: "gui"
     web_gui_port: 5000
 
 lidar_obstacle_detector:
@@ -96,11 +96,11 @@ amet_planning_control:
     stanley_softening_mps: 0.3
 
     # 속도 및 차량 한계
-    cruise_speed_mps: 0.10
-    corner_speed_mps: 0.06
+    cruise_speed_mps: 1.0
+    corner_speed_mps: 0.3
     corner_slow_distance_m: 0.65
     minimum_confidence: 0.0
-    maximum_speed_mps: 0.30
+    maximum_speed_mps: 3.0
     maximum_steering_angle_rad: 0.3490658504
     maximum_steering_rate_rps: 10.471975512
     maximum_yaw_rate_rps: 0.80
