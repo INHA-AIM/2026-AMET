@@ -62,6 +62,8 @@ BEV path.
 
 | Topic | Type | Contract |
 |---|---|---|
+| `/amet_detector/camera_obstacles` | `amet_msgs/msg/ObstacleArray` | **Shadow obstacle contract.** All control-eligible cone detections in `base_link` coordinates (+x forward, +y left). This is intentionally separate from the live LiDAR `/obstacles` topic and is not consumed by planning yet. |
+| `/amet_detector/camera_obstacle_diag` | `std_msgs/msg/String` (JSON) | Diagnostic companion with source, output range limit, per-object bearing/range/confidence and hold state. Not a planning contract. |
 | `/traffic_light/green_flag` | `std_msgs/Bool` | **Latched start signal.** Latency-insensitive: `TRANSIENT_LOCAL`, so a late subscriber still receives it. Goes `true` once and never returns to `false`. The same topic name is used by `opencv/traffic_light.py`, so consumers do not care which node runs. **The latch only clears when the detector process restarts** — see the warning below. |
 | `/amet_detector/traffic_diag` | `std_msgs/String` (JSON) | Diagnostic only. Box height, estimated range, lit-pixel count, per-colour ratios, and the reason a state is `UNKNOWN`. Used to retune thresholds on the vehicle. |
 | `/amet_detector/latency` | `std_msgs/String` (JSON) | Diagnostic only. `processed_fps` is the trustworthy figure; `dropped_in_callback` under-reports because `sensor_data` QoS discards inside the middleware. |
@@ -69,7 +71,29 @@ BEV path.
 | `/amet_detector/obstacles` | `amet_msgs/ObstacleArray` | **Off by default** (`publish_obstacles`). An adapter for A/B testing against LiDAR on the vehicle: same type the LiDAR node publishes on `/obstacles`, so planning switches sources with its `obstacle_topic` parameter and no code change. `radius` here is a **class constant** (a cone is 0.18 m wide), not a measurement — unlike LiDAR, which measures cluster width and filters on it. Prefer `cone_bearings` when writing new consumers. |
 | `/amet_detector/cone_bearings` | `std_msgs/String` (JSON) | **The camera cone contract.** Per cone: `bearing_rad`, `angular_span_rad` (the blocked angular sector, not a point), `range_m`, `range_m_ground`, `px_height`, `conf`, `range_valid`. Nearest first, by box height. Carries only what is measured — there is no invented radius here. |
 
-#### Two sources of cone obstacles, deliberately
+#### Camera obstacle shadow contract
+
+The camera obstacle topic reuses the LiDAR `ObstacleArray` geometry so a later
+source selector or fusion adapter can feed planning without changing its message
+type. It does **not** publish to or remap `/obstacles` in the current phase.
+
+- `header.stamp` is copied from the source camera frame and `frame_id` is `base_link`.
+- Every accepted cone is published, ordered near-to-far; this is not limited to the
+  single largest cone in `PerceptionState`.
+- `x`, `y` are the estimated cone centre in metres. `radius=0.17 m` is the same
+  planning safety radius currently used by LiDAR.
+- New detections need two consecutive frames. A confirmed detection is held for
+  one missing frame. This is short dropout filtering, not object identity tracking.
+- The bag-verified control range is **up to 1.5 m**. Detections from 1.5 to 2.0 m
+  are best-effort early information; nothing beyond 2.0 m is published.
+- Bearing and radial distance are available as `atan2(y, x)` and `hypot(x, y)`.
+  Consumers should prefer Cartesian values because the collision checker already
+  uses that frame and the array supports multiple obstacles.
+
+The isolated bag procedure and measured v15 result are in
+[`perception-camera-obstacle-validation.md`](./perception-camera-obstacle-validation.md).
+
+#### `cone_range_m` is only trustworthy within 3 m
 
 `/obstacles` (LiDAR) and `/amet_detector/obstacles` (camera) carry the same type
 and the same frame. This is redundancy, not duplication: which one behaves

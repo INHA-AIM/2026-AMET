@@ -11,6 +11,7 @@
 무엇을 보나
 -----------
 * ``/amet/perception/state``   판제가 소비하는 계약 (콘 방위·거리, 신호등 색)
+* ``/amet_detector/camera_obstacles``  LiDAR와 분리된 카메라 장애물 shadow 출력
 * ``/amet_detector/latency``   전처리/추론/후처리 시간 (5 초마다 JSON)
 * ``/amet_detector/debug/compressed``  박스를 그린 이미지 (기본 켜짐)
 

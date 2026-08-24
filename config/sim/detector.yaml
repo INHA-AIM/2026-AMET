@@ -53,24 +53,17 @@ amet_detector:
     # 가용 코어보다 많으면 스핀 대기로 15 배까지 느려진다(s2-runbook 6.6).
     ncnn_threads: 0
 
-    # ── 콘 부가 출력 ─────────────────────────────────────────
-    # LiDAR 의 `/obstacles` 와 **이름이 겹치지 않게** 노드 이름 아래로 낸다:
-    #   /amet_detector/obstacles       amet_msgs/ObstacleArray  (판제가 이미 쓰는 타입)
-    #   /amet_detector/cone_bearings   std_msgs/String (JSON)   (융합용)
-    # obstacles 는 **기본 꺼 둔다.** 실차에서 LiDAR 와 비교할 때만 켠다 —
-    # (x, y, radius) 는 우리가 아는 것(클래스·신뢰도·정확한 방위)을 버리고
-    # 모르는 것(radius)을 채우는 형식이다. 주계약은 cone_bearings 쪽이다.
-    publish_obstacles: false
-    publish_cone_bearings: true
-    # 카메라 원점은 base_link 보다 앞에 있다. 빼먹으면 장애물이 가깝게 보고된다.
-    camera_x_offset_m: 0.1076
-    # 콘 거리는 **각폭 기반**이라 6 m 까지 오차 0.26 m 다. 예전 3 m 제한은 지면 가정의
-    # 한계였지 검출의 한계가 아니었다 (콘 recall 은 4 m 에서 0.968).
-    range_max_m: 6.0
-    # ObstacleArray 상한. LiDAR 의 max_valid_range 5.0 에 맞춰 같은 범위에서 비교한다.
-    obstacle_max_range_m: 5.0
-    # **측정값이 아니라 클래스 상수다.** bbox 폭에서 물리 폭을 내려면 거리를 곱해야
-    # 하는데 그 거리가 3 m 밖에서 못 믿는 값이다. LiDAR 는 클러스터 폭을 실제로 재서
-    # cone_diameter_min/max 로 거르지만 우리는 그 검증이 없다.
-    # 실차에서 LiDAR 장애물과 대조해 다시 잡는다.
-    obstacle_radius_m: 0.15
+    # 카메라 장애물 shadow 출력. 기존 LiDAR /obstacles 에는 연결하지 않는다.
+    # 판단제어와 같은 base_link (+x 전방, +y 좌측) ObstacleArray 형식이다.
+    publish_camera_obstacles: true
+    camera_obstacle_topic: /amet_detector/camera_obstacles
+    camera_x_m: 0.1076
+    camera_y_m: 0.0
+    physical_cone_radius_m: 0.09
+    camera_obstacle_radius_m: 0.17
+    # bag 검증상 1.5 m 안이 제어 신뢰 구간이고 2 m까지는 조기 정보로만 쓴다.
+    camera_obstacle_max_range_m: 2.0
+    # 새 물체는 2프레임 확인해 1프레임 FP를 억제하고, 누락은 1프레임만 유지한다.
+    camera_obstacle_confirm_frames: 2
+    camera_obstacle_hold_frames: 1
+    camera_obstacle_match_distance_m: 0.35

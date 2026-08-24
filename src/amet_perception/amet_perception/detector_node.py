@@ -11,7 +11,7 @@
 ``opencv/bev.py`` 담당이고 이 노드는 물체만 본다.
 
   cone_bearing_rad   가장 가까운 콘의 방위 (좌측 +)
-  cone_range_m       박스 높이에서 환산. **LiDAR 가 있으면 그쪽이 정확하다**
+  cone_range_m       박스 **각폭**에서 환산(6 m 까지 오차 0.26 m). LiDAR 도 있으면 함께 쓴다
   traffic_state      박스를 잘라 적/녹 우세로 판정 (학습 라벨에는 색이 없다)
 
 지연 측정
@@ -39,7 +39,12 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, Empty, String
 
 from amet_msgs.msg import Obstacle, ObstacleArray, PerceptionState
-from amet_perception import cone_geometry, cpu_budget, traffic_light_color as tlc
+from amet_perception import (
+    camera_obstacles,
+    cone_geometry,
+    cpu_budget,
+    traffic_light_color as tlc,
+)
 
 #: 학습 라벨의 클래스 순서 (classes.txt 와 같아야 한다).
 CLASS_CONE, CLASS_LIGHT = 0, 1
@@ -119,6 +124,25 @@ class DetectorNode(Node):
         self._publish_debug = bool(p("publish_debug_image", False).value)
         self._log_period = float(p("latency_log_period_sec", 5.0).value)
 
+        # Camera obstacle output is deliberately isolated from the LiDAR /obstacles
+        # topic and the shared PerceptionState contract.  It uses the same
+        # ObstacleArray geometry so a later selector/fusion adapter can consume
+        # either source without changing planning code.
+        self._publish_camera_obstacles = bool(p("publish_camera_obstacles", True).value)
+        self._camera_obstacle_topic = str(
+            p("camera_obstacle_topic", "/amet_detector/camera_obstacles").value)
+        self._camera_x_m = float(p("camera_x_m", 0.1076).value)
+        self._camera_y_m = float(p("camera_y_m", 0.0).value)
+        self._physical_cone_radius_m = float(p("physical_cone_radius_m", 0.09).value)
+        self._camera_obstacle_radius_m = float(p("camera_obstacle_radius_m", 0.17).value)
+        self._camera_obstacle_max_range_m = float(
+            p("camera_obstacle_max_range_m", 2.0).value)
+        self._camera_obstacle_filter = camera_obstacles.CameraObstacleFilter(
+            confirm_frames=int(p("camera_obstacle_confirm_frames", 2).value),
+            hold_frames=int(p("camera_obstacle_hold_frames", 1).value),
+            match_distance_m=float(p("camera_obstacle_match_distance_m", 0.35).value),
+        )
+
         if not self._model_path:
             raise SystemExit(
                 "model_path 파라미터가 필요하다. NCNN 디렉터리 이름은 '_ncnn_model' 로 "
@@ -191,17 +215,12 @@ class DetectorNode(Node):
         self.create_subscription(Empty, "~/reset_green_flag", self._on_reset_green, 1)
         # 실차에서 임계를 다시 잡고 **검출 거리 상한을 보려면** 근거가 필요하다.
         self._pub_diag = self.create_publisher(String, "~/traffic_diag", 5)
-        # ── 콘 부가 출력. 둘 다 **노드 이름 아래**라 LiDAR 의 `/obstacles` 와
-        # 이름이 겹치지 않는다: `/amet_detector/obstacles`, `/amet_detector/cone_bearings`.
-        # 판제는 `obstacle_topic` 파라미터 하나로 LiDAR 와 갈아 끼울 수 있다 —
-        # 실차에서 어느 쪽이 나은지 런치 인자로 비교하라고 타입을 맞춰 두었다.
-        self._pub_obstacles = (self.create_publisher(ObstacleArray, "~/obstacles", 5)
-                               if self._publish_obstacles else None)
-        # 융합용. **거리 제한이 없다** — 방위는 6 m 까지 0.4~1.7 deg 로 유지되는 반면
-        # 거리만 3 m 에서 무너진다. LiDAR 클러스터에 "이건 콘이다"를 붙이는 데는
-        # 방위만 있으면 되므로, 여기서 3 m 로 자르면 가장 쓸모 있는 신호를 버린다.
-        self._pub_cones = (self.create_publisher(String, "~/cone_bearings", 5)
-                           if self._publish_cone_bearings else None)
+        self._pub_camera_obstacles = (
+            self.create_publisher(ObstacleArray, self._camera_obstacle_topic, 10)
+            if self._publish_camera_obstacles else None)
+        self._pub_camera_obstacle_diag = (
+            self.create_publisher(String, "~/camera_obstacle_diag", 5)
+            if self._publish_camera_obstacles else None)
         self._pub_debug = (self.create_publisher(CompressedImage, "~/debug/compressed", 2)
                            if self._publish_debug else None)
         self.create_subscription(CompressedImage, "/camera/image_raw/compressed",
@@ -274,6 +293,13 @@ class DetectorNode(Node):
             u_left_px, u_right_px, fx=self._fx, cx=self._cx,
             physical_width_m=CONE_WIDTH_M)
 
+    def _cone_range_m(self, box):
+        """콘까지의 거리. **각폭 기반**을 쓰고, 못 내면 박스 높이로 떨어진다."""
+        width = self._range_from_width(box[0], box[2])
+        if math.isfinite(width):
+            return width
+        return self._range_from_height(box[3] - box[1], CONE_HEIGHT_M)
+
     def _range_from_ground(self, box_bottom_px):
         """박스 **아랫변이 지면에 닿는다**고 보고 **전방 거리**를 낸다.
 
@@ -322,17 +348,17 @@ class DetectorNode(Node):
 
         best_cone = None
         best_light = None
-        cones = []
+        cone_boxes = []
         for cls, conf, box in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist(),
                                   result.boxes.xyxy.tolist()):
             height = box[3] - box[1]
             cls = int(cls)
             if height < self._min_box_px.get(cls, 12.0):
                 continue
+            if cls == CLASS_CONE and (best_cone is None or height > best_cone[0]):
+                best_cone = (height, conf, box)
             if cls == CLASS_CONE:
-                cones.append((height, conf, box))
-                if best_cone is None or height > best_cone[0]:
-                    best_cone = (height, conf, box)
+                cone_boxes.append((conf, box))
             elif cls == CLASS_LIGHT and (best_light is None or height > best_light[0]):
                 best_light = (height, conf, box)
 
@@ -348,7 +374,8 @@ class DetectorNode(Node):
             state.cone_range_m = float(self._cone_range_m(box))
             state.cone_confidence = float(conf)
 
-        self._publish_cone_outputs(cones, msg.header)
+        if self._pub_camera_obstacles is not None:
+            self._publish_camera_obstacle_array(msg, cone_boxes)
 
         diag = {"visible": best_light is not None}
         if best_light is not None:
@@ -406,83 +433,64 @@ class DetectorNode(Node):
         if self._pub_debug is not None:
             self._publish_debug_image(frame, result, msg.header)
 
-    def _cone_range_m(self, box):
-        """콘까지의 거리. **각폭 기반을 쓴다.**
+    def _publish_camera_obstacle_array(self, image_msg, cone_boxes):
+        """Publish all trusted cones without touching the live LiDAR topic."""
+        candidates = []
+        rejected = {}
+        for confidence, box in cone_boxes:
+            obstacle, reason = camera_obstacles.project_cone_bbox(
+                box,
+                confidence,
+                fx=self._fx,
+                fy=self._fy,
+                cx=self._cx,
+                cy=self._cy,
+                camera_height_m=self._camera_height_m,
+                pitch_down_rad=self._pitch_down_rad,
+                camera_x_m=self._camera_x_m,
+                camera_y_m=self._camera_y_m,
+                physical_cone_radius_m=self._physical_cone_radius_m,
+                obstacle_radius_m=self._camera_obstacle_radius_m,
+                min_box_height_px=self._min_box_px[CLASS_CONE],
+                max_center_range_m=self._camera_obstacle_max_range_m,
+            )
+            if obstacle is None:
+                rejected[reason] = rejected.get(reason, 0) + 1
+            else:
+                candidates.append(obstacle)
 
-        지면 가정(:meth:`_range_from_ground`)은 박스 아랫변이 지평선에 붙으면서
-        3 m 밖에서 무너진다 — 랩 실측 4.5~6 m 구간에서 절대 오차 중앙값 10.71 m,
-        p90 31 m 였다. 각폭은 같은 구간에서 0.18 m 다.
+        published = self._camera_obstacle_filter.update(candidates)
+        output = ObstacleArray()
+        output.header.stamp = image_msg.header.stamp
+        output.header.frame_id = "base_link"
+        for item in published:
+            obstacle = Obstacle()
+            obstacle.x = float(item.x)
+            obstacle.y = float(item.y)
+            obstacle.radius = float(item.radius)
+            output.obstacles.append(obstacle)
+        self._pub_camera_obstacles.publish(output)
 
-        아주 가까운 곳(1.5 m 이내)에서는 지면 가정이 조금 더 낫지만(0.13 vs 0.20 m)
-        구간을 나누면 경계에서 값이 튄다. 전 구간에서 안정적인 쪽 하나만 쓴다.
-        지면 가정 값은 ``~/cone_bearings`` 에 함께 실어 비교할 수 있게 남긴다.
-        """
-        width = self._range_from_width(box[0], box[2])
-        if math.isfinite(width):
-            return width
-        return self._range_from_height(box[3] - box[1], CONE_HEIGHT_M)
-
-    def _publish_cone_outputs(self, cones, header):
-        """콘 목록을 두 형태로 내보낸다. **가까운 순**(박스 높이 내림차순)이다.
-
-        하나로 합치지 않는 이유는 두 소비자가 요구하는 것이 다르기 때문이다.
-
-        * ``~/obstacles`` (``ObstacleArray``) — 판제가 **이미 구독하는 타입**이다
-          (`amet_planning_control` 이 LiDAR 의 `/obstacles` 를 이 타입으로 받는다).
-          좌표를 쓰므로 **거리를 믿을 수 있는 것만** 넣는다.
-        * ``~/cone_bearings`` (JSON) — 융합용. 방위는 6 m 까지 살아 있으므로
-          **거리로 자르지 않는다.**
-
-        판제는 ``frame_id`` 가 ``base_link`` 가 아니면 메시지를 통째로 버린다
-        (`amet_planning_control/src/main.cpp`). 그래서 카메라 기준 좌표를
-        base_link 로 옮겨서 넣는다.
-        """
-        if self._pub_obstacles is None and self._pub_cones is None:
-            return
-
-        entries = []
-        for height, conf, box in cones:
-            bearing = float(self._bearing_rad((box[0] + box[2]) / 2.0))
-            span = cone_geometry.angular_span_rad(box[0], box[2], fx=self._fx, cx=self._cx)
-            distance = float(self._cone_range_m(box))
-            ground = self._range_from_ground(box[3])
-            valid = math.isfinite(distance) and distance <= self._range_max_m
-            entries.append({
-                "bearing_rad": round(bearing, 4),
-                # 박스가 차지하는 방위 **구간의 폭**. 점이 아니라 부채꼴로 피하라고 낸다 —
-                # radius 를 지어내지 않고도 막힌 각도 범위를 그대로 전달할 수 있다.
-                "angular_span_rad": round(float(span), 4),
-                "range_m": round(distance, 3) if math.isfinite(distance) else None,
-                # 지면 가정 값. 실차에서 두 방식을 비교하려고 남긴다 — 3 m 밖에서는
-                # 이쪽이 무너지는 것을 이미 알고 있다.
-                "range_m_ground": round(float(ground), 3) if math.isfinite(ground) else None,
-                "px_height": round(float(height), 1),
-                "conf": round(float(conf), 3),
-                "range_valid": bool(valid),
-            })
-
-        if self._pub_obstacles is not None:
-            out = ObstacleArray()
-            out.header.stamp = header.stamp
-            out.header.frame_id = "base_link"
-            for entry in entries:
-                distance = entry["range_m"]
-                if distance is None or distance > self._obstacle_max_range_m:
-                    continue
-                # 각폭 기반 거리는 **방사 거리**라 방위로 그대로 분해된다.
-                # (지면 가정 값은 전방 거리여서 분해가 달라진다 — _ground_point 참고.)
-                bearing = entry["bearing_rad"]
-                obstacle = Obstacle()
-                obstacle.x = float(distance * math.cos(bearing) + self._camera_x_offset_m)
-                obstacle.y = float(distance * math.sin(bearing))
-                obstacle.radius = float(self._obstacle_radius_m)
-                out.obstacles.append(obstacle)
-            self._pub_obstacles.publish(out)
-
-        if self._pub_cones is not None:
-            stamp = header.stamp.sec + header.stamp.nanosec * 1e-9
-            self._pub_cones.publish(String(data=json.dumps(
-                {"stamp": round(stamp, 3), "n": len(entries), "cones": entries})))
+        detail = {
+            "source": "camera_v15",
+            "frame_id": "base_link",
+            "output_range_limit_m": self._camera_obstacle_max_range_m,
+            "raw_cones": len(cone_boxes),
+            "accepted_candidates": len(candidates),
+            "rejected": rejected,
+            "obstacles": [
+                {
+                    "x": round(item.x, 3),
+                    "y": round(item.y, 3),
+                    "range_m": round(item.range_m, 3),
+                    "bearing_rad": round(item.bearing_rad, 4),
+                    "confidence": round(item.confidence, 3),
+                    "held": item.missed_frames > 0,
+                }
+                for item in published
+            ],
+        }
+        self._pub_camera_obstacle_diag.publish(String(data=json.dumps(detail)))
 
     def _on_reset_green(self, _msg):
         """출발 래치를 푼다. 주행 사이에 검출기를 재시작하지 않을 때 쓴다."""

@@ -28,7 +28,10 @@ amet_perception:
     output_topic: /amet/perception/state
     publish_rate_hz: 10.0
     sensor_timeout_sec: 0.5
-    placeholder_valid: false
+    # mock 은 이 노드가 유일한 PerceptionState 발행자라 valid 를 내야 e2e 가 성립한다.
+    # 설정 통합(084bae3) 때 mock 의 true 가 false 로 바뀌면서 mock_e2e 가 깨졌다 —
+    # e2e_probe 는 `state.valid` 를 본다.
+    placeholder_valid: true
 
 amet_bev_sim_capture:
   ros__parameters:
