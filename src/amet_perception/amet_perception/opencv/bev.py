@@ -190,6 +190,16 @@ WHITE_MIN_FIT_SPAN_M = 0.08
 WHITE_LEFT_COLOR = (255, 255, 0)
 WHITE_RIGHT_COLOR = (255, 0, 255)
 
+# 흰선 바깥쪽 끝 사이의 전체 도로폭. 흰선 기반 도로 센터라인은
+# 0.350m, 각 좌우 주행 중심선은 해당 흰선에서 0.175m 안쪽이다.
+WHITE_ROAD_WIDTH_M = 0.700
+WHITE_ROAD_HALF_WIDTH_M = WHITE_ROAD_WIDTH_M / 2.0
+WHITE_ROAD_QUARTER_WIDTH_M = WHITE_ROAD_WIDTH_M / 4.0
+WHITE_GEOMETRY_BOUNDARY_COLOR = (255, 255, 255)
+WHITE_GEOMETRY_CENTER_COLOR = (0, 255, 255)
+WHITE_GEOMETRY_LINE1_COLOR = (255, 128, 0)
+WHITE_GEOMETRY_LINE2_COLOR = (0, 128, 255)
+
 
 # ============================================================
 # 4. Metric BEV
@@ -962,43 +972,208 @@ def draw_result_path(bev_image, result):
 
 def draw_white_boundary_fits(
     bev_image,
-    boundaries
+    boundaries,
+    override_color=None
 ):
     """Draw finite observed white-boundary fits on an existing BEV panel."""
 
-    for line, points, color in boundaries:
-        start = None
-        end = None
-        longest_distance = -1.0
-
-        for i in range(len(points)):
-            for j in range(i + 1, len(points)):
-                distance = point_distance(
-                    points[i],
-                    points[j]
-                )
-                if distance > longest_distance:
-                    longest_distance = distance
-                    start = project_point_to_line(
-                        points[i],
-                        line
-                    )
-                    end = project_point_to_line(
-                        points[j],
-                        line
-                    )
-
-        if start is None or end is None:
+    for _side, line, points, color in boundaries:
+        projected_points = ordered_projected_line_points(
+            line,
+            points
+        )
+        if len(projected_points) < 2:
             continue
-
-        start_pixel = metric_to_bev_pixel(start)
-        end_pixel = metric_to_bev_pixel(end)
-        cv2.line(
+        draw_metric_polyline(
             bev_image,
-            start_pixel,
-            end_pixel,
+            projected_points,
+            override_color
+            if override_color is not None
+            else color
+        )
+
+
+def ordered_projected_line_points(line, points):
+    """Project observations onto a fitted line and order them along it."""
+
+    if not line.valid or len(points) < 2:
+        return []
+    direction = line_direction(line)
+    projected_points = [
+        project_point_to_line(point, line)
+        for point in points
+    ]
+    projected_points.sort(
+        key=lambda point: (
+            point.x * direction[0]
+            + point.y * direction[1]
+        )
+    )
+    return projected_points
+
+
+def draw_metric_polyline(
+    bev_image,
+    points,
+    color,
+    thickness=2
+):
+    """Draw one vehicle-frame metric polyline on an existing BEV image."""
+
+    pixels = []
+    for point in points:
+        pixel = metric_to_bev_pixel(point)
+        if (
+            0 <= pixel[0] < BEV_WIDTH
+            and 0 <= pixel[1] < BEV_HEIGHT
+        ):
+            pixels.append(pixel)
+    if len(pixels) < 2:
+        return
+    cv2.polylines(
+        bev_image,
+        [np.asarray(pixels, dtype=np.int32)],
+        False,
+        color,
+        thickness,
+        cv2.LINE_AA
+    )
+
+
+def shift_white_boundary_inward(
+    side,
+    line,
+    points,
+    distance_m
+):
+    """Return fitted boundary points shifted toward the road centre."""
+
+    projected_points = ordered_projected_line_points(
+        line,
+        points
+    )
+    if not projected_points:
+        return []
+
+    mean_x = sum(
+        point.x
+        for point in projected_points
+    ) / len(projected_points)
+    signed_center_distance = (
+        line.a * mean_x
+        + line.c
+    )
+    if abs(signed_center_distance) > 1e-8:
+        normal_sign = (
+            1.0
+            if signed_center_distance > 0.0
+            else -1.0
+        )
+    else:
+        expected_inward_y = (
+            -1.0
+            if side == "left"
+            else 1.0
+        )
+        normal_sign = (
+            1.0
+            if line.b * expected_inward_y >= 0.0
+            else -1.0
+        )
+
+    shift_x = normal_sign * distance_m * line.a
+    shift_y = normal_sign * distance_m * line.b
+    return [
+        MetricPoint(
+            point.x + shift_x,
+            point.y + shift_y
+        )
+        for point in projected_points
+    ]
+
+
+def draw_white_lane_geometry(
+    bev_image,
+    boundaries
+):
+    """Draw white boundaries, road centre, line1 and line2 on one panel."""
+
+    draw_white_boundary_fits(
+        bev_image,
+        boundaries,
+        WHITE_GEOMETRY_BOUNDARY_COLOR
+    )
+
+    center_candidates = []
+    has_line1 = False
+    has_line2 = False
+    for side, line, points, _color in boundaries:
+        quarter_points = shift_white_boundary_inward(
+            side,
+            line,
+            points,
+            WHITE_ROAD_QUARTER_WIDTH_M
+        )
+        center_points = shift_white_boundary_inward(
+            side,
+            line,
+            points,
+            WHITE_ROAD_HALF_WIDTH_M
+        )
+        if side == "left":
+            has_line1 = bool(quarter_points)
+            draw_metric_polyline(
+                bev_image,
+                quarter_points,
+                WHITE_GEOMETRY_LINE1_COLOR
+            )
+        else:
+            has_line2 = bool(quarter_points)
+            draw_metric_polyline(
+                bev_image,
+                quarter_points,
+                WHITE_GEOMETRY_LINE2_COLOR
+            )
+        center_candidates.extend(center_points)
+
+    if len(center_candidates) >= 2:
+        center_line = refine_line(
+            center_candidates,
+            list(range(len(center_candidates)))
+        )
+        center_points = ordered_projected_line_points(
+            center_line,
+            center_candidates
+        )
+        draw_metric_polyline(
+            bev_image,
+            center_points,
+            WHITE_GEOMETRY_CENTER_COLOR
+        )
+
+    legend = []
+    if boundaries:
+        legend.extend((
+            ("WHITE", WHITE_GEOMETRY_BOUNDARY_COLOR),
+            ("CENTER", WHITE_GEOMETRY_CENTER_COLOR)
+        ))
+    if has_line1:
+        legend.append(
+            ("LINE1", WHITE_GEOMETRY_LINE1_COLOR)
+        )
+    if has_line2:
+        legend.append(
+            ("LINE2", WHITE_GEOMETRY_LINE2_COLOR)
+        )
+    for index, (label, color) in enumerate(legend):
+        cv2.putText(
+            bev_image,
+            label,
+            (5, 15 + index * 15),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.38,
             color,
-            2,
+            1,
             cv2.LINE_AA
         )
 
@@ -1021,12 +1196,14 @@ def render_color_bev_path(
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=(0, 0, 0)
     )
-    # 왼쪽: 원본 컬러 BEV와 최종 경로.
-    # 오른쪽: 검출 결과를 바로 검증하기 위한 흰색 이진 마스크.
+    # 왼쪽: 원본 컬러 BEV와 최종 노란 중앙 경로.
+    # 가운데: 주행 가능 영역 이진 마스크.
+    # 오른쪽: 흰선 바깥 경계와 흰선 기반 세 중심 경로.
     drivable_view = cv2.cvtColor(
         drivable_bev,
         cv2.COLOR_GRAY2BGR
     )
+    white_geometry_view = color_bev.copy()
 
     white_boundaries = detect_white_boundaries(
         hsv_roi
@@ -1041,9 +1218,19 @@ def render_color_bev_path(
     )
     draw_result_path(color_bev, result)
     draw_result_path(drivable_view, result)
+    draw_white_lane_geometry(
+        white_geometry_view,
+        white_boundaries
+    )
 
     return cv2.hconcat(
-        [color_bev, BEV_VIEW_SEPARATOR, drivable_view]
+        [
+            color_bev,
+            BEV_VIEW_SEPARATOR,
+            drivable_view,
+            BEV_VIEW_SEPARATOR,
+            white_geometry_view
+        ]
     )
 
 
@@ -1613,12 +1800,12 @@ def extract_white_boundary_points(
         if component_x.size == 0:
             continue
 
-        # 왼쪽 흰선은 가장 오른쪽, 오른쪽 흰선은 가장 왼쪽이
-        # 도로와 맞닿는 안쪽 경계이다.
+        # 도로폭 0.700m의 기준이 흰선 바깥쪽 끝이므로 왼쪽 흰선은
+        # 가장 왼쪽, 오른쪽 흰선은 가장 오른쪽 경계를 사용한다.
         if side == "left":
-            image_u = int(component_x[-1])
-        else:
             image_u = int(component_x[0])
+        else:
+            image_u = int(component_x[-1])
         image_v = local_v + WHITE_ROI_Y_START
         metric = pixel_to_ground(
             image_u,
@@ -1707,7 +1894,7 @@ def detect_white_boundaries(hsv_roi):
         )
         if line.valid and inliers:
             boundaries.append(
-                (line, inliers, color)
+                (side, line, inliers, color)
             )
 
     return boundaries
