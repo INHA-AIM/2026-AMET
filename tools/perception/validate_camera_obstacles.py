@@ -45,7 +45,9 @@ JOINT_TOPIC = "/joint_states"
 CAMERA_TOPIC = "/camera/image_raw/compressed"
 
 MIN_BOX_HEIGHT_PX = 12.0
-MAX_OUTPUT_RANGE_M = 2.0
+#: 노드의 ``camera_obstacle_max_range_m`` 과 **같아야 한다.** 다르면 정상 출력이
+#: 계약 위반으로 잡힌다 — ``--max-range`` 로 맞춘다.
+MAX_OUTPUT_RANGE_M = 3.0
 MAX_OBJECT_GAP_MS = 300.0
 MAX_POSE_GAP_MS = 60.0
 
@@ -150,7 +152,7 @@ def greedy_match(detections, truth, max_distance_m=0.80):
     return matches
 
 
-def evaluate(truth_records, output_messages, gates=GATES):
+def evaluate(truth_records, output_messages, gates=GATES, max_range_m=MAX_OUTPUT_RANGE_M):
     checks = []
     notes = []
     contract_errors = []
@@ -182,7 +184,7 @@ def evaluate(truth_records, output_messages, gates=GATES):
             obstacle_range = math.hypot(values[0], values[1])
             if values[0] <= 0.0 or values[2] <= 0.0:
                 contract_errors.append(f"invalid geometry {values}")
-            if obstacle_range > MAX_OUTPUT_RANGE_M + 1e-3:
+            if obstacle_range > max_range_m + 1e-3:
                 contract_errors.append(f"range {obstacle_range:.3f}m > trusted maximum")
             detections.append(values[:2])
 
@@ -198,10 +200,11 @@ def evaluate(truth_records, output_messages, gates=GATES):
         # Precision may match a visible cone just outside 2 m: monocular range
         # uncertainty can put that real cone just inside the output gate.  Recall
         # denominators remain strict (<=2 m and collision-critical <=1.5 m).
-        truth = visible_truth_cones(objects, pose, cp.tilt_joint_to_pitch_down_rad(tilt))
+        truth = visible_truth_cones(objects, pose, cp.tilt_joint_to_pitch_down_rad(tilt),
+                                    max_range_m=max_range_m + 0.80)
         trusted_truth = {
             index for index, (x, y) in enumerate(truth)
-            if math.hypot(x, y) <= MAX_OUTPUT_RANGE_M
+            if math.hypot(x, y) <= max_range_m
         }
         critical_truth = {
             index for index, (x, y) in enumerate(truth)
@@ -296,8 +299,12 @@ def main(argv=None):
     parser.add_argument("truth_bag", type=Path)
     parser.add_argument("output_bag", type=Path)
     parser.add_argument("--output-topic", default=OUTPUT_TOPIC)
+    parser.add_argument("--max-range", type=float, default=MAX_OUTPUT_RANGE_M,
+                        help="노드의 camera_obstacle_max_range_m 과 같은 값")
     args = parser.parse_args(argv)
-    report = evaluate(load_truth(args.truth_bag), load_outputs(args.output_bag, args.output_topic))
+    report = evaluate(load_truth(args.truth_bag),
+                      load_outputs(args.output_bag, args.output_topic),
+                      max_range_m=args.max_range)
     print(format_report(report))
     return 0 if report["passed"] else 1
 

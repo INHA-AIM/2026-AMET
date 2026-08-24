@@ -54,7 +54,9 @@ def project_cone_bbox(
     obstacle_radius_m: float,
     min_box_height_px: float,
     max_center_range_m: float,
-    range_mode: str = "ground",
+    range_mode: str = "hybrid",
+    image_width_px: float = 0.0,
+    edge_margin_px: float = 2.0,
 ) -> tuple[CameraObstacle | None, str]:
     """Project a cone box's bottom-centre ray onto the ground.
 
@@ -99,7 +101,14 @@ def project_cone_bbox(
     if surface_norm <= 1e-6:
         return None, "degenerate_ray"
 
-    if range_mode == "width":
+    # 박스가 화면 좌우에 닿으면 실루엣이 잘려 **각폭이 실제보다 좁게** 나오고,
+    # 그러면 거리가 멀게 추정된다. bag 실측: 1 m 이내 검출의 60% 가 잘린다
+    # (1~2 m 는 0%). 그 구간은 지면 가정이 정확하므로 그쪽으로 넘긴다.
+    width_px = image_width_px if image_width_px > 0.0 else 2.0 * cx
+    clipped = x0 <= edge_margin_px or x1 >= width_px - edge_margin_px
+    use_width = range_mode == "width" or (range_mode == "hybrid" and not clipped)
+
+    if use_width:
         # 각폭에서 **방사 거리**를 낸다. 실루엣 양 끝은 접선이므로 반각이
         # ``asin(r / d)`` 이고 ``d = r / sin(span / 2)`` 다.
         # 지면 가정은 카메라가 0.138 m 로 낮아 3 m 밖에서 무너지지만(2.24 m 앞

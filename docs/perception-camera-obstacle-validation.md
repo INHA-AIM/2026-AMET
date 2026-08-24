@@ -98,40 +98,74 @@ camera only within the verified range, rather than allowing two publishers on
 
 ---
 
-## 거리 산출 방식 재선택 — 지면 가정에서 각폭으로 (2026-08-25)
+## 거리 산출 방식 재선택 — 세 가지를 재고 hybrid 로 (2026-08-25)
 
 처음 구현은 박스 아랫변을 지면과 교차시켜 거리를 냈고, 그래서 신뢰 상한이 **2.0 m**
 였다. 그 상한은 검출의 한계가 아니라 **방식의 한계**였다.
 
 카메라가 **0.138 m** 로 낮아 지면이 화면에서 빠르게 압축된다 — 2.24 m 앞 지면점은
-지평선 아래 **13 px** 다. 검출 박스 아랫변이 몇 px 만 어긋나도 거리가 미터 단위로
-튄다. 실제로 한 프레임에서 정답 2.236 m 에 대해 지면 가정이 5.151 m 를 냈다.
+지평선 아래 **13 px** 다. 박스 아랫변이 몇 px 만 어긋나도 거리가 미터 단위로 튄다.
 
 각폭 방식은 실루엣 양 끝(접선)이 이루는 각에서 거리를 낸다. 반각이 ``asin(r/d)`` 이므로
-``d = r / sin(span/2)`` 다. **콘 중심까지의 거리**라 발밑->중심 보정도 필요 없다.
+``d = r / sin(span/2)`` 다. **콘 중심까지의 거리**라 발밑->중심 보정이 필요 없다.
 
-### 같은 bag, 같은 함수로 두 방식 비교
+### 시뮬에서 눈으로 먼저 본다
 
-`project_cone_bbox` 에 `range_mode` 를 두고 v15 예측 박스를 그대로 통과시켜
-**base_link 위치 오차**를 쟀다 (중앙값 / p90, m):
+```bash
+./tools/perception/watch_camera_obstacles.sh            # hybrid, 3 m
+./tools/perception/watch_camera_obstacles.sh ground 2.0 # 같은 장면을 다른 모드로
+```
 
-| 참 거리 | ground | width |
-|---|---|---|
-| 0~1.5 m | 0.07 / 0.34 | 0.08 / 0.29 |
-| 1.5~2 m | 0.60 / 0.89 | **0.26 / 0.34** |
-| 2~3 m | 2.83 / 2.96 | **0.27 / 0.34** |
-| 3~4.5 m | 9.09 / 36.94 | **0.47 / 1.06** |
+**기존 `/obstacles` 와 판제에는 손대지 않는다.** 확인할 것:
 
-1.5 m 이내는 사실상 무승부고, 그 밖에서는 각폭이 압도적이다.
+* `obstacles` 가 **가까운 순**인가
+* 콘이 왼쪽에 있을 때 `y` 가 **양수**인가 — 부호가 뒤집히면 회피가 반대로 간다
+* 콘이 없을 때 목록이 비는가
+* `camera_obstacle_diag` 의 `rejected` 사유가 납득되는가
 
-### 선택
+### 같은 bag·같은 검증기·같은 3 m 상한으로 셋을 비교
 
-* `camera_obstacle_range_mode: width`
-* `camera_obstacle_max_range_m: 3.0` — p90 오차가 반경(0.17 m) 규모를 유지하는
-  구간까지만 낸다. 3 m 밖은 오차가 반경을 크게 넘어 충돌 판정에 쓸 수 없고,
-  그 구간은 LiDAR (max_valid_range 5.0 m) 몫이다.
+```bash
+# 각 모드마다 한 번씩. --max-range 는 노드 설정과 **같아야 한다**
+ros2 run amet_perception detector_node --ros-args --params-file config/sim/detector.yaml \
+    -p model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model \
+    -p camera_obstacle_range_mode:=hybrid -p camera_obstacle_max_range_m:=3.0 &
+timeout -s INT 45 ros2 bag record -o /tmp/out \
+    /amet_detector/camera_obstacles /amet_detector/camera_obstacle_diag
+python3 tools/perception/validate_camera_obstacles.py <세션>/bag /tmp/out --max-range 3.0
+```
 
-`ground` 모드는 파라미터로 남겨 뒀다. 실차에서 두 방식을 다시 비교할 수 있어야 한다.
+| 항목 | ground | width | **hybrid** |
+|---|---|---|---|
+| precision | 0.914 | **0.960** | 0.943 |
+| recall <=1.5 m | **0.948** | 0.918 | **0.948** |
+| 위치 오차 중앙값 | **0.081 m** | 0.216 m | 0.202 m |
+| 위치 오차 p95 | 0.619 m | 0.551 m | **0.533 m** |
+| 방위 오차 | 2.37 deg | 1.79 deg | **1.75 deg** |
+| recall 1.5~2.0 m | 0.784 | 0.982 | **1.000** |
+| recall 2.0~2.5 m | 0.125 | 0.966 | **0.985** |
+| recall 2.5~3.0 m | **0.000** | 0.860 | 0.852 |
+| 판정 | 합격 | **불합격** | **합격** |
+
+### width 단독이 왜 근거리에서 졌나
+
+**1 m 이내 검출 박스의 60% 가 화면 좌우에 잘린다**(1~2 m 구간은 0%). 잘리면 각폭이
+실제보다 좁아지고 거리가 멀게 나온다. 그래서 근거리 recall 이 0.918 로 게이트(0.94)를
+못 넘었다.
+
+오프라인 비교(정답과 짝지어진 검출만 본 것)에서는 이 손실이 안 보였다 — **A/B 를
+돌려야 나오는 종류의 문제였다.**
+
+### hybrid — 실패 조건을 직접 본다
+
+거리 추정치로 구간을 나누면 경계에서 값이 튀고, 그 추정치 자체가 못 미더울 때는
+기준으로 쓸 수 없다. 대신 **박스가 화면 경계에 닿았는지**를 본다. 그것이 각폭이
+깨지는 조건 그 자체다.
+
+    camera_obstacle_range_mode: hybrid       # 잘리면 ground, 아니면 width
+    camera_obstacle_max_range_m: 3.0
+
+``ground`` 와 ``width`` 도 파라미터로 남겨 뒀다. 실차에서 셋을 다시 비교할 수 있어야 한다.
 
 ### 왜 v15 라벨이 있어야 성립하나
 
@@ -143,4 +177,3 @@ v12 라벨은 collision 직육면체라 박스 폭이 실제 콘보다 최대 1.
 
 위 수치는 **전부 시뮬 bag** 이다. 실차에서는 LiDAR 장애물과 대조하면 절대 정확도를
 잴 수 있다 — 두 소스가 같은 콘을 보는 거리 차이가 곧 카메라 위치 오차다.
-

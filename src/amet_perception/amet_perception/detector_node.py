@@ -366,10 +366,10 @@ class DetectorNode(Node):
             elif cls == CLASS_LIGHT and (best_light is None or height > best_light[0]):
                 best_light = (height, conf, box)
 
-        # **박스 높이 내림차순 = 가까운 순.** 거리 추정으로 정렬하면 안 된다 —
-        # 랩 실측에서 쌍 단위 순서 일치율이 거리순 74.6% vs 높이순 95.5% 였다.
-        # 겉보기 크기는 지면 가정을 거치지 않아 훨씬 안정적이다.
-        cones.sort(key=lambda c: -c[0])
+        # 정렬은 여기서 하지 않는다. CameraObstacleFilter 가 **각폭 기반 거리**로
+        # 가까운 순으로 낸다 — 지면 가정을 쓸 때는 거리순 정렬이 못 미더워
+        # 박스 높이로 정렬했지만(쌍 단위 일치율 74.6% vs 95.5%), 각폭 거리는
+        # 3 m 까지 p90 0.34 m 라 거리순이 더 낫다.
 
         if best_cone is not None:
             height, conf, box = best_cone
@@ -379,7 +379,7 @@ class DetectorNode(Node):
             state.cone_confidence = float(conf)
 
         if self._pub_camera_obstacles is not None:
-            self._publish_camera_obstacle_array(msg, cone_boxes)
+            self._publish_camera_obstacle_array(msg, cone_boxes, frame.shape[1])
 
         diag = {"visible": best_light is not None}
         if best_light is not None:
@@ -437,7 +437,7 @@ class DetectorNode(Node):
         if self._pub_debug is not None:
             self._publish_debug_image(frame, result, msg.header)
 
-    def _publish_camera_obstacle_array(self, image_msg, cone_boxes):
+    def _publish_camera_obstacle_array(self, image_msg, cone_boxes, image_width_px):
         """Publish all trusted cones without touching the live LiDAR topic."""
         candidates = []
         rejected = {}
@@ -458,6 +458,7 @@ class DetectorNode(Node):
                 min_box_height_px=self._min_box_px[CLASS_CONE],
                 max_center_range_m=self._camera_obstacle_max_range_m,
                 range_mode=self._camera_obstacle_range_mode,
+                image_width_px=float(image_width_px),
             )
             if obstacle is None:
                 rejected[reason] = rejected.get(reason, 0) + 1

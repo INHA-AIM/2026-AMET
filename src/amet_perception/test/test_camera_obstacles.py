@@ -29,13 +29,15 @@ class CameraObstacleGeometryTest(unittest.TestCase):
         return project_cone_bbox(box, 0.8, **params)
 
     def test_centre_ray_projects_forward_and_adds_cone_radius(self):
+        """지면 가정 경로를 검사한다 — 기본값이 hybrid 라 명시해야 한다."""
         # Construct the lower pixel for a ground point 0.90 m ahead of the camera.
         relative_x = 0.90
         pitch = math.radians(15.0)
         optical_y = -math.sin(pitch) * relative_x + math.cos(pitch) * 0.14
         optical_z = math.cos(pitch) * relative_x + math.sin(pitch) * 0.14
         bottom_v = 180.0 + 200.0 * optical_y / optical_z
-        obstacle, reason = self._project((230.0, bottom_v - 40.0, 250.0, bottom_v))
+        obstacle, reason = self._project((230.0, bottom_v - 40.0, 250.0, bottom_v),
+                                        range_mode="ground")
 
         self.assertEqual("accepted", reason)
         self.assertAlmostEqual(1.09, obstacle.x, places=5)
@@ -49,7 +51,7 @@ class CameraObstacleGeometryTest(unittest.TestCase):
         self.assertGreater(obstacle.bearing_rad, 0.0)
 
     def test_rejects_untrusted_range_and_small_box(self):
-        obstacle, reason = self._project((230.0, 123.0, 250.0, 135.0))
+        obstacle, reason = self._project((230.0, 123.0, 250.0, 135.0), range_mode="ground")
         self.assertIsNone(obstacle)
         self.assertEqual("outside_trusted_range", reason)
 
@@ -152,3 +154,29 @@ def test_degenerate_span_is_rejected_not_infinite():
         (240.0, 120.0, 240.0, 200.0), 0.9, range_mode="width", **WIDTH_KWARGS)
     assert obstacle is None
     assert reason in {"box_too_small", "degenerate_span"}
+
+
+def test_hybrid_falls_back_to_ground_when_the_box_is_clipped():
+    """화면 좌우에 닿은 박스는 실루엣이 잘려 각폭이 좁아진다.
+
+    bag 실측에서 1 m 이내 검출의 **60%** 가 그렇게 잘린다(1~2 m 는 0%). 잘린 폭을
+    그대로 쓰면 가까운 콘이 멀리 있다고 보고된다 — 회피가 늦는다.
+    """
+    kwargs = dict(WIDTH_KWARGS, max_center_range_m=99.0)
+    # 왼쪽 끝에 붙은 박스
+    clipped = (0.0, 150.0, 60.0, 260.0)
+    hybrid, _ = camera_obstacles.project_cone_bbox(clipped, 0.9, range_mode="hybrid", **kwargs)
+    ground, _ = camera_obstacles.project_cone_bbox(clipped, 0.9, range_mode="ground", **kwargs)
+    width, _ = camera_obstacles.project_cone_bbox(clipped, 0.9, range_mode="width", **kwargs)
+    assert hybrid is not None and ground is not None and width is not None
+    assert abs(hybrid.range_m - ground.range_m) < 1e-9
+    assert width.range_m > ground.range_m          # 잘린 폭은 거리를 부풀린다
+
+
+def test_hybrid_uses_width_when_the_box_is_whole():
+    kwargs = dict(WIDTH_KWARGS, max_center_range_m=99.0)
+    x0, x1 = _project_cone_edges(2.5, 0.0)
+    whole = (x0, 150.0, x1, 200.0)
+    hybrid, _ = camera_obstacles.project_cone_bbox(whole, 0.9, range_mode="hybrid", **kwargs)
+    width, _ = camera_obstacles.project_cone_bbox(whole, 0.9, range_mode="width", **kwargs)
+    assert abs(hybrid.range_m - width.range_m) < 1e-9
