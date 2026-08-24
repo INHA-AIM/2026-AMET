@@ -200,6 +200,10 @@ WHITE_ROW_STEP_PX = 2
 WHITE_MIN_FIT_POINTS = 6
 WHITE_FIT_DISTANCE_THRESHOLD_M = 0.035
 WHITE_MIN_FIT_SPAN_M = 0.08
+WHITE_ROAD_CONTACT_DILATION_PX = 7
+WHITE_MAX_PAIR_ANGLE_DEG = 15.0
+WHITE_ROAD_WIDTH_TOLERANCE_M = 0.15
+WHITE_MIN_PAIR_OVERLAP_M = 0.08
 WHITE_LEFT_COLOR = (255, 255, 0)
 WHITE_RIGHT_COLOR = (255, 0, 255)
 
@@ -211,6 +215,13 @@ WHITE_ROAD_QUARTER_WIDTH_M = WHITE_ROAD_WIDTH_M / 4.0
 WHITE_GEOMETRY_CENTER_COLOR = (0, 255, 255)
 WHITE_GEOMETRY_LINE1_COLOR = (255, 128, 0)
 WHITE_GEOMETRY_LINE2_COLOR = (0, 128, 255)
+WHITE_ROAD_CONTACT_KERNEL = cv2.getStructuringElement(
+    cv2.MORPH_ELLIPSE,
+    (
+        WHITE_ROAD_CONTACT_DILATION_PX,
+        WHITE_ROAD_CONTACT_DILATION_PX
+    )
+)
 
 
 # ============================================================
@@ -1129,6 +1140,110 @@ def shift_white_boundary_inward(
     )
 
 
+def line_y_at_x(line, x):
+    """Return lateral position on a non-transverse metric line."""
+
+    if not line.valid or abs(line.b) <= 1e-8:
+        return None
+    return -(
+        line.a * x + line.c
+    ) / line.b
+
+
+def white_boundary_quality(points):
+    """Prefer a long observed boundary that starts near the vehicle."""
+
+    if len(points) < 2:
+        return -float("inf")
+    x_values = [point.x for point in points]
+    return (
+        max(x_values) - min(x_values)
+        - 0.10 * min(x_values)
+    )
+
+
+def pair_white_centers(
+    boundaries,
+    center_points_by_side
+):
+    """Fuse two centre estimates only when they describe one road."""
+
+    boundary_by_side = {
+        side: (line, points)
+        for side, line, points, _color in boundaries
+    }
+    if not all(
+        side in boundary_by_side
+        and center_points_by_side.get(side)
+        for side in ("left", "right")
+    ):
+        return []
+
+    left_line, left_points = boundary_by_side["left"]
+    right_line, right_points = boundary_by_side["right"]
+    if line_angle_deg(
+        left_line,
+        right_line
+    ) > WHITE_MAX_PAIR_ANGLE_DEG:
+        return []
+
+    common_x_min = max(
+        min(point.x for point in left_points),
+        min(point.x for point in right_points)
+    )
+    common_x_max = min(
+        max(point.x for point in left_points),
+        max(point.x for point in right_points)
+    )
+    if (
+        common_x_max - common_x_min
+        < WHITE_MIN_PAIR_OVERLAP_M
+    ):
+        return []
+
+    sample_x = 0.5 * (
+        common_x_min + common_x_max
+    )
+    left_y = line_y_at_x(left_line, sample_x)
+    right_y = line_y_at_x(right_line, sample_x)
+    if left_y is None or right_y is None:
+        return []
+    measured_width = left_y - right_y
+    if (
+        measured_width <= 0.0
+        or abs(
+            measured_width - WHITE_ROAD_WIDTH_M
+        ) > WHITE_ROAD_WIDTH_TOLERANCE_M
+    ):
+        return []
+
+    left_center_line = refine_line(
+        center_points_by_side["left"],
+        [0, 1]
+    )
+    right_center_line = refine_line(
+        center_points_by_side["right"],
+        [0, 1]
+    )
+    endpoints = []
+    for x in (common_x_min, common_x_max):
+        left_center_y = line_y_at_x(
+            left_center_line,
+            x
+        )
+        right_center_y = line_y_at_x(
+            right_center_line,
+            x
+        )
+        if left_center_y is None or right_center_y is None:
+            return []
+        endpoints.append(MetricPoint(
+            x,
+            0.5 * (left_center_y + right_center_y)
+        ))
+    return endpoints
+
+
 def draw_white_lane_geometry(
     bev_image,
     boundaries
@@ -1174,52 +1289,25 @@ def draw_white_lane_geometry(
             )
         center_points_by_side[side] = center_points
 
-    center_segment = []
-    if len(center_points_by_side) == 2:
-        left_center = center_points_by_side.get("left", [])
-        right_center = center_points_by_side.get("right", [])
-        if left_center and right_center:
-            common_x_min = max(
-                min(point.x for point in left_center),
-                min(point.x for point in right_center)
+    center_segment = pair_white_centers(
+        boundaries,
+        center_points_by_side
+    )
+    if not center_segment and center_points_by_side:
+        # 두 경계가 서로 평행하지 않거나 폭·관측 범위가 맞지 않으면
+        # 억지로 평균하지 않는다. 더 길고 가까운 한쪽 관측을 도로폭의
+        # 절반만큼 이동한 결과를 센터라인으로 사용한다.
+        boundary_by_side = {
+            side: points
+            for side, _line, points, _color in boundaries
+        }
+        best_side = max(
+            center_points_by_side,
+            key=lambda side: white_boundary_quality(
+                boundary_by_side.get(side, [])
             )
-            common_x_max = min(
-                max(point.x for point in left_center),
-                max(point.x for point in right_center)
-            )
-            if common_x_min <= common_x_max:
-                center_candidates = []
-                for side_center in (
-                    left_center,
-                    right_center
-                ):
-                    side_center_line = refine_line(
-                        side_center,
-                        list(range(len(side_center)))
-                    )
-                    center_candidates.extend(
-                        fitted_line_segment(
-                            side_center_line,
-                            side_center,
-                            common_x_min,
-                            common_x_max
-                        )
-                    )
-                if len(center_candidates) >= 2:
-                    center_line = refine_line(
-                        center_candidates,
-                        list(range(len(center_candidates)))
-                    )
-                    center_segment = fitted_line_segment(
-                        center_line,
-                        center_candidates,
-                        common_x_min,
-                        common_x_max
-                    )
-    elif center_points_by_side:
-        center_segment = next(iter(
-            center_points_by_side.values()
-        ))
+        )
+        center_segment = center_points_by_side[best_side]
 
     has_center = len(center_segment) == 2
     if has_center:
@@ -1289,10 +1377,6 @@ def render_color_bev_path(
     white_mask = make_white_mask(
         hsv_roi
     )
-    white_boundaries = detect_white_boundaries(
-        hsv_roi,
-        white_mask
-    )
     white_bev = cv2.remap(
         white_mask,
         map_x,
@@ -1300,6 +1384,13 @@ def render_color_bev_path(
         interpolation=cv2.INTER_NEAREST,
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0
+    )
+    white_bev = filter_white_bev_by_drivable(
+        white_bev,
+        drivable_bev
+    )
+    white_boundaries = detect_white_boundaries(
+        white_bev
     )
     white_geometry_view = cv2.cvtColor(
         white_bev,
@@ -1843,22 +1934,18 @@ def get_inlier_points(
 
 
 def extract_white_boundary_points(
-    white_mask,
+    white_bev,
     side
 ):
-    """Extract the road-side edge of the largest white component per side."""
+    """Extract the outer edge of the largest BEV white component per side."""
 
-    roi_mask = white_mask[
-        WHITE_ROI_Y_START:IMAGE_HEIGHT,
-        :
-    ]
     (
         component_count,
         labels,
         stats,
         centroids
     ) = cv2.connectedComponentsWithStats(
-        roi_mask,
+        white_bev,
         connectivity=8
     )
 
@@ -1868,9 +1955,9 @@ def extract_white_boundary_points(
         center_x = centroids[label, 0]
         if area < WHITE_MIN_COMPONENT_AREA:
             continue
-        if side == "left" and center_x >= CX:
+        if side == "left" and center_x >= BEV_WIDTH / 2.0:
             continue
-        if side == "right" and center_x < CX:
+        if side == "right" and center_x < BEV_WIDTH / 2.0:
             continue
         candidate_labels.append(label)
 
@@ -1886,30 +1973,27 @@ def extract_white_boundary_points(
     )
     points = []
 
-    for local_v in range(
+    for bev_v in range(
         0,
-        roi_mask.shape[0],
+        BEV_HEIGHT,
         WHITE_ROW_STEP_PX
     ):
-        component_x = np.flatnonzero(
-            labels[local_v] == selected_label
+        component_u = np.flatnonzero(
+            labels[bev_v] == selected_label
         )
-        if component_x.size == 0:
+        if component_u.size == 0:
             continue
 
         # 도로폭 0.700m의 기준이 흰선 바깥쪽 끝이므로 왼쪽 흰선은
         # 가장 왼쪽, 오른쪽 흰선은 가장 오른쪽 경계를 사용한다.
         if side == "left":
-            image_u = int(component_x[0])
+            bev_u = int(component_u[0])
         else:
-            image_u = int(component_x[-1])
-        image_v = local_v + WHITE_ROI_Y_START
-        metric = pixel_to_ground(
-            image_u,
-            image_v
+            bev_u = int(component_u[-1])
+        metric = MetricPoint(
+            BEV_X_MAX - bev_v * BEV_RESOLUTION,
+            BEV_Y_MAX - bev_u * BEV_RESOLUTION
         )
-        if metric is None:
-            continue
         if not (
             BEV_X_MIN <= metric.x <= BEV_X_MAX
             and BEV_Y_MIN <= metric.y <= BEV_Y_MAX
@@ -1979,16 +2063,25 @@ def make_white_mask(hsv_roi):
     return white_mask
 
 
-def detect_white_boundaries(
-    hsv_roi,
-    white_mask=None
+def filter_white_bev_by_drivable(
+    white_bev,
+    drivable_bev
 ):
-    """Return fitted left/right white boundaries for debug visualization."""
+    """Keep white components touching the vehicle-connected road area."""
 
-    if white_mask is None:
-        white_mask = make_white_mask(
-            hsv_roi
-        )
+    road_contact = cv2.dilate(
+        drivable_bev,
+        WHITE_ROAD_CONTACT_KERNEL,
+        iterations=1
+    )
+    return components_touching_mask(
+        white_bev,
+        road_contact
+    )
+
+
+def detect_white_boundaries(white_bev):
+    """Return fitted left/right boundaries from the filtered BEV mask."""
 
     boundaries = []
     for side, color in (
@@ -1996,7 +2089,7 @@ def detect_white_boundaries(
         ("right", WHITE_RIGHT_COLOR)
     ):
         points = extract_white_boundary_points(
-            white_mask,
+            white_bev,
             side
         )
         line, inliers = fit_white_boundary(
