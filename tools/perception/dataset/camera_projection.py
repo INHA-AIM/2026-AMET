@@ -193,11 +193,15 @@ def apply_lens_distortion(x, y):
     return (xd, yd)
 
 
-def optical_to_pixel(optical_point, distort=True):
+def optical_to_pixel(optical_point, distort=True, row_offset_px=0.0):
     """camera optical 좌표 점을 픽셀 ``(u, v)`` 로. 카메라 뒤에 있으면 ``None``.
 
     Args:
         distort: ``False`` 면 이상적인 핀홀로 투영한다(왜곡 도입 전 동작 재현용).
+        row_offset_px: ``v`` 에 더할 보정량. **주점(CY) 보정과 같은 것**이다 —
+            측정된 잔차가 거리와 무관하게 일정하면 pitch 가 아니라 이쪽이다.
+            근거와 재측정 방법은 :data:`ROW_OFFSET_MEASURED_PX` 참고.
+            기본 0 이라 검출기 라벨 경로는 그대로다.
     """
     x, y, z = optical_point
     if z <= 1e-6:
@@ -205,14 +209,30 @@ def optical_to_pixel(optical_point, distort=True):
     xn, yn = x / z, y / z
     if distort:
         xn, yn = apply_lens_distortion(xn, yn)
-    return (FX * xn + CX, FY * yn + CY)
+    return (FX * xn + CX, FY * yn + CY + row_offset_px)
 
 
-def world_to_pixel(world_point, vehicle_pose, pitch_down_rad):
+#: 투영이 렌더된 화면보다 **아래로** 치우친 양(px). 2026-08-24 에 콘 접지선으로 쟀다
+#: (``tools/perception/dataset/measure_projection_offset.py``, 관측 262 개):
+#: 실측 joint pitch 15.181deg 에서 중앙값 **+4.4 px**, 근/중/원거리 밴드가 0.6 px 안에서
+#: 일치한다. **거리와 무관하다는 것이 핵심**이다 —
+#:
+#:   * pitch 오차라면 화면 아래로 갈수록 커진다 (1 + ((v-cy)/f)^2 배)
+#:   * 카메라 높이 오차라면 가까울수록 커진다 (1/d 배)
+#:   * 주점(CY) 오차라면 어디서나 같다  <- 관측과 맞는 것은 이것뿐
+#:
+#: 그래서 예전의 ``+2deg`` pitch 보정은 **틀린 노브**였다. 그 값이 화면을 7.6 px 밀어
+#: 올려 우연히 비슷해 보였을 뿐이고, joint 는 15.181deg 로 확실히 측정된다.
+#: 콘 접지선이 v=123~209 에만 있어 pitch 와 CY 를 완전히 분리하지는 못했지만,
+#: road 라벨이 쓰는 0.3~4 m 구간이 바로 그 구간이라 실용적으로는 같다.
+ROW_OFFSET_MEASURED_PX = -4.4
+
+
+def world_to_pixel(world_point, vehicle_pose, pitch_down_rad, row_offset_px=0.0):
     """world 좌표 점 하나를 픽셀로. 카메라 뒤에 있으면 ``None``."""
     base_point = world_to_base(world_point, vehicle_pose)
     optical_point = base_to_optical(base_point, pitch_down_rad)
-    return optical_to_pixel(optical_point)
+    return optical_to_pixel(optical_point, row_offset_px=row_offset_px)
 
 
 def apply_center_offset(pose, offset):

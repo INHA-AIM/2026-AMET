@@ -792,3 +792,51 @@ LaunchConfiguration 'omp_wait_policy' does not exist
 `ros2 run` 으로는 파라미터를 직접 주니 이 버그를 만나지 않는다. 그래서 §6~§8 실측은
 `ros2 run` 으로 돌았고 버그가 드러나지 않았다 — **문서에 적어 둔 명령은 실제로 한 번
 실행해 봐야 한다.**
+
+## 9. CV 임계 재보정 — 실차 첫날용 (2026-08-24)
+
+`bev.py` 의 도로 마스크는 **BGR inRange** 다(`ROAD_R/G/B_LOW/HIGH`). BGR 은 조도·화이트
+밸런스에 가장 취약한 표현인데 실차 카메라는 **IR-cut 이 없고 AWB 가 켜져 있다**.
+시뮬에서 맞춘 값이 실차에서 맞을 이유가 없다.
+
+```bash
+# 1) 실차에서 한 바퀴 녹화한 뒤, 현재 임계로 마스크를 그려 본다
+python3 tools/perception/opencv/tune_bev_thresholds.py preview \
+    --bag data/sessions/<실차세션>/bag --out /tmp/bev_preview.jpg
+
+# 2) 축별로 쓸어 본다
+python3 tools/perception/opencv/tune_bev_thresholds.py sweep --bag ... --target road
+python3 tools/perception/opencv/tune_bev_thresholds.py sweep --bag ... --target yellow
+```
+
+ROS 없이 돈다(`bag_reader`). 임계는 `bev.py` 에서 읽어 오므로 두 곳이 어긋나지 않는다.
+
+### 9.1 정답 없이 무엇으로 고르나
+
+실차에는 정답 마스크가 없다. 정답 없이도 믿을 수 있는 세 가지를 본다.
+
+| 지표 | 뜻 | 왜 |
+|---|---|---|
+| **seed 도달률** | 차 바로 앞(하단 중앙)이 도로로 잡히는 프레임 비율 | 여기가 비면 그 프레임은 주행 불가로 판정된다. **가장 중요** |
+| 연결 면적 | 도로가 한 덩어리로 이어지는가 | 조각나면 경계가 튄다 |
+| 변동계수 | 같은 주행에서 면적이 출렁이는가 | 임계가 경계에 걸쳐 있다는 뜻 |
+
+**값 하나를 맞히는 게 아니라 좋은 구간이 넓은지를 본다.** 시뮬 실측 예:
+
+```text
+ROAD_G_HIGH   seed 도달   면적    변동
+        55       20%     0.000   2.08   <- 무너진다
+        70       90%     0.469   0.39
+        85       90%     0.471   0.39   <- 현재
+       130       90%     0.491   0.41
+```
+
+70~130 이 평평하므로 현재 85 는 아래쪽 여유가 15, 위쪽이 45 다. 실차에서 이 표가
+좁아지면(평평 구간이 20 이하) **그 임계는 위험하다** — BGR 대신 다른 신호를 찾아야 한다.
+
+### 9.2 GUI 트랙바를 쓰지 않는 이유
+
+`external/2026-SMH` 의 `scripts/vision_tune/` 에 성숙한 트랙바 툴킷이 있다(39 파일).
+가져오지 않은 이유는 두 가지다 — 그쪽 트랙 의미(fork·dash·lane)가 우리와 다르고,
+**VNC·SSH 에서 트랙바는 느리고 기록이 안 남는다.** 표로 내면 그대로 커밋해서 근거가 된다.
+신호등 HSV 를 그렇게 잡았고 한 번에 답이 나왔다(학습 runbook §21).

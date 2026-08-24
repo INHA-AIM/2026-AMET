@@ -36,6 +36,27 @@ YELLOW_HIGH = np.array((52, 255, 255), dtype=np.uint8)
 WHITE_LOW = np.array((0, 0, 140), dtype=np.uint8)
 WHITE_HIGH = np.array((180, 80, 255), dtype=np.uint8)
 BOUNDARY_SNAP_MAX_PX = 20
+
+#: 렌더된 아스팔트. 값은 팀 차로 인지 노드가 도로 튜너로 맞춘 것을 그대로 쓴다
+#: (``amet_perception/opencv/bev.py`` 의 ``ROAD_R/G/B_LOW|HIGH``, BGR 순서).
+#: 여기서 흰 페인트로 도로 경계를 찾지 않고 **아스팔트로** 찾는 이유:
+#: 먼 곳의 흰 실선은 안티에일리어싱·JPEG 때문에 행마다 검출이 켜졌다 꺼졌다 하고,
+#: 검출된 행에서만 경계가 밴드 끝까지 밀려나 **한 행 만에 12~26 px 계단**이 생겼다
+#: (2026-08-24, 표본 64 프레임 전부에서 발생). 아스팔트는 면이라 모든 행에서
+#: 촘촘하게 잡히므로 그런 단절이 없다.
+ROAD_BGR_LOW = np.array((0, 29, 0), dtype=np.uint8)
+ROAD_BGR_HIGH = np.array((121, 85, 120), dtype=np.uint8)
+ROAD_CLOSE_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
+#: 관측이 투영 경계를 옮길 수 있는 최대량 — 그 행 도로 폭에 대한 비율.
+#: 비율이라 거리에 따라 자동으로 축척이 맞는다. 색 분할이 한 번 크게 틀려도
+#: 경계가 화면을 가로질러 날아가지 못하게 막는 상한이다.
+SURFACE_FIT_MAX_SHIFT_RATIO = 0.25
+SURFACE_FIT_MIN_SHIFT_PX = 3
+SURFACE_FIT_MAX_SHIFT_PX = 30
+
+#: road 투영에 적용하는 주점 보정. 근거는 ``camera_projection.ROW_OFFSET_MEASURED_PX``.
+ROAD_PROJECTION_ROW_OFFSET_PX = cp.ROW_OFFSET_MEASURED_PX
 LOCAL_ROUTE_BEHIND_M = 0.75
 # Only the near, continuously visible road is a positive label.  Extending the
 # local polygon to 4 m made its closing cross-section land on a distant track
@@ -102,7 +123,10 @@ def _world_polygon_to_pixels(
     optical = _clip_near_plane(optical)
     if len(optical) < 3:
         return None
-    pixels = [cp.optical_to_pixel(tuple(point)) for point in optical]
+    pixels = [
+        cp.optical_to_pixel(tuple(point), row_offset_px=ROAD_PROJECTION_ROW_OFFSET_PX)
+        for point in optical
+    ]
     pixels = [point for point in pixels if point is not None and np.isfinite(point).all()]
     if len(pixels) < 3:
         return None
@@ -285,46 +309,63 @@ def project_route_bands(
     }
 
 
-def snap_road_to_visible_boundaries(
-    road_geometry: np.ndarray,
-    white: np.ndarray,
-    max_snap_px: int = BOUNDARY_SNAP_MAX_PX,
-) -> np.ndarray:
-    """Trim small projection overshoot to the visible outer edge of white paint.
+def rendered_road_surface(frame_bgr: np.ndarray, hsv: np.ndarray | None = None) -> np.ndarray:
+    """The drivable surface as rendered: asphalt plus the centre paint on it.
 
-    A route boundary can be a few pixels outside the rendered paint because of
-    rasterization and residual camera calibration error.  Only white pixels in
-    a narrow band around the corresponding geometric edge are trusted; an
-    interior white object cannot pull the road boundary across the image.
+    The white edge line is deliberately excluded.  It is low-saturation bright,
+    and so is the concrete shoulder immediately outside it, so including white
+    merges the lane with the shoulder and the boundary stops meaning anything.
     """
 
-    output = road_geometry.copy()
-    for row in range(output.shape[0]):
+    if hsv is None:
+        hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
+    surface = cv2.bitwise_or(
+        cv2.inRange(frame_bgr, ROAD_BGR_LOW, ROAD_BGR_HIGH),
+        cv2.inRange(hsv, YELLOW_LOW, YELLOW_HIGH),
+    )
+    # Close the dash gaps and JPEG speckle so one row gives one contiguous run.
+    return cv2.morphologyEx(surface, cv2.MORPH_CLOSE, ROAD_CLOSE_KERNEL, iterations=1)
+
+
+def fit_road_to_surface(road_geometry: np.ndarray, surface: np.ndarray) -> np.ndarray:
+    """Move the projected road edges onto the rendered asphalt edge, per row.
+
+    Replaces the previous "snap to white paint, then OR the paint in".  That OR
+    could only ever *extend* the road, and only on rows where the thin far paint
+    happened to pass the HSV test, so the boundary jumped 12-26 px in a single
+    row wherever detection switched on (2026-08-24: present in every sampled
+    frame).  Fitting to the asphalt run instead gives an observation on every
+    row, and the shift is capped as a fraction of that row's road width so a bad
+    segmentation cannot throw the boundary across the image.
+    """
+
+    output = np.zeros_like(road_geometry, dtype=np.uint8)
+    for row in range(road_geometry.shape[0]):
         road_columns = np.flatnonzero(road_geometry[row] > 0)
-        white_columns = np.flatnonzero(white[row] > 0)
-        if road_columns.size == 0 or white_columns.size == 0:
+        if road_columns.size == 0:
             continue
         left, right = int(road_columns.min()), int(road_columns.max())
-        left_paint = white_columns[white_columns <= left + max_snap_px]
-        right_paint = white_columns[white_columns >= right - max_snap_px]
-        if left_paint.size and right_paint.size and left_paint[-1] >= right_paint[0]:
-            # One visible boundary can fall within max_snap_px of both edges at
-            # the horizon.  Do not mistake it for both sides unless the paint
-            # itself spans most of that narrow road row.
-            paint_span = int(white_columns.max() - white_columns.min() + 1)
-            road_span = right - left + 1
-            if paint_span < road_span * 0.5:
-                left_distance = abs(int(left_paint.min()) - left)
-                right_distance = abs(right - int(right_paint.max()))
-                if left_distance <= right_distance:
-                    right_paint = np.empty(0, dtype=white_columns.dtype)
-                else:
-                    left_paint = np.empty(0, dtype=white_columns.dtype)
-        if left_paint.size:
-            output[row, : int(left_paint.min())] = 0
-        if right_paint.size:
-            output[row, int(right_paint.max()) + 1 :] = 0
-    return cv2.bitwise_or(output, white)
+        limit = int(round(min(
+            max(SURFACE_FIT_MAX_SHIFT_RATIO * (right - left + 1), SURFACE_FIT_MIN_SHIFT_PX),
+            SURFACE_FIT_MAX_SHIFT_PX,
+        )))
+        surface_columns = np.flatnonzero(surface[row] > 0)
+        fitted_left, fitted_right = left, right
+        if surface_columns.size:
+            runs = np.split(
+                surface_columns, np.flatnonzero(np.diff(surface_columns) > 1) + 1
+            )
+            # the run that shares the most columns with the projected road
+            overlaps = [
+                min(right, int(run[-1])) - max(left, int(run[0])) + 1 for run in runs
+            ]
+            best = int(np.argmax(overlaps))
+            if overlaps[best] > 0:
+                fitted_left = int(np.clip(int(runs[best][0]), left - limit, left + limit))
+                fitted_right = int(np.clip(int(runs[best][-1]), right - limit, right + limit))
+        if fitted_right >= fitted_left:
+            output[row, max(0, fitted_left) : fitted_right + 1] = 255
+    return output
 
 
 def select_boundary_white(
@@ -360,54 +401,92 @@ def select_boundary_white(
 
 
 def visible_boundary_alignment_errors(
-    road: np.ndarray,
-    white: np.ndarray,
-    sample_rows=(180, 240, 300),
+    road_geometry: np.ndarray,
+    surface: np.ndarray,
+    sample_rows=(150, 165, 180, 200, 240, 300),
 ) -> list[int]:
-    """Measure road-edge error where both visible white boundaries exist."""
+    """Raw projection error against the rendered asphalt edge, per sampled row.
 
-    _count, labels, stats, _ = cv2.connectedComponentsWithStats((road > 0).astype(np.uint8), 8)
-    height, width = road.shape
-    seeds = np.unique(labels[int(height * 0.82) :, int(width * 0.25) : int(width * 0.75)])
-    keep = [index for index in seeds if index and stats[index, cv2.CC_STAT_AREA] >= 200]
-    if not keep:
-        return []
-    connected = np.isin(labels, keep)
+    This must take the **unfitted** projection.  The previous version compared
+    the finished ``road_full`` against the very white mask that had just been
+    OR-ed into it, so its two operands were identical by construction: every
+    session reported p95 = 0.0 px over 12124 samples while the boundary was in
+    fact stepping by up to 26 px.  A gate that cannot fail is not a gate.
+    """
+
+    height, width = road_geometry.shape
     errors: list[int] = []
     for row in sample_rows:
         if not 0 <= row < height:
             continue
-        road_columns = np.flatnonzero(connected[row])
-        white_columns = np.flatnonzero((white[row] > 0) & connected[row])
-        if road_columns.size == 0 or white_columns.size == 0:
+        road_columns = np.flatnonzero(road_geometry[row] > 0)
+        surface_columns = np.flatnonzero(surface[row] > 0)
+        if road_columns.size == 0 or surface_columns.size == 0:
             continue
-        groups = np.split(white_columns, np.flatnonzero(np.diff(white_columns) > 1) + 1)
-        if len(groups) < 2 or groups[-1][0] - groups[0][-1] < width * 0.15:
+        left, right = int(road_columns.min()), int(road_columns.max())
+        runs = np.split(surface_columns, np.flatnonzero(np.diff(surface_columns) > 1) + 1)
+        overlaps = [min(right, int(r[-1])) - max(left, int(r[0])) + 1 for r in runs]
+        best = int(np.argmax(overlaps))
+        if overlaps[best] <= 0:
             continue
-        errors.extend((
-            abs(int(road_columns.min()) - int(groups[0].min())),
-            abs(int(road_columns.max()) - int(groups[-1].max())),
-        ))
+        run = runs[best]
+        # A run reaching the image border has no visible edge on that side.
+        if int(run[0]) > 0:
+            errors.append(abs(int(run[0]) - left))
+        if int(run[-1]) < width - 1:
+            errors.append(abs(int(run[-1]) - right))
     return errors
 
 
+def boundary_row_steps(road: np.ndarray) -> list[int]:
+    """Largest one-row jumps of each road edge — the spike the overlays showed.
+
+    Reported per frame so a recurrence is visible in the audit instead of having
+    to be spotted by eye in an overlay.
+    """
+
+    steps: list[int] = []
+    previous = None
+    for row in range(road.shape[0]):
+        columns = np.flatnonzero(road[row] > 0)
+        if columns.size == 0:
+            previous = None
+            continue
+        current = (int(columns.min()), int(columns.max()))
+        if previous is not None:
+            steps.append(max(abs(current[0] - previous[0]), abs(current[1] - previous[1])))
+        previous = current
+    return steps
+
+
 def build_source_layers(frame_bgr: np.ndarray, projected: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-    """Create canonical overlapping source masks from one frame."""
+    """Create canonical overlapping source masks from one frame.
+
+    ``road_full`` is the **drivable asphalt** (with the yellow centre dash that
+    is painted on it).  The white edge line is no longer merged into it — it
+    stays its own layer.  That is a deliberate narrowing: white paint and the
+    concrete shoulder are the same colour, so every attempt to grow the road out
+    to the paint also reached into the shoulder on the rows where the two
+    touched.  The drivable surface is what the binary head is being trained for
+    anyway, and the edge line remains available as a separate class.
+    """
 
     hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
+    surface = rendered_road_surface(frame_bgr, hsv)
+    road = fit_road_to_surface(projected["road_geometry"], surface)
+    road = keep_largest_component(road)
+
     yellow = cv2.bitwise_and(cv2.inRange(hsv, YELLOW_LOW, YELLOW_HIGH), projected["center_search"])
+    yellow = cv2.bitwise_and(yellow, road)
     white_candidates = cv2.bitwise_and(
         cv2.inRange(hsv, WHITE_LOW, WHITE_HIGH), projected["boundary_search"]
     )
-    white = select_boundary_white(projected["road_geometry"], white_candidates)
-    road = snap_road_to_visible_boundaries(projected["road_geometry"], white)
-    road = keep_largest_component(road)
-    yellow = cv2.bitwise_and(yellow, road)
-    white = cv2.bitwise_and(white, road)
+    white = select_boundary_white(road, white_candidates)
     return {
         "road_full": road,
         "center_marking_yellow": yellow,
         "outer_boundary_white": white,
+        "road_surface": surface,
     }
 
 

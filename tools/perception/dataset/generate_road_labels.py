@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "data_collection"))
 import camera_projection as cp  # noqa: E402
 import dataset_manifest  # noqa: E402
 import generate_labels as gl  # noqa: E402
+import label_refine  # noqa: E402
 from road_label_geometry import (  # noqa: E402
     BOUNDARY_BAND_HALF_WIDTH_M,
     BOUNDARY_SNAP_MAX_PX,
@@ -40,12 +41,19 @@ from road_label_geometry import (  # noqa: E402
     LOCAL_ROUTE_BEHIND_M,
     LOCAL_ROUTE_TRUST_AHEAD_M,
     RouteGeometry,
+    ROAD_PROJECTION_ROW_OFFSET_PX,
+    boundary_row_steps,
     build_source_layers,
     project_route_bands,
+    rendered_road_surface,
     route_frame_metrics,
     visible_boundary_alignment_errors,
 )
 
+
+#: joint pitch may differ from the command by this much before a frame is dropped.
+#: Steady state is within 0.2 deg; the servo sweep is tens of degrees away.
+SETTLING_PITCH_TOLERANCE_DEG = 1.0
 
 LAYER_NAMES = (
     "road_full",
@@ -82,31 +90,55 @@ def configured_sim_pitch_down_deg() -> float:
 
 def object_ignore_mask(
     objects: list[dict],
-    frame_shape: tuple[int, int],
+    frame: np.ndarray,
     vehicle_pose: tuple[float, float, float, float],
     pitch_down_rad: float,
     offsets: dict,
     visual: dict,
+    frame_hsv: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Ignore visible cone/light boxes instead of teaching their pixels as road."""
+    """Ignore visible cone/light boxes instead of teaching their pixels as road.
 
-    height, width = frame_shape
+    Uses the same boxes the detector labels use (cones_v15): visible-mesh
+    geometry looked up by name **and** by type, the cone silhouette rather than
+    its collision cuboid, and ``label_refine`` to pull the box onto the rendered
+    pixels.  This previously called ``visual.get(name)`` while
+    ``load_visual_geometry`` returns ``{"by_name": ..., "by_type": ...}``, so the
+    lookup silently returned ``None`` on every object and every box fell back to
+    the collision cuboid — 1.23-1.86x too large by area, which threw away road
+    pixels as ``ignore`` (one near cone cost 5468 of them).
+    """
+
+    height, width = frame.shape[:2]
     mask = np.zeros((height, width), dtype=np.uint8)
+    by_name = visual.get("by_name", {})
+    by_type = visual.get("by_type", {})
     for obj in objects:
         if obj.get("type") not in gl.CLASS_MAP:
             continue
         pose, size = obj.get("pose"), obj.get("size")
         if pose is None or size is None:
             continue
-        visible = visual.get(obj.get("name"))
+        visible = by_name.get(obj.get("name")) or by_type.get(obj.get("type"))
         if visible is not None:
             pose = cp.apply_center_offset(pose, visible["offset"])
             pose = dict(pose, pitch=visible["pitch"])
             size = visible["size"]
+            shape = visible["shape"]
         else:
+            shape = "box"
             pose = cp.apply_center_offset(pose, offsets.get(obj.get("name")))
-        bbox = cp.project_object_bbox(pose, size, vehicle_pose, pitch_down_rad)
-        bbox = cp.clip_bbox_to_image(bbox, width, height) if bbox is not None else None
+        bbox = cp.project_object_bbox(pose, size, vehicle_pose, pitch_down_rad, shape=shape)
+        if bbox is None:
+            continue
+        class_id, _name = gl.CLASS_MAP[obj["type"]]
+        if frame_hsv is None:
+            frame_hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        mask_fn = label_refine.housing_mask if class_id == 1 else label_refine.cone_mask
+        refined, _why = label_refine.refine_bbox(frame, bbox, hsv=frame_hsv, mask_fn=mask_fn)
+        if refined is not None:
+            bbox = refined
+        bbox = cp.clip_bbox_to_image(bbox, width, height)
         if bbox is None:
             continue
         x0, y0, x1, y1 = bbox
@@ -162,14 +194,14 @@ def write_schema(
         "image_width": int(camera_shape[1]),
         "image_height": int(camera_shape[0]),
         "layers": {
-            "road_full": "ego-local track surface including yellow and full white boundary paint",
+            "road_full": "ego-local drivable asphalt including the yellow centre dash on it; the white edge line is NOT merged in",
             "center_marking_yellow": "visible yellow center paint; overlaps road_full",
-            "outer_boundary_white": "visible left/right outer white paint; overlaps road_full",
+            "outer_boundary_white": "visible left/right outer white paint, just outside road_full",
             "ignore": "non-local visible route, projected cone/light boxes and uncertain pixels; training ID 255",
         },
         "derived": {
             "binary": "road = road_full",
-            "multiclass": "road_base = road_full - center_marking_yellow - outer_boundary_white",
+            "multiclass": "road_base = road_full - center_marking_yellow",
         },
         "geometry": {
             "center_search_half_width_m": CENTER_BAND_HALF_WIDTH_M,
@@ -232,6 +264,8 @@ def generate(
 
     metadata: list[dict] = []
     skipped_gap = skipped_decode = empty_road = unexpected_empty_road = crop_violating_frames = 0
+    skipped_settling = 0
+    boundary_step_max: list[int] = []
     layer_invariant_failures = 0
     counts = {name: 0 for name in LAYER_NAMES}
     boundary_alignment_errors: list[int] = []
@@ -255,6 +289,13 @@ def generate(
             skipped_gap += 1
             continue
         pitch_down_rad = cp.tilt_joint_to_pitch_down_rad(tilt_rad)
+        # The tilt servo sweeps to its commanded angle at session start, and
+        # 20260822_193459_start_line_light reaches -23.5 deg on the way.  Those
+        # frames project onto a camera that was pointing somewhere else, so the
+        # whole mask is wrong.  Drop them rather than labelling garbage.
+        if abs(math.degrees(pitch_down_rad) - commanded_pitch_down_deg) > SETTLING_PITCH_TOLERANCE_DEG:
+            skipped_settling += 1
+            continue
         projection_pitch_down_values.append(pitch_down_rad)
         array = np.frombuffer(bytes(camera_message.data), dtype=np.uint8)
         frame = cv2.imdecode(array, cv2.IMREAD_COLOR)
@@ -276,7 +317,7 @@ def generate(
             projected["untrusted_route_ignore"],
             object_ignore_mask(
                 objects,
-                image_shape,
+                frame,
                 vehicle_pose,
                 pitch_down_rad,
                 offsets,
@@ -289,14 +330,21 @@ def generate(
             # from the track.  It is only a projection failure if the 0.3--1 m
             # route gate says road should have been visible.
             unexpected_empty_road += int(np.any(projected["crop_relevant_road"]))
-        invariant_failed = any(
-            np.any((layers[name] > 0) & (layers["road_full"] == 0))
-            for name in ("center_marking_yellow", "outer_boundary_white")
+        # Only the centre dash has to lie inside road_full.  The white edge line
+        # is no longer merged into the road (see build_source_layers), so it is
+        # expected to sit just outside it.
+        invariant_failed = bool(
+            np.any((layers["center_marking_yellow"] > 0) & (layers["road_full"] == 0))
         )
         layer_invariant_failures += int(invariant_failed)
         boundary_alignment_errors.extend(
-            visible_boundary_alignment_errors(layers["road_full"], layers["outer_boundary_white"])
+            visible_boundary_alignment_errors(
+                projected["road_geometry"], layers["road_surface"]
+            )
         )
+        steps = boundary_row_steps(layers["road_full"])
+        if steps:
+            boundary_step_max.append(max(steps))
         crop_violation_pixels = int(np.count_nonzero(projected["crop_relevant_road"][:72]))
         crop_violating_frames += crop_violation_pixels > 0
         for name in LAYER_NAMES:
@@ -337,6 +385,7 @@ def generate(
         "frame_count": frame_index,
         "skipped_gap": skipped_gap,
         "skipped_decode": skipped_decode,
+        "skipped_settling": skipped_settling,
         "empty_road_frames": empty_road,
         "unexpected_empty_road_frames": unexpected_empty_road,
         "crop_violating_frames": crop_violating_frames,
@@ -346,6 +395,16 @@ def generate(
             if boundary_alignment_errors else None
         ),
         "visible_boundary_error_samples": len(boundary_alignment_errors),
+        "visible_boundary_error_median_px": (
+            round(float(np.median(boundary_alignment_errors)), 3)
+            if boundary_alignment_errors else None
+        ),
+        "boundary_row_step_p95_px": (
+            round(float(np.percentile(boundary_step_max, 95)), 3)
+            if boundary_step_max else None
+        ),
+        "boundary_row_step_max_px": max(boundary_step_max) if boundary_step_max else None,
+        "projection_row_offset_px": ROAD_PROJECTION_ROW_OFFSET_PX,
         "crop_top_candidate_px": 72,
         "overlay_count": len(selected),
         "nonzero_pixels": counts,
@@ -431,7 +490,10 @@ def main() -> None:
     print(f"road layers: {output / 'road_layers'}")
     boundary_failed = (
         stats["visible_boundary_error_p95_px"] is not None
-        and stats["visible_boundary_error_p95_px"] > 5.0
+        and stats["visible_boundary_error_p95_px"] > 12.0
+    ) or (
+        stats["boundary_row_step_p95_px"] is not None
+        and stats["boundary_row_step_p95_px"] > 8.0
     )
     if args.strict and (
         stats["unexpected_empty_road_frames"]
@@ -442,7 +504,8 @@ def main() -> None:
             "road label strict gate failed: "
             f"unexpected_empty={stats['unexpected_empty_road_frames']}, "
             f"layer_invariants={stats['layer_invariant_failures']}, "
-            f"boundary_p95_px={stats['visible_boundary_error_p95_px']}"
+            f"boundary_p95_px={stats['visible_boundary_error_p95_px']}, "
+            f"row_step_p95_px={stats['boundary_row_step_p95_px']}"
         )
 
 
