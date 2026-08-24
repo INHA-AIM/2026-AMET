@@ -208,10 +208,13 @@ WHITE_RIGHT_COLOR = (255, 0, 255)
 WHITE_ROAD_WIDTH_M = 0.700
 WHITE_ROAD_HALF_WIDTH_M = WHITE_ROAD_WIDTH_M / 2.0
 WHITE_ROAD_QUARTER_WIDTH_M = WHITE_ROAD_WIDTH_M / 4.0
-WHITE_GEOMETRY_BOUNDARY_COLOR = (255, 255, 255)
 WHITE_GEOMETRY_CENTER_COLOR = (0, 255, 255)
 WHITE_GEOMETRY_LINE1_COLOR = (255, 128, 0)
 WHITE_GEOMETRY_LINE2_COLOR = (0, 128, 255)
+WHITE_FIT_SUPPORT_KERNEL = np.ones(
+    (3, 3),
+    dtype=np.uint8
+)
 
 
 # ============================================================
@@ -986,7 +989,8 @@ def draw_result_path(bev_image, result):
 def draw_white_boundary_fits(
     bev_image,
     boundaries,
-    override_color=None
+    override_color=None,
+    support_mask=None
 ):
     """Draw finite observed white-boundary fits on an existing BEV panel."""
 
@@ -1002,7 +1006,8 @@ def draw_white_boundary_fits(
             projected_points,
             override_color
             if override_color is not None
-            else color
+            else color,
+            support_mask=support_mask
         )
 
 
@@ -1029,7 +1034,8 @@ def draw_metric_polyline(
     bev_image,
     points,
     color,
-    thickness=2
+    thickness=2,
+    support_mask=None
 ):
     """Draw one vehicle-frame metric polyline on an existing BEV image."""
 
@@ -1043,14 +1049,33 @@ def draw_metric_polyline(
             pixels.append(pixel)
     if len(pixels) < 2:
         return
+    draw_target = (
+        bev_image
+        if support_mask is None
+        else np.zeros(
+            bev_image.shape[:2],
+            dtype=np.uint8
+        )
+    )
+    draw_color = (
+        color
+        if support_mask is None
+        else 255
+    )
     cv2.polylines(
-        bev_image,
+        draw_target,
         [np.asarray(pixels, dtype=np.int32)],
         False,
-        color,
+        draw_color,
         thickness,
         cv2.LINE_AA
     )
+    if support_mask is not None:
+        visible = (
+            (draw_target > 0)
+            & (support_mask > 0)
+        )
+        bev_image[visible] = color
 
 
 def shift_white_boundary_inward(
@@ -1107,17 +1132,20 @@ def shift_white_boundary_inward(
 
 def draw_white_lane_geometry(
     bev_image,
-    boundaries
+    boundaries,
+    white_fit_support
 ):
     """Draw white boundaries, road centre, line1 and line2 on one panel."""
 
+    # 흰색 이진 마스크 위에서도 피팅 결과가 보이도록 좌우 고유 색을
+    # 유지한다: 왼쪽 청록색, 오른쪽 자홍색.
     draw_white_boundary_fits(
         bev_image,
         boundaries,
-        WHITE_GEOMETRY_BOUNDARY_COLOR
+        support_mask=white_fit_support
     )
 
-    center_candidates = []
+    center_points_by_side = {}
     has_line1 = False
     has_line2 = False
     for side, line, points, _color in boundaries:
@@ -1133,6 +1161,24 @@ def draw_white_lane_geometry(
             points,
             WHITE_ROAD_HALF_WIDTH_M
         )
+        observed_x_min = min(
+            point.x
+            for point in points
+        )
+        observed_x_max = max(
+            point.x
+            for point in points
+        )
+        quarter_points = [
+            point
+            for point in quarter_points
+            if observed_x_min <= point.x <= observed_x_max
+        ]
+        center_points = [
+            point
+            for point in center_points
+            if observed_x_min <= point.x <= observed_x_max
+        ]
         if side == "left":
             has_line1 = bool(quarter_points)
             draw_metric_polyline(
@@ -1147,7 +1193,32 @@ def draw_white_lane_geometry(
                 quarter_points,
                 WHITE_GEOMETRY_LINE2_COLOR
             )
-        center_candidates.extend(center_points)
+        center_points_by_side[side] = center_points
+
+    center_candidates = []
+    if len(center_points_by_side) == 2:
+        left_center = center_points_by_side.get("left", [])
+        right_center = center_points_by_side.get("right", [])
+        if left_center and right_center:
+            common_x_min = max(
+                min(point.x for point in left_center),
+                min(point.x for point in right_center)
+            )
+            common_x_max = min(
+                max(point.x for point in left_center),
+                max(point.x for point in right_center)
+            )
+            if common_x_min <= common_x_max:
+                center_candidates = [
+                    point
+                    for points in (left_center, right_center)
+                    for point in points
+                    if common_x_min <= point.x <= common_x_max
+                ]
+    elif center_points_by_side:
+        center_candidates = next(iter(
+            center_points_by_side.values()
+        ))
 
     if len(center_candidates) >= 2:
         center_line = refine_line(
@@ -1165,11 +1236,15 @@ def draw_white_lane_geometry(
         )
 
     legend = []
-    if boundaries:
-        legend.extend((
-            ("WHITE", WHITE_GEOMETRY_BOUNDARY_COLOR),
-            ("CENTER", WHITE_GEOMETRY_CENTER_COLOR)
+    for side, _line, _points, color in boundaries:
+        legend.append((
+            "L-WHITE" if side == "left" else "R-WHITE",
+            color
         ))
+    if boundaries:
+        legend.append(
+            ("CENTER", WHITE_GEOMETRY_CENTER_COLOR)
+        )
     if has_line1:
         legend.append(
             ("LINE1", WHITE_GEOMETRY_LINE1_COLOR)
@@ -1211,29 +1286,52 @@ def render_color_bev_path(
     )
     # 왼쪽: 원본 컬러 BEV와 최종 노란 중앙 경로.
     # 가운데: 주행 가능 영역 이진 마스크.
-    # 오른쪽: 흰선 바깥 경계와 흰선 기반 세 중심 경로.
+    # 오른쪽: 흰색 이진 BEV와 흰선 기반 세 중심 경로.
     drivable_view = cv2.cvtColor(
         drivable_bev,
         cv2.COLOR_GRAY2BGR
     )
-    white_geometry_view = color_bev.copy()
 
-    white_boundaries = detect_white_boundaries(
+    white_mask = make_white_mask(
         hsv_roi
+    )
+    white_boundaries = detect_white_boundaries(
+        hsv_roi,
+        white_mask
+    )
+    white_bev = cv2.remap(
+        white_mask,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_NEAREST,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0
+    )
+    white_geometry_view = cv2.cvtColor(
+        white_bev,
+        cv2.COLOR_GRAY2BGR
+    )
+    white_fit_support = cv2.dilate(
+        white_bev,
+        WHITE_FIT_SUPPORT_KERNEL,
+        iterations=1
     )
     draw_white_boundary_fits(
         color_bev,
-        white_boundaries
+        white_boundaries,
+        support_mask=white_fit_support
     )
     draw_white_boundary_fits(
         drivable_view,
-        white_boundaries
+        white_boundaries,
+        support_mask=white_fit_support
     )
     draw_result_path(color_bev, result)
     draw_result_path(drivable_view, result)
     draw_white_lane_geometry(
         white_geometry_view,
-        white_boundaries
+        white_boundaries,
+        white_fit_support
     )
 
     return cv2.hconcat(
@@ -1883,8 +1981,8 @@ def fit_white_boundary(points):
     return fitted_line, final_points
 
 
-def detect_white_boundaries(hsv_roi):
-    """Return fitted left/right white boundaries for debug visualization."""
+def make_white_mask(hsv_roi):
+    """Create the full-camera binary white mask used by fitting and GUI."""
 
     white_mask = make_roi_color_mask(
         hsv_roi,
@@ -1892,6 +1990,19 @@ def detect_white_boundaries(hsv_roi):
         WHITE_HIGH
     )
     white_mask[:WHITE_ROI_Y_START, :] = 0
+    return white_mask
+
+
+def detect_white_boundaries(
+    hsv_roi,
+    white_mask=None
+):
+    """Return fitted left/right white boundaries for debug visualization."""
+
+    if white_mask is None:
+        white_mask = make_white_mask(
+            hsv_roi
+        )
 
     boundaries = []
     for side, color in (
