@@ -321,7 +321,6 @@ YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
 ROAD_BEV_MIN_COMPONENT_AREA = 20
 ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
 BEV_MASK_CLOSE_KERNEL_SIZE = 3
-DRIVABLE_MAX_HOLE_AREA_PX = 120
 _road_image_rows, _road_image_columns = np.ogrid[
     :IMAGE_HEIGHT,
     :IMAGE_WIDTH
@@ -858,63 +857,6 @@ def connected_labels_to_mask(
     return keep_label[labels]
 
 
-def fill_small_enclosed_holes(mask, maximum_area_px):
-    """Fill only small zero-components that do not touch the BEV border."""
-
-    inverse = cv2.bitwise_not(mask)
-    component_count, labels, stats, _centroids = (
-        cv2.connectedComponentsWithStats(
-            inverse,
-            connectivity=8
-        )
-    )
-    if component_count <= 1:
-        return mask
-
-    border_labels = np.unique(np.concatenate((
-        labels[0, :],
-        labels[-1, :],
-        labels[:, 0],
-        labels[:, -1]
-    )))
-    touches_border = np.zeros(component_count, dtype=bool)
-    touches_border[border_labels] = True
-    areas = stats[:, cv2.CC_STAT_AREA]
-    component_ids = np.arange(component_count)
-    hole_labels = np.flatnonzero(
-        (component_ids != 0)
-        & (~touches_border)
-        & (areas > 0)
-        & (areas <= maximum_area_px)
-    )
-    if hole_labels.size == 0:
-        return mask
-
-    return cv2.bitwise_or(
-        mask,
-        connected_labels_to_mask(
-            labels,
-            component_count,
-            hole_labels
-        )
-    )
-
-
-def stabilize_drivable_bev(mask):
-    """Close narrow BEV cracks and fill only small enclosed road holes."""
-
-    closed = cv2.morphologyEx(
-        mask,
-        cv2.MORPH_CLOSE,
-        BEV_MASK_CLOSE_KERNEL,
-        iterations=1
-    )
-    return fill_small_enclosed_holes(
-        closed,
-        DRIVABLE_MAX_HOLE_AREA_PX
-    )
-
-
 def components_touching_mask(component_mask, contact_mask):
     """Keep complete components that touch at least one contact pixel."""
 
@@ -1121,18 +1063,10 @@ def keep_vehicle_connected_bev(drivable_bev):
     if component_area < ROAD_BEV_MIN_COMPONENT_AREA:
         return np.zeros_like(drivable_bev)
 
-    connected = cv2.compare(
+    return cv2.compare(
         flood_image,
         128,
         cv2.CMP_EQ
-    )
-    # 흰선의 도로 접촉 판정 전에 한두 픽셀 균열만 닫는다. 비싼 내부
-    # 구멍 연결요소 검사는 흰선을 합친 최종 마스크에서 한 번만 수행한다.
-    return cv2.morphologyEx(
-        connected,
-        cv2.MORPH_CLOSE,
-        BEV_MASK_CLOSE_KERNEL,
-        iterations=1
     )
 
 
@@ -1555,23 +1489,6 @@ def process_white_lanes(
         drivable_bev
     )
     return white_bev, build_white_lane_result(boundaries)
-
-
-def add_filtered_white_to_drivable(drivable_bev, filtered_white_bev):
-    """Merge validated white pixels, then stabilize the final road mask."""
-
-    # filtered_white_bev는 이미 차량 연결 도로와 접촉한 성분만 남아 있다.
-    # 원본 흰 마스크를 합치지 않아 잔디·벽의 고립된 흰 영역이 주행 가능
-    # 격자로 다시 들어오는 것을 막는다.
-    combined = cv2.bitwise_or(
-        drivable_bev,
-        filtered_white_bev
-    )
-
-    # 흰 경계를 합치기 전에는 바깥 검은 영역과 연결되어 있던 틈이,
-    # 합친 뒤 작은 내부 구멍으로 바뀔 수 있다. 최종 결합 마스크에서
-    # 다시 좁은 균열을 닫고 작은 내부 구멍만 채운다.
-    return stabilize_drivable_bev(combined)
 
 
 def white_path_pixels(path_result):
@@ -4085,12 +4002,6 @@ def main():
                 bev_map_x,
                 white_bev_map_y,
                 drivable_bev
-            )
-            # 오검출 필터를 통과한 흰 경계만 주행 가능 영역에 포함한다.
-            # 이후 격자 변환과 GUI 모두 이 결합 결과를 사용한다.
-            drivable_bev = add_filtered_white_to_drivable(
-                drivable_bev,
-                white_bev
             )
             drivable_data = make_planning_drivable_data(
                 drivable_bev
