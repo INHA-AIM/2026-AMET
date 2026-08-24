@@ -61,8 +61,20 @@ amet_detector:
     camera_y_m: 0.0
     physical_cone_radius_m: 0.09
     camera_obstacle_radius_m: 0.17
-    # bag 검증상 1.5 m 안이 제어 신뢰 구간이고 2 m까지는 조기 정보로만 쓴다.
-    camera_obstacle_max_range_m: 2.0
+    # 거리 산출 방식. bag 실측 **base_link 위치 오차** 중앙값 / p90 (m):
+    #   구간        ground          width
+    #   0~1.5    0.07 / 0.34    0.08 / 0.29
+    #   1.5~2    0.60 / 0.89    0.26 / 0.34
+    #   2~3      2.83 / 2.96    0.27 / 0.34
+    #   3~4.5    9.09 / 36.94   0.47 / 1.06
+    # 1.5 m 이내는 무승부지만 그 밖에서는 각폭이 압도적이다. 카메라가 0.138 m 로
+    # 낮아 지면이 화면에서 빠르게 압축되기 때문이다 — 2.24 m 앞 지면이 지평선
+    # 아래 13 px 라, 박스 아랫변이 몇 px 만 어긋나도 거리가 미터 단위로 튄다.
+    # 각폭은 실루엣 접선이 이루는 각이라 그 민감도가 없고 pitch 에도 둔감하다.
+    camera_obstacle_range_mode: width
+    # width 기준으로 p90 오차가 0.34 m 인 구간까지. 3 m 밖은 오차가 반경(0.17 m)을
+    # 크게 넘어 충돌 판정에 쓰기 어렵다. LiDAR 가 5 m 까지 정확하니 그쪽에 맡긴다.
+    camera_obstacle_max_range_m: 3.0
     # 새 물체는 2프레임 확인해 1프레임 FP를 억제하고, 누락은 1프레임만 유지한다.
     camera_obstacle_confirm_frames: 2
     camera_obstacle_hold_frames: 1

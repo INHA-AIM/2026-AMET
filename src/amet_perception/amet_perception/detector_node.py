@@ -137,6 +137,10 @@ class DetectorNode(Node):
         self._camera_obstacle_radius_m = float(p("camera_obstacle_radius_m", 0.17).value)
         self._camera_obstacle_max_range_m = float(
             p("camera_obstacle_max_range_m", 2.0).value)
+        # "ground" = 박스 아랫변을 지면과 교차. "width" = 각폭에서 방사 거리.
+        # 실차 전에 같은 bag·같은 검증기로 비교해서 고른다.
+        self._camera_obstacle_range_mode = str(
+            p("camera_obstacle_range_mode", "ground").value)
         self._camera_obstacle_filter = camera_obstacles.CameraObstacleFilter(
             confirm_frames=int(p("camera_obstacle_confirm_frames", 2).value),
             hold_frames=int(p("camera_obstacle_hold_frames", 1).value),
@@ -453,6 +457,7 @@ class DetectorNode(Node):
                 obstacle_radius_m=self._camera_obstacle_radius_m,
                 min_box_height_px=self._min_box_px[CLASS_CONE],
                 max_center_range_m=self._camera_obstacle_max_range_m,
+                range_mode=self._camera_obstacle_range_mode,
             )
             if obstacle is None:
                 rejected[reason] = rejected.get(reason, 0) + 1

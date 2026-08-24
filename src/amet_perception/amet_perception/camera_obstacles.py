@@ -54,6 +54,7 @@ def project_cone_bbox(
     obstacle_radius_m: float,
     min_box_height_px: float,
     max_center_range_m: float,
+    range_mode: str = "ground",
 ) -> tuple[CameraObstacle | None, str]:
     """Project a cone box's bottom-centre ray onto the ground.
 
@@ -98,9 +99,25 @@ def project_cone_bbox(
     if surface_norm <= 1e-6:
         return None, "degenerate_ray"
 
-    # The bbox lower edge is the visible near footprint edge, not its centre.
-    centre_x = camera_x_m + rel_x + physical_cone_radius_m * rel_x / surface_norm
-    centre_y = camera_y_m + rel_y + physical_cone_radius_m * rel_y / surface_norm
+    if range_mode == "width":
+        # 각폭에서 **방사 거리**를 낸다. 실루엣 양 끝은 접선이므로 반각이
+        # ``asin(r / d)`` 이고 ``d = r / sin(span / 2)`` 다.
+        # 지면 가정은 카메라가 0.138 m 로 낮아 3 m 밖에서 무너지지만(2.24 m 앞
+        # 지면이 지평선 아래 13 px 다) 각폭은 6 m 까지 버틴다.
+        # 이 거리는 **콘 중심까지**라 발밑->중심 보정이 필요 없다.
+        span = abs(math.atan2(x1 - cx, fx) - math.atan2(x0 - cx, fx))
+        half_span = math.sin(span * 0.5)
+        if half_span <= 1e-6 or physical_cone_radius_m <= 0.0:
+            return None, "degenerate_span"
+        distance = physical_cone_radius_m / half_span
+        unit_x = rel_x / surface_norm
+        unit_y = rel_y / surface_norm
+        centre_x = camera_x_m + distance * unit_x
+        centre_y = camera_y_m + distance * unit_y
+    else:
+        # The bbox lower edge is the visible near footprint edge, not its centre.
+        centre_x = camera_x_m + rel_x + physical_cone_radius_m * rel_x / surface_norm
+        centre_y = camera_y_m + rel_y + physical_cone_radius_m * rel_y / surface_norm
     centre_range = math.hypot(centre_x, centre_y)
     if centre_x <= 0.0:
         return None, "behind_vehicle"

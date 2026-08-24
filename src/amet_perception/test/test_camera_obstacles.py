@@ -1,6 +1,7 @@
 import math
 import unittest
 
+from amet_perception import camera_obstacles
 from amet_perception.camera_obstacles import (
     CameraObstacle,
     CameraObstacleFilter,
@@ -87,3 +88,67 @@ class CameraObstacleFilterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── 각폭(width) 거리 모드 ────────────────────────────────────
+
+WIDTH_KWARGS = dict(
+    fx=201.39, fy=201.39, cx=240.0, cy=180.0,
+    camera_height_m=0.1382, pitch_down_rad=math.radians(15.0),
+    camera_x_m=0.1076, camera_y_m=0.0,
+    physical_cone_radius_m=0.09, obstacle_radius_m=0.17,
+    min_box_height_px=12.0, max_center_range_m=99.0,
+)
+
+
+def _project_cone_edges(distance_m, bearing_rad, fx=201.39, cx=240.0, radius_m=0.09):
+    """반지름 ``radius_m`` 원기둥의 **접선 두 개**를 픽셀 열로. 실루엣과 같은 방식이다."""
+    half = math.asin(radius_m / distance_m)
+    return (cx + fx * math.tan(bearing_rad - half),
+            cx + fx * math.tan(bearing_rad + half))
+
+
+def test_width_mode_recovers_range_on_and_off_axis():
+    """각폭 거리는 화면 가장자리에서도 맞아야 한다.
+
+    같은 콘이 방위 30 deg 에서는 픽셀 폭이 1.3 배로 늘어난다. 그 늘어남을 거리로
+    착각하면 가장자리 콘이 가깝게 보고된다.
+    """
+    for bearing_deg in (0.0, -30.0, 30.0):
+        for distance in (0.8, 2.0, 4.0):
+            bearing = math.radians(bearing_deg)
+            x0, x1 = _project_cone_edges(distance, bearing)
+            obstacle, reason = camera_obstacles.project_cone_bbox(
+                (x0, 120.0, x1, 200.0), 0.9, range_mode="width", **WIDTH_KWARGS)
+            assert obstacle is not None, reason
+            # 카메라 원점 기준으로 되돌려 비교한다.
+            rel_x = obstacle.x - WIDTH_KWARGS["camera_x_m"]
+            rel_y = obstacle.y - WIDTH_KWARGS["camera_y_m"]
+            assert abs(math.hypot(rel_x, rel_y) - distance) < 0.02, (bearing_deg, distance)
+
+
+def test_width_mode_needs_no_footprint_correction():
+    """각폭 거리는 **중심까지**다. 발밑->중심 보정을 또 더하면 안 된다."""
+    x0, x1 = _project_cone_edges(2.0, 0.0)
+    obstacle, _ = camera_obstacles.project_cone_bbox(
+        (x0, 120.0, x1, 200.0), 0.9, range_mode="width", **WIDTH_KWARGS)
+    rel = obstacle.x - WIDTH_KWARGS["camera_x_m"]
+    assert abs(rel - 2.0) < 0.02
+    assert abs(rel - (2.0 + WIDTH_KWARGS["physical_cone_radius_m"])) > 0.05
+
+
+def test_width_mode_still_honours_the_range_gate():
+    x0, x1 = _project_cone_edges(5.0, 0.0)
+    kwargs = dict(WIDTH_KWARGS, max_center_range_m=3.0)
+    obstacle, reason = camera_obstacles.project_cone_bbox(
+        (x0, 120.0, x1, 200.0), 0.9, range_mode="width", **kwargs)
+    assert obstacle is None
+    assert reason == "outside_trusted_range"
+
+
+def test_degenerate_span_is_rejected_not_infinite():
+    """폭 0 인 박스에서 무한대 좌표가 새어나가면 판제가 그대로 먹는다."""
+    obstacle, reason = camera_obstacles.project_cone_bbox(
+        (240.0, 120.0, 240.0, 200.0), 0.9, range_mode="width", **WIDTH_KWARGS)
+    assert obstacle is None
+    assert reason in {"box_too_small", "degenerate_span"}
