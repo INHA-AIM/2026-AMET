@@ -276,6 +276,18 @@ YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
 # 시작점이 없는 성분은 주행 가능 영역으로 인정하지 않는다.
 ROAD_BEV_MIN_COMPONENT_AREA = 20
 ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
+_road_image_rows, _road_image_columns = np.ogrid[
+    :IMAGE_HEIGHT,
+    :IMAGE_WIDTH
+]
+ROAD_IMAGE_SEED_DISTANCE_SQUARED = (
+    (_road_image_columns - IMAGE_WIDTH // 2) ** 2
+    + (_road_image_rows - (IMAGE_HEIGHT - 1)) ** 2
+).astype(np.float32)
+ROAD_IMAGE_SEED_KERNEL = np.ones(
+    (3, 3),
+    dtype=np.uint8
+)
 _road_bev_rows, _road_bev_columns = np.ogrid[
     :BEV_HEIGHT,
     :BEV_WIDTH
@@ -284,6 +296,10 @@ ROAD_BEV_SEED_DISTANCE_SQUARED = (
     (_road_bev_columns - BEV_WIDTH // 2) ** 2
     + (_road_bev_rows - (BEV_HEIGHT - 1)) ** 2
 ).astype(np.float32)
+ROAD_BEV_SEED_KERNEL = np.ones(
+    (3, 3),
+    dtype=np.uint8
+)
 
 ROAD_BGR_LOW = np.array(
     [ROAD_B_LOW, ROAD_G_LOW, ROAD_R_LOW],
@@ -683,12 +699,13 @@ def metric_to_bev_pixel(point):
 def components_touching_mask(component_mask, contact_mask):
     """Keep complete components that touch at least one contact pixel."""
 
-    (
-        component_count,
-        labels,
-        _stats,
-        _centroids
-    ) = cv2.connectedComponentsWithStats(
+    if (
+        not cv2.countNonZero(component_mask)
+        or not cv2.countNonZero(contact_mask)
+    ):
+        return np.zeros_like(component_mask)
+
+    component_count, labels = cv2.connectedComponents(
         component_mask,
         connectivity=8
     )
@@ -729,14 +746,10 @@ def make_connected_drivable_mask(frame, yellow_mask=None):
         iterations=1
     )
 
-    (
-        component_count,
-        labels,
-        stats,
-        _centroids
-    ) = cv2.connectedComponentsWithStats(
+    stable_road_seed = cv2.erode(
         road_candidate,
-        connectivity=8
+        ROAD_IMAGE_SEED_KERNEL,
+        iterations=1
     )
 
     seed_x_min = int(
@@ -749,56 +762,46 @@ def make_connected_drivable_mask(frame, yellow_mask=None):
         round(frame.shape[0] * ROAD_SEED_Y_MIN_RATIO)
     )
 
-    seed_labels = np.unique(
-        labels[
-            seed_y_min:frame.shape[0],
-            seed_x_min:seed_x_max
-        ]
-    )
-    seed_labels = seed_labels[seed_labels != 0]
-    if seed_labels.size == 0:
-        return np.zeros(frame.shape[:2], dtype=np.uint8)
-
-    valid_seed_labels = [
-        label
-        for label in seed_labels
-        if (
-            0 < label < component_count
-            and stats[label, cv2.CC_STAT_AREA]
-            >= ROAD_MIN_COMPONENT_AREA
-        )
-    ]
-    if not valid_seed_labels:
-        return np.zeros(frame.shape[:2], dtype=np.uint8)
-
-    # 넓은 seed 사각형에 들어온 모든 성분을 유지하면 서로 연결되지
-    # 않은 잔디나 벽도 독립적으로 통과한다. 차량 바로 앞 하단 중앙에
-    # 가장 가까운 도로 성분 하나만 실제 seed로 선택한다.
-    seed_region = labels[
+    # 넓은 seed 사각형의 모든 성분을 유지하지 않고, 차량 하단 중앙에
+    # 가장 가까운 안정된 도로 픽셀 하나에서 flood fill을 시작한다.
+    seed_region = stable_road_seed[
         seed_y_min:frame.shape[0],
         seed_x_min:seed_x_max
     ]
-    anchor_x = frame.shape[1] // 2
-    anchor_y = frame.shape[0] - 1
+    if not cv2.countNonZero(seed_region):
+        return np.zeros(frame.shape[:2], dtype=np.uint8)
 
-    def seed_distance_squared(label):
-        local_y, local_x = np.nonzero(
-            seed_region == label
+    seed_distance_view = ROAD_IMAGE_SEED_DISTANCE_SQUARED[
+        seed_y_min:frame.shape[0],
+        seed_x_min:seed_x_max
+    ]
+    _minimum, _maximum, nearest_seed, _maximum_location = (
+        cv2.minMaxLoc(
+            seed_distance_view,
+            mask=seed_region
         )
-        image_x = local_x + seed_x_min
-        image_y = local_y + seed_y_min
-        return int(np.min(
-            (image_x - anchor_x) ** 2
-            + (image_y - anchor_y) ** 2
-        ))
-
-    selected_label = min(
-        valid_seed_labels,
-        key=seed_distance_squared
     )
-    keep_label = np.zeros(component_count, dtype=np.uint8)
-    keep_label[selected_label] = 255
-    connected_road = keep_label[labels]
+    seed_point = (
+        nearest_seed[0] + seed_x_min,
+        nearest_seed[1] + seed_y_min
+    )
+    flood_image = road_candidate.copy()
+    component_area, _image, _mask, _rect = cv2.floodFill(
+        flood_image,
+        None,
+        seedPoint=seed_point,
+        newVal=128,
+        loDiff=0,
+        upDiff=0,
+        flags=8
+    )
+    if component_area < ROAD_MIN_COMPONENT_AREA:
+        return np.zeros(frame.shape[:2], dtype=np.uint8)
+    connected_road = cv2.compare(
+        flood_image,
+        128,
+        cv2.CMP_EQ
+    )
 
     # 노란색 전체를 OR하면 잔디 위 차량까지 주행 영역이 된다.
     # 연결된 도로와 접촉한 노란 성분만 성분 전체를 합친다.
@@ -853,16 +856,14 @@ def make_drivable_bev(
 def keep_vehicle_connected_bev(drivable_bev):
     """Remove BEV islands not connected near the vehicle centreline."""
 
-    (
-        component_count,
-        labels,
-        stats,
-        _centroids
-    ) = cv2.connectedComponentsWithStats(
+    # 작은 점이나 한 픽셀 선이 차량에 가장 가깝다는 이유로 seed가 되지
+    # 않도록 3x3 내부를 가진 안정된 영역에서 시작점을 고른다.
+    stable_seed_mask = cv2.erode(
         drivable_bev,
-        connectivity=8
+        ROAD_BEV_SEED_KERNEL,
+        iterations=1
     )
-    if component_count <= 1:
+    if not cv2.countNonZero(stable_seed_mask):
         return np.zeros_like(drivable_bev)
 
     maximum_distance_px = (
@@ -870,47 +871,36 @@ def keep_vehicle_connected_bev(drivable_bev):
         / BEV_RESOLUTION
     )
     maximum_distance_squared = maximum_distance_px ** 2
-    valid_labels = (
-        stats[:, cv2.CC_STAT_AREA]
-        >= ROAD_BEV_MIN_COMPONENT_AREA
+    (
+        selected_distance_squared,
+        _maximum,
+        seed_point,
+        _maximum_location
+    ) = cv2.minMaxLoc(
+        ROAD_BEV_SEED_DISTANCE_SQUARED,
+        mask=stable_seed_mask
     )
-    valid_labels[0] = False
-    candidate_labels = np.flatnonzero(
-        valid_labels
-    )
-    if candidate_labels.size == 0:
-        return np.zeros_like(drivable_bev)
-
-    selected_label = None
-    selected_distance_squared = float("inf")
-    for label in candidate_labels:
-        left = stats[label, cv2.CC_STAT_LEFT]
-        top = stats[label, cv2.CC_STAT_TOP]
-        width = stats[label, cv2.CC_STAT_WIDTH]
-        height = stats[label, cv2.CC_STAT_HEIGHT]
-        component_slice = np.s_[
-            top:top + height,
-            left:left + width
-        ]
-        component_mask = (
-            labels[component_slice] == label
-        ).astype(np.uint8)
-        distance_squared = cv2.minMaxLoc(
-            ROAD_BEV_SEED_DISTANCE_SQUARED[component_slice],
-            mask=component_mask
-        )[0]
-        if distance_squared < selected_distance_squared:
-            selected_label = int(label)
-            selected_distance_squared = distance_squared
-
     if selected_distance_squared > maximum_distance_squared:
         return np.zeros_like(drivable_bev)
 
-    return np.where(
-        labels == selected_label,
-        255,
-        0
-    ).astype(np.uint8)
+    flood_image = drivable_bev.copy()
+    component_area, _image, _mask, _rect = cv2.floodFill(
+        flood_image,
+        None,
+        seedPoint=seed_point,
+        newVal=128,
+        loDiff=0,
+        upDiff=0,
+        flags=8
+    )
+    if component_area < ROAD_BEV_MIN_COMPONENT_AREA:
+        return np.zeros_like(drivable_bev)
+
+    return cv2.compare(
+        flood_image,
+        128,
+        cv2.CMP_EQ
+    )
 
 
 def make_planning_drivable_data(drivable_bev):
