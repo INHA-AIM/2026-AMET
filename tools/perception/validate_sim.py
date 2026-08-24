@@ -283,11 +283,17 @@ def evaluate(records, gates=GATES):
         checks.append(("방위 오차 중앙값", f"{math.degrees(med):.2f} deg",
                        f"<= {math.degrees(gates['bearing_abs_err_rad']):.1f} deg",
                        med <= gates["bearing_abs_err_rad"]))
+    # 거리 오차는 **판정하지 않고 보고만 한다.** 2026-08-24 에 이걸 게이트로 썼다가
+    # v15 를 오진했다: 자율주행 랩에서 "1.5~3 m 편향 +1.3 m" 가 나와 모델 회귀로
+    # 결론냈는데, 확대 오버레이를 보니 **v15 박스가 콘에 정확히 맞고 우리 정답 투영이
+    # 어긋나 있었다.** 이 도구의 정답은 generate_labels 가 쓰는 카메라 지연 보정을
+    # 적용하지 않고, 이 세션에서 가로로 ~6.6 px 상수 오프셋도 남아 있다.
+    # 투영이 보정되기 전까지 거리 수치로 모델을 판정하면 안 된다.
     near_range = range_bins["<=1.5 m"] + range_bins["1.5~3 m"]
     if near_range:
         med = statistics.median(near_range)
-        checks.append((f"거리 오차 중앙값 ({NEAR_RANGE_M} m 이내)", f"{med:.2f} m",
-                       f"<= {gates['range_abs_err_m']} m", med <= gates["range_abs_err_m"]))
+        notes.append(f"거리 오차 중앙값 ({NEAR_RANGE_M} m 이내) {med:.2f} m — "
+                     f"**참고용, 판정에 쓰지 않는다** (정답 투영 미보정)")
     binned = "  ".join(f"{k} {statistics.median(v):.2f} m (n={len(v)})"
                        for k, v in range_bins.items() if v)
     if binned:
@@ -333,23 +339,36 @@ def evaluate(records, gates=GATES):
         checks.append(("green_flag 래치 (풀림 없음)", f"상승 {len(rising)} / 하강 {len(falling)}",
                        "하강 0", not falling))
         if rising:
-            # 첫 GREEN 이 아니라 **깃발 직전의 GREEN 전이**를 찾는다. light_sweep 처럼
-            # 색을 여러 번 돌리는 세션에서는 첫 GREEN 이 한참 전이라 음수가 나온다.
             truth_seq = [(t, truth_light_state(m)) for t, m in records.get(LIGHTS_TOPIC, [])]
-            transitions = [t for i, (t, c) in enumerate(truth_seq)
-                           if c == "GREEN" and (i == 0 or truth_seq[i - 1][1] != "GREEN")]
-            before = [t for t in transitions if t <= rising[0]]
-            checks.append(("green_flag 이월 없음 (지난 주행의 래치)",
-                           "깃발이 정답 GREEN 뒤" if before else "깃발이 먼저 — 이월됨",
-                           "정답 GREEN 이후", bool(before)))
-            if before:
-                notes.append(f"정답 GREEN -> green_flag 까지 {(rising[0] - before[-1]) / 1e6:.0f} ms")
-            else:
+            non_green_before = [t for t, c in truth_seq if c != "GREEN" and t <= rising[0]]
+            if not non_green_before:
+                # 정답이 처음부터 GREEN 이면 **판정할 수 없다.** 깃발이 지난 주행에서
+                # 넘어온 것인지, 이 주행에서 정상적으로 선 것인지 구분할 근거가 없다.
+                # 불합격으로 처리했다가 v15 자율주행 랩(신호등 초록 고정)을 오진했다.
                 notes.append(
-                    "⚠ 지난 주행의 래치가 넘어왔다. green_flag 는 TRANSIENT_LOCAL 이라 늦게 "
-                    "붙는 구독자가 **옛 true** 를 즉시 받는다 — 빨간불에 출발한다. "
-                    "주행마다 검출기를 재시작하거나 "
-                    "`ros2 topic pub --once /amet_detector/reset_green_flag std_msgs/msg/Empty {}` 를 친다.")
+                    "green_flag 이월 여부는 **판정하지 않았다** — 정답이 녹화 시작부터 "
+                    "GREEN 이라 구분할 근거가 없다. 출발선 세션은 **빨강에서 시작**해 "
+                    "빨강 → 초록 전이를 담아야 이 항목이 의미를 갖는다.")
+            else:
+                # 깃발이 설 때 정답이 무엇이었나. RED 였다면 이월이거나 오검출이다.
+                at_rise, _ = _nearest(records.get(LIGHTS_TOPIC, []), rising[0])
+                stale = at_rise is not None and truth_light_state(at_rise) != "GREEN"
+                checks.append(("green_flag 이월 없음 (지난 주행의 래치)",
+                               "깃발이 정답 GREEN 뒤" if not stale else "정답이 GREEN 이 아닌데 섰다",
+                               "정답 GREEN 이후", not stale))
+                if stale:
+                    notes.append(
+                        "⚠ 지난 주행의 래치가 넘어왔다. green_flag 는 TRANSIENT_LOCAL 이라 "
+                        "늦게 붙는 구독자가 **옛 true** 를 즉시 받는다 — 빨간불에 출발한다. "
+                        "주행마다 검출기를 재시작하거나 "
+                        "`ros2 topic pub --once /amet_detector/reset_green_flag std_msgs/msg/Empty {}` 를 친다.")
+                else:
+                    transitions = [t for i, (t, c) in enumerate(truth_seq)
+                                   if c == "GREEN" and (i == 0 or truth_seq[i - 1][1] != "GREEN")]
+                    before = [t for t in transitions if t <= rising[0]]
+                    if before:
+                        notes.append(f"정답 GREEN -> green_flag 까지 "
+                                     f"{(rising[0] - before[-1]) / 1e6:.0f} ms")
     else:
         notes.append(f"{GREEN_FLAG_TOPIC} 가 없다 — 래치는 판정하지 않았다")
 

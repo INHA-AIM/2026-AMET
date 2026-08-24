@@ -94,7 +94,9 @@ def _records(states, cones=((1.5, 0.4),), light="green", flags=(), duration=4.0)
     return {
         V.STATE_TOPIC: [(_ns(s.stamp.sec + s.stamp.nanosec / 1e9), s) for s in states],
         V.OBJECTS_TOPIC: [(_ns(t), _objects(*cones)) for t in times],
-        V.LIGHTS_TOPIC: [(_ns(t), _lights(light)) for t in times],
+        # light 가 문자열이면 세션 내내 그 색, 함수면 시각별로 정한다.
+        V.LIGHTS_TOPIC: [(_ns(t), _lights(light(t) if callable(light) else light))
+                         for t in times],
         V.POSE_TOPIC: [(_ns(t), pose) for t in times],
         V.JOINT_TOPIC: [(_ns(t), joint) for t in times],
         V.GREEN_FLAG_TOPIC: [(_ns(t), SimpleNamespace(data=v)) for t, v in flags],
@@ -113,8 +115,9 @@ def test_correct_bearing_passes_sign_check():
     report = V.evaluate(_records(states))
     assert _check(report, "방위 부호")[3]
     assert _check(report, "방위 오차")[3]
-    assert _check(report, "거리 오차")[3]
     assert _check(report, "콘 recall")[3]
+    # 거리는 게이트가 아니다 — 아래 test_range_is_reported_not_gated 참고
+    assert not any(c[0].startswith("거리 오차") for c in report["checks"])
 
 
 def test_flipped_bearing_fails_sign_check():
@@ -147,18 +150,32 @@ def test_green_confirmed_on_green_is_not_false_go():
 
 
 def test_stale_green_latch_is_caught():
-    """지난 주행의 래치가 넘어온 경우. 정답 GREEN 보다 깃발이 먼저 선다."""
+    """지난 주행의 래치가 넘어온 경우. 정답이 RED 인데 깃발이 서 있다."""
     states = [_state(t / 10.0) for t in range(20)]
     records = _records(states, light="red", flags=[(0.0, True)])
     assert not _check(V.evaluate(records), "green_flag 이월")[3]
 
 
 def test_fresh_green_latch_passes():
+    """빨강으로 시작해 초록으로 바뀐 뒤 깃발이 서면 정상이다."""
     states = [_state(t / 10.0) for t in range(20)]
-    records = _records(states, light="green", flags=[(0.0, False), (1.0, True)])
+    records = _records(states, light=lambda t: "red" if t < 1.0 else "green",
+                       flags=[(0.0, False), (1.5, True)])
     report = V.evaluate(records)
     assert _check(report, "green_flag 이월")[3]
     assert _check(report, "green_flag 래치")[3]
+
+
+def test_green_latch_not_judged_when_light_is_green_from_the_start():
+    """정답이 처음부터 GREEN 이면 이월인지 아닌지 **알 수 없다** — 불합격 처리하면 오진이다.
+
+    2026-08-24 v15 자율주행 랩(신호등 초록 고정)을 실제로 오진했다.
+    """
+    states = [_state(t / 10.0) for t in range(20)]
+    records = _records(states, light="green", flags=[(0.0, True)])
+    report = V.evaluate(records)
+    assert not any(c[0].startswith("green_flag 이월") for c in report["checks"])
+    assert any("판정하지 않았다" in n for n in report["notes"])
 
 
 def test_unlatching_is_caught():
@@ -179,8 +196,24 @@ def test_latency_gates():
         assert not _check(report, name)[3], name
 
 
-def test_range_error_beyond_3m_does_not_fail_the_run():
-    """지면 가정 거리는 원거리에서 발산한다. 판정은 3 m 이내만 — 그게 판단에 쓰는 값이다."""
+def test_range_is_reported_not_gated():
+    """거리는 **판정하지 않는다.**
+
+    2026-08-24 에 게이트로 썼다가 v15 를 오진했다 — "1.5~3 m 편향 +1.3 m" 로 모델
+    회귀라 결론냈는데, 오버레이를 보니 v15 박스는 콘에 맞고 **우리 정답 투영이**
+    어긋나 있었다. 정답이 틀렸을 때 모델을 탓하지 않도록 게이트에서 뺐다.
+    """
+    truth = V.truth_cones(_objects((1.5, 0.4)), (0.0, 0.0, 0.0, 0.0), PITCH)[0]
+    states = [_state(t / 10.0, cone_detected=True, cone_bearing_rad=truth[0],
+                     cone_range_m=truth[1] + 5.0) for t in range(20)]
+    report = V.evaluate(_records(states))
+    assert not any(c[0].startswith("거리 오차") for c in report["checks"])
+    assert any("거리 오차 중앙값" in n for n in report["notes"])
+    assert report["passed"]
+
+
+def test_range_error_beyond_3m_is_binned():
+    """지면 가정 거리는 원거리에서 발산한다. 구간별로 나눠 보고한다."""
     truth = V.truth_cones(_objects((6.0, 0.0)), (0.0, 0.0, 0.0, 0.0), PITCH)[0]
     assert truth[1] > V.NEAR_RANGE_M
     states = [_state(t / 10.0, cone_detected=True, cone_bearing_rad=truth[0],
