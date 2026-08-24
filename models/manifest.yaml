@@ -144,5 +144,50 @@ artifacts:
     size_mb: 14.9
     gflops_at_320: 1.334
     sha256_16: {model.ncnn.bin: 72ffcd3244f0b1ee, model.ncnn.param: 81976bc10f0c0ff0}
-  status: 현재 배포본
+  status: 대체됨 (detect-cones_v15)
   supersedes: detect-cones_v9
+- id: detect-cones_v15
+  created_at: '2026-08-24T14:00:00'
+  git_commit: 7dd45d9
+  task: detect
+  classes: [cone, traffic_light]
+  architecture: yolo26n
+  dataset: training-cones_v15 (12 세션, train 15136 / val 626, holdout 20260821_124002_brightness_2.0)
+  imgsz: 320
+  epochs: 100
+  batch: 64
+  augmentation: {hsv_h: 0.03, hsv_v: 0.8, mosaic: 1.0, fliplr: 0.5}
+  label_pipeline:
+    - 렌즈 왜곡 (SDF k1..k3, p1, p2 x 2.07)        # runbook 16
+    - header.stamp 시각 정합                        # runbook 18
+    - pose 선형 보간                                # runbook 17
+    - 신호등 패널 기하 + 콘 원뿔 실루엣              # runbook 24, 29
+    - 색 정제 (전역 후보 탐색, 콘·신호등 둘 다)      # runbook 25 + 2026-08-24 개선
+    - 신호등 거리 한계 2 m                          # runbook 22
+  metrics:
+    pytorch: {mAP50: 0.9743, mAP50_95: 0.8900, cone_AP50: 0.9774, light_AP50: 0.9713, P: 0.959, R: 0.959}
+    ncnn:    {mAP50: 0.9704, mAP50_95: 0.8875, cone_AP50: 0.9695, light_AP50: 0.9714}
+    cone_recall_by_distance: {'5.5m': 0.869, '4.0m': 0.968, '2.8m': 0.993, '1.7m': 0.994, '0.6m': 1.000}
+    light_recall: 0.975
+    false_positive_rate: 0.121
+  comparison_same_truth:
+    note: >-
+      v12 와 v15 를 같은 정답(cones_v15 val)으로 평가한 값. **차이를 과장한다** —
+      v12 는 자기가 배운 적 없는 박스 규약(콘 직육면체)으로 채점받는다. 콘을 못 찾는
+      것이 아니라 박스가 체계적으로 넓고 낮다.
+    v12_refined: {mAP50: 0.5655, mAP50_95: 0.3943, cone_AP50: 0.4017, R: 0.508}
+    v15_refined: {mAP50: 0.9743, mAP50_95: 0.8900, cone_AP50: 0.9774, R: 0.959}
+  inference:
+    conf: 0.25
+    nms_iou: 0.50
+    note: >-
+      v12 에서는 conf 0.15~0.30 이 평평했으나 v15 에서는 사라졌다 — 매 단계가 recall 과
+      FP 를 교환한다. 놓친 콘은 충돌이고 유령 콘은 회피 한 번이므로 recall 쪽으로 0.25.
+  deploy:
+    artifact: models/object_detection/v15_refined/best_ncnn_model   # Git 추적됨
+    pytorch: models/object_detection/v15_refined/weights/best.pt
+    size_mb: 14.9
+    sha256_16: {model.ncnn.bin: 415cc7f2683a5520, model.ncnn.param: 81976bc10f0c0ff0}
+    offline_import_verified: true
+  status: 현재 배포본
+  supersedes: detect-cones_v12

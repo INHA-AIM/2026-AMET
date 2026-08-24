@@ -97,7 +97,7 @@ sleep 2 && ros2 topic echo /joint_states --once | grep -A3 camera_tilt_joint
 
 ```bash
 ros2 launch amet_bringup detector.launch.py profile:=vehicle \
-  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
 ros2 topic echo /amet_detector/latency
 ```
 

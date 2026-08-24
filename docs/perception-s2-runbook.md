@@ -265,7 +265,7 @@ git pull
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
 
 ros2 launch amet_bringup detector.launch.py profile:=sim \
-  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
 ```
 
 **모델은 Git 에 들어 있다.** `git pull` 만 하면 된다 — 따로 파일을 옮길 필요 없다
@@ -317,7 +317,7 @@ bag 을 격리 도메인(`ROS_DOMAIN_ID=42`)에서 재생하고 같은 bag 의 �
 
 ```bash
 ROS_DOMAIN_ID=42 ros2 launch amet_bringup detector.launch.py profile:=sim \
-  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
 ROS_DOMAIN_ID=42 ros2 bag record -o /tmp/det /amet/perception/state /amet_detector/latency </dev/null &
 ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
 ```
@@ -445,12 +445,12 @@ bag 에 기록된다 — `/sim_truth_publisher/traffic_lights` 의 `panel`:
 ```bash
 # 1) 정량 검증 — 격리 도메인에서 bag 재생 + 같은 bag 정답과 대조 (§6.3)
 ROS_DOMAIN_ID=42 ros2 launch amet_bringup detector.launch.py profile:=sim \
-  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
 ROS_DOMAIN_ID=42 ros2 bag play data/sessions/<세션>/bag --clock </dev/null
 
 # 2) 육안 확인 — VNC 화면(:1)에 뷰어를 띄우고 웹 UI 로 손주행
 ros2 launch amet_bringup detector.launch.py profile:=sim debug_image:=true \
-  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
 DISPLAY=:1 ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
 #   브라우저에서 <코드스페이스 주소>/vnc/ 로 접속
 ```
@@ -549,7 +549,7 @@ PhysiCar 스택·판제·제어가 같은 4 코어를 나눠 쓴다** — 즉 �
 
 ```bash
 ros2 launch amet_bringup detector.launch.py profile:=sim \
-  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model \
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model \
   ncnn_threads:=2             # 시뮬과 같이 돌 때 (기본 0 = 자동)
 
 ros2 run rqt_image_view rqt_image_view /amet_detector/debug/compressed
