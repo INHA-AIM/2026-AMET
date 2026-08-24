@@ -320,6 +320,8 @@ YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
 # 시작점이 없는 성분은 주행 가능 영역으로 인정하지 않는다.
 ROAD_BEV_MIN_COMPONENT_AREA = 20
 ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
+BEV_MASK_CLOSE_KERNEL_SIZE = 3
+DRIVABLE_MAX_HOLE_AREA_PX = 120
 _road_image_rows, _road_image_columns = np.ogrid[
     :IMAGE_HEIGHT,
     :IMAGE_WIDTH
@@ -362,6 +364,13 @@ YELLOW_ROAD_CONTACT_KERNEL = cv2.getStructuringElement(
     (
         YELLOW_ROAD_CONTACT_KERNEL_SIZE,
         YELLOW_ROAD_CONTACT_KERNEL_SIZE
+    )
+)
+BEV_MASK_CLOSE_KERNEL = cv2.getStructuringElement(
+    cv2.MORPH_ELLIPSE,
+    (
+        BEV_MASK_CLOSE_KERNEL_SIZE,
+        BEV_MASK_CLOSE_KERNEL_SIZE
     )
 )
 BEV_VIEW_SEPARATOR = np.full(
@@ -645,26 +654,33 @@ class CornerTracker:
         return candidate
 
 
-class OneFrameMaskPersistence:
-    """Accept additions now, but require two frames to remove mask pixels."""
+class MaskPersistence:
+    """Accept additions now and delay removals by a bounded frame count."""
 
-    def __init__(self):
-        self.previous = None
+    def __init__(self, previous_frame_count=2):
+        self.previous_frame_count = max(
+            0,
+            int(previous_frame_count)
+        )
+        self.history = []
 
     def update(self, current):
-        if (
-            self.previous is None
-            or self.previous.shape != current.shape
+        if any(
+            previous.shape != current.shape
+            for previous in self.history
         ):
-            stabilized = current
-        else:
-            # current | previous means a one-frame dropout remains visible,
-            # while a newly detected area is reflected without delay.
+            self.history.clear()
+
+        stabilized = current
+        for previous in self.history:
             stabilized = cv2.bitwise_or(
-                current,
-                self.previous
+                stabilized,
+                previous
             )
-        self.previous = current.copy()
+
+        self.history.append(current.copy())
+        if len(self.history) > self.previous_frame_count:
+            del self.history[0]
         return stabilized
 
 
@@ -870,6 +886,63 @@ def connected_labels_to_mask(
     )
     keep_label[labels_to_keep] = 255
     return keep_label[labels]
+
+
+def fill_small_enclosed_holes(mask, maximum_area_px):
+    """Fill only small zero-components that do not touch the BEV border."""
+
+    inverse = cv2.bitwise_not(mask)
+    component_count, labels, stats, _centroids = (
+        cv2.connectedComponentsWithStats(
+            inverse,
+            connectivity=8
+        )
+    )
+    if component_count <= 1:
+        return mask
+
+    border_labels = np.unique(np.concatenate((
+        labels[0, :],
+        labels[-1, :],
+        labels[:, 0],
+        labels[:, -1]
+    )))
+    touches_border = np.zeros(component_count, dtype=bool)
+    touches_border[border_labels] = True
+    areas = stats[:, cv2.CC_STAT_AREA]
+    component_ids = np.arange(component_count)
+    hole_labels = np.flatnonzero(
+        (component_ids != 0)
+        & (~touches_border)
+        & (areas > 0)
+        & (areas <= maximum_area_px)
+    )
+    if hole_labels.size == 0:
+        return mask
+
+    return cv2.bitwise_or(
+        mask,
+        connected_labels_to_mask(
+            labels,
+            component_count,
+            hole_labels
+        )
+    )
+
+
+def stabilize_drivable_bev(mask):
+    """Close narrow BEV cracks and fill only small enclosed road holes."""
+
+    closed = cv2.morphologyEx(
+        mask,
+        cv2.MORPH_CLOSE,
+        BEV_MASK_CLOSE_KERNEL,
+        iterations=1
+    )
+    return fill_small_enclosed_holes(
+        closed,
+        DRIVABLE_MAX_HOLE_AREA_PX
+    )
 
 
 def components_touching_mask(component_mask, contact_mask):
@@ -1078,11 +1151,12 @@ def keep_vehicle_connected_bev(drivable_bev):
     if component_area < ROAD_BEV_MIN_COMPONENT_AREA:
         return np.zeros_like(drivable_bev)
 
-    return cv2.compare(
+    connected = cv2.compare(
         flood_image,
         128,
         cv2.CMP_EQ
     )
+    return stabilize_drivable_bev(connected)
 
 
 def make_planning_drivable_data(drivable_bev):
@@ -1486,6 +1560,14 @@ def process_white_lanes(
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0
     )
+    # BEV 최근접 보간과 HSV 경계에서 생기는 한두 픽셀 균열을 먼저
+    # 닫아 연결요소 전체가 프레임마다 갈라지는 현상을 줄인다.
+    white_bev = cv2.morphologyEx(
+        white_bev,
+        cv2.MORPH_CLOSE,
+        BEV_MASK_CLOSE_KERNEL,
+        iterations=1
+    )
     if mask_persistence is not None:
         # HSV/압축 노이즈로 흰 성분이 한 프레임 사라져도 바로 지우지
         # 않는다. 이후 도로 접촉 필터를 다시 통과시킨다.
@@ -1511,6 +1593,8 @@ def add_filtered_white_to_drivable(drivable_bev, filtered_white_bev):
     # filtered_white_bev는 이미 차량 연결 도로와 접촉한 성분만 남아 있다.
     # 원본 흰 마스크를 합치지 않아 잔디·벽의 고립된 흰 영역이 주행 가능
     # 격자로 다시 들어오는 것을 막는다.
+    # drivable_bev는 이미 작은 내부 구멍 후처리를 통과했다. OR 결합은
+    # 구멍을 새로 만들지 않으므로 비싼 연결요소 검사를 반복하지 않는다.
     return cv2.bitwise_or(
         drivable_bev,
         filtered_white_bev
@@ -3929,8 +4013,8 @@ def main():
     white_bev_map_y = (
         bev_map_y - float(ROI_Y_START)
     ).astype(np.float32)
-    drivable_mask_persistence = OneFrameMaskPersistence()
-    white_mask_persistence = OneFrameMaskPersistence()
+    drivable_mask_persistence = MaskPersistence(2)
+    white_mask_persistence = MaskPersistence(2)
     web_viewer = None
 
     if show_gui:
