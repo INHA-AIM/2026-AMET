@@ -37,7 +37,12 @@ WHITE_LOW = np.array((0, 0, 140), dtype=np.uint8)
 WHITE_HIGH = np.array((180, 80, 255), dtype=np.uint8)
 BOUNDARY_SNAP_MAX_PX = 20
 LOCAL_ROUTE_BEHIND_M = 0.75
-LOCAL_ROUTE_AHEAD_M = 4.0
+# Only the near, continuously visible road is a positive label.  Extending the
+# local polygon to 4 m made its closing cross-section land on a distant track
+# branch at sharp curves, which appeared as a horizontal spike over grass.
+# Everything farther than this remains explicit ``ignore`` through the full
+# route projection below.
+LOCAL_ROUTE_AHEAD_M = 2.25
 LOCAL_ROUTE_TRUST_AHEAD_M = 2.25
 
 

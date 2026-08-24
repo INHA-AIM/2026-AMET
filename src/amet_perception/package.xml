@@ -8,6 +8,11 @@
 
   <buildtool_depend>ament_python</buildtool_depend>
   <depend>amet_msgs</depend>
+  <!-- bev.py, detector_node.py, road_sem_core.py 가 cv2 를 최상단에서 import 한다.
+       선언이 없어 CI 이미지에 빠졌고 test_road_sem_core 수집이 깨졌다 (2026-08-24). -->
+  <exec_depend>python3-opencv</exec_depend>
+  <test_depend>python3-opencv</test_depend>
+  <exec_depend>python3-numpy</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>

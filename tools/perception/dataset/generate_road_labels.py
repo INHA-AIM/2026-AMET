@@ -147,7 +147,8 @@ def write_schema(
     world_payload: dict,
     route_path: Path,
     camera_shape: tuple[int, int],
-    projection_pitch_down_deg: float,
+    commanded_pitch_down_deg: float,
+    observed_pitch_down_deg: dict[str, float] | None,
     stats: dict,
 ) -> None:
     schema = {
@@ -177,8 +178,10 @@ def write_schema(
             "local_route_behind_m": LOCAL_ROUTE_BEHIND_M,
             "local_route_ahead_m": LOCAL_ROUTE_AHEAD_M,
             "local_route_trust_ahead_m": LOCAL_ROUTE_TRUST_AHEAD_M,
-            "projection_pitch_down_deg": projection_pitch_down_deg,
-            "projection_pitch_source": "config/sim/system.yaml camera_pose_hold.tilt_down_deg",
+            "projection_pitch_down_deg": "per-frame",
+            "projection_pitch_source": "/joint_states camera_tilt_joint (pitch_down=-joint)",
+            "commanded_pitch_down_deg": commanded_pitch_down_deg,
+            "observed_pitch_down_deg": observed_pitch_down_deg,
             "lens_distortion_gain": cp.DISTORTION_GAIN,
         },
         "stats": stats,
@@ -202,8 +205,7 @@ def generate(
     data = gl.read_bag_messages(bag_path)
     world_payload = data["world"][0][1] if data["world"] else None
     route_path, route = resolve_route(world_payload)
-    projection_pitch_down_deg = configured_sim_pitch_down_deg()
-    projection_pitch_down_rad = math.radians(projection_pitch_down_deg)
+    commanded_pitch_down_deg = configured_sim_pitch_down_deg()
     offsets = gl.load_collision_offsets(world_payload)
     visual = gl.load_visual_geometry(str(world_payload.get("world_id", "")))
 
@@ -233,6 +235,7 @@ def generate(
     layer_invariant_failures = 0
     counts = {name: 0 for name in LAYER_NAMES}
     boundary_alignment_errors: list[int] = []
+    projection_pitch_down_values: list[float] = []
     frame_index = 0
     image_shape = (cp.IMAGE_HEIGHT, cp.IMAGE_WIDTH)
 
@@ -252,6 +255,7 @@ def generate(
             skipped_gap += 1
             continue
         pitch_down_rad = cp.tilt_joint_to_pitch_down_rad(tilt_rad)
+        projection_pitch_down_values.append(pitch_down_rad)
         array = np.frombuffer(bytes(camera_message.data), dtype=np.uint8)
         frame = cv2.imdecode(array, cv2.IMREAD_COLOR)
         if frame is None:
@@ -265,7 +269,7 @@ def generate(
         if not image_path.exists():
             image_path.write_bytes(bytes(camera_message.data))
         projected = project_route_bands(
-            route, vehicle_pose, projection_pitch_down_rad, image_shape
+            route, vehicle_pose, pitch_down_rad, image_shape
         )
         layers = build_source_layers(frame, projected)
         layers["ignore"] = cv2.bitwise_or(
@@ -274,7 +278,7 @@ def generate(
                 objects,
                 image_shape,
                 vehicle_pose,
-                projection_pitch_down_rad,
+                pitch_down_rad,
                 offsets,
                 visual,
             ),
@@ -302,7 +306,7 @@ def generate(
             "stamp_ns": int(stamp_ns),
             "vehicle_pose": [float(value) for value in vehicle_pose],
             "pitch_down_rad": float(pitch_down_rad),
-            "projection_pitch_down_rad": float(projection_pitch_down_rad),
+            "projection_pitch_down_rad": float(pitch_down_rad),
             "crop_violation_pixels": crop_violation_pixels,
             **route_frame_metrics(route, vehicle_pose),
         }
@@ -343,12 +347,21 @@ def generate(
         "time_source": resolved_time_source,
         "pose_lag_ms": round(float(pose_lag_ms), 3),
     }
+    observed_pitch_down_deg = None
+    if projection_pitch_down_values:
+        pitch_degrees = np.degrees(np.asarray(projection_pitch_down_values))
+        observed_pitch_down_deg = {
+            "min": round(float(np.min(pitch_degrees)), 6),
+            "median": round(float(np.median(pitch_degrees)), 6),
+            "max": round(float(np.max(pitch_degrees)), 6),
+        }
     write_schema(
         layer_root,
         world_payload,
         route_path,
         image_shape,
-        projection_pitch_down_deg,
+        commanded_pitch_down_deg,
+        observed_pitch_down_deg,
         stats,
     )
     (layer_root / "audit.json").write_text(
