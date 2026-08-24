@@ -211,10 +211,6 @@ WHITE_ROAD_QUARTER_WIDTH_M = WHITE_ROAD_WIDTH_M / 4.0
 WHITE_GEOMETRY_CENTER_COLOR = (0, 255, 255)
 WHITE_GEOMETRY_LINE1_COLOR = (255, 128, 0)
 WHITE_GEOMETRY_LINE2_COLOR = (0, 128, 255)
-WHITE_FIT_SUPPORT_KERNEL = np.ones(
-    (3, 3),
-    dtype=np.uint8
-)
 
 
 # ============================================================
@@ -989,93 +985,94 @@ def draw_result_path(bev_image, result):
 def draw_white_boundary_fits(
     bev_image,
     boundaries,
-    override_color=None,
-    support_mask=None
+    override_color=None
 ):
-    """Draw finite observed white-boundary fits on an existing BEV panel."""
+    """Draw each white fit once from its lower start to upper end."""
 
     for _side, line, points, color in boundaries:
-        projected_points = ordered_projected_line_points(
+        segment = fitted_line_segment(
             line,
             points
         )
-        if len(projected_points) < 2:
+        if len(segment) < 2:
             continue
-        draw_metric_polyline(
+        draw_metric_segment(
             bev_image,
-            projected_points,
+            segment,
             override_color
             if override_color is not None
-            else color,
-            support_mask=support_mask
+            else color
         )
 
 
-def ordered_projected_line_points(line, points):
-    """Project observations onto a fitted line and order them along it."""
+def fitted_line_segment(
+    line,
+    points,
+    x_min=None,
+    x_max=None
+):
+    """Return one fitted segment spanning the observed bottom-to-top range."""
 
     if not line.valid or len(points) < 2:
         return []
+
+    if x_min is None:
+        x_min = min(point.x for point in points)
+    if x_max is None:
+        x_max = max(point.x for point in points)
+    if x_min > x_max:
+        x_min, x_max = x_max, x_min
+
+    # 일반적인 종방향 흰선은 x를 전방거리로 사용해 아래(가까운 x)와
+    # 위(먼 x)의 두 끝점을 정확히 같은 관측 범위에 둔다.
+    if abs(line.b) > 1e-8 and x_max - x_min > 1e-8:
+        return [
+            MetricPoint(
+                x_min,
+                -(line.a * x_min + line.c) / line.b
+            ),
+            MetricPoint(
+                x_max,
+                -(line.a * x_max + line.c) / line.b
+            )
+        ]
+
+    # 횡방향에 가까워 같은 x 범위를 쓸 수 없는 경우에만 실제 관측점의
+    # 선 방향 최소·최대 투영을 사용한다.
     direction = line_direction(line)
-    projected_points = [
+    projected = [
         project_point_to_line(point, line)
         for point in points
     ]
-    projected_points.sort(
+    projected.sort(
         key=lambda point: (
             point.x * direction[0]
             + point.y * direction[1]
         )
     )
-    return projected_points
+    return [projected[0], projected[-1]]
 
 
-def draw_metric_polyline(
+def draw_metric_segment(
     bev_image,
     points,
     color,
-    thickness=2,
-    support_mask=None
+    thickness=2
 ):
-    """Draw one vehicle-frame metric polyline on an existing BEV image."""
+    """Draw exactly one constant-width line between two metric endpoints."""
 
-    pixels = []
-    for point in points:
-        pixel = metric_to_bev_pixel(point)
-        if (
-            0 <= pixel[0] < BEV_WIDTH
-            and 0 <= pixel[1] < BEV_HEIGHT
-        ):
-            pixels.append(pixel)
-    if len(pixels) < 2:
+    if len(points) != 2:
         return
-    draw_target = (
-        bev_image
-        if support_mask is None
-        else np.zeros(
-            bev_image.shape[:2],
-            dtype=np.uint8
-        )
-    )
-    draw_color = (
-        color
-        if support_mask is None
-        else 255
-    )
-    cv2.polylines(
-        draw_target,
-        [np.asarray(pixels, dtype=np.int32)],
-        False,
-        draw_color,
+    start_pixel = metric_to_bev_pixel(points[0])
+    end_pixel = metric_to_bev_pixel(points[1])
+    cv2.line(
+        bev_image,
+        start_pixel,
+        end_pixel,
+        color,
         thickness,
         cv2.LINE_AA
     )
-    if support_mask is not None:
-        visible = (
-            (draw_target > 0)
-            & (support_mask > 0)
-        )
-        bev_image[visible] = color
 
 
 def shift_white_boundary_inward(
@@ -1084,19 +1081,15 @@ def shift_white_boundary_inward(
     points,
     distance_m
 ):
-    """Return fitted boundary points shifted toward the road centre."""
+    """Return a parallel two-endpoint segment shifted toward road centre."""
 
-    projected_points = ordered_projected_line_points(
-        line,
-        points
-    )
-    if not projected_points:
+    if not line.valid or len(points) < 2:
         return []
 
     mean_x = sum(
         point.x
-        for point in projected_points
-    ) / len(projected_points)
+        for point in points
+    ) / len(points)
     signed_center_distance = (
         line.a * mean_x
         + line.c
@@ -1119,21 +1112,26 @@ def shift_white_boundary_inward(
             else -1.0
         )
 
-    shift_x = normal_sign * distance_m * line.a
-    shift_y = normal_sign * distance_m * line.b
-    return [
-        MetricPoint(
-            point.x + shift_x,
-            point.y + shift_y
-        )
-        for point in projected_points
-    ]
+    shifted_line = LineModel(
+        a=line.a,
+        b=line.b,
+        c=(
+            line.c
+            - normal_sign * distance_m
+        ),
+        valid=True
+    )
+    return fitted_line_segment(
+        shifted_line,
+        points,
+        min(point.x for point in points),
+        max(point.x for point in points)
+    )
 
 
 def draw_white_lane_geometry(
     bev_image,
-    boundaries,
-    white_fit_support
+    boundaries
 ):
     """Draw white boundaries, road centre, line1 and line2 on one panel."""
 
@@ -1141,8 +1139,7 @@ def draw_white_lane_geometry(
     # 유지한다: 왼쪽 청록색, 오른쪽 자홍색.
     draw_white_boundary_fits(
         bev_image,
-        boundaries,
-        support_mask=white_fit_support
+        boundaries
     )
 
     center_points_by_side = {}
@@ -1161,41 +1158,23 @@ def draw_white_lane_geometry(
             points,
             WHITE_ROAD_HALF_WIDTH_M
         )
-        observed_x_min = min(
-            point.x
-            for point in points
-        )
-        observed_x_max = max(
-            point.x
-            for point in points
-        )
-        quarter_points = [
-            point
-            for point in quarter_points
-            if observed_x_min <= point.x <= observed_x_max
-        ]
-        center_points = [
-            point
-            for point in center_points
-            if observed_x_min <= point.x <= observed_x_max
-        ]
         if side == "left":
-            has_line1 = bool(quarter_points)
-            draw_metric_polyline(
+            has_line1 = len(quarter_points) == 2
+            draw_metric_segment(
                 bev_image,
                 quarter_points,
                 WHITE_GEOMETRY_LINE1_COLOR
             )
         else:
-            has_line2 = bool(quarter_points)
-            draw_metric_polyline(
+            has_line2 = len(quarter_points) == 2
+            draw_metric_segment(
                 bev_image,
                 quarter_points,
                 WHITE_GEOMETRY_LINE2_COLOR
             )
         center_points_by_side[side] = center_points
 
-    center_candidates = []
+    center_segment = []
     if len(center_points_by_side) == 2:
         left_center = center_points_by_side.get("left", [])
         right_center = center_points_by_side.get("right", [])
@@ -1209,29 +1188,44 @@ def draw_white_lane_geometry(
                 max(point.x for point in right_center)
             )
             if common_x_min <= common_x_max:
-                center_candidates = [
-                    point
-                    for points in (left_center, right_center)
-                    for point in points
-                    if common_x_min <= point.x <= common_x_max
-                ]
+                center_candidates = []
+                for side_center in (
+                    left_center,
+                    right_center
+                ):
+                    side_center_line = refine_line(
+                        side_center,
+                        list(range(len(side_center)))
+                    )
+                    center_candidates.extend(
+                        fitted_line_segment(
+                            side_center_line,
+                            side_center,
+                            common_x_min,
+                            common_x_max
+                        )
+                    )
+                if len(center_candidates) >= 2:
+                    center_line = refine_line(
+                        center_candidates,
+                        list(range(len(center_candidates)))
+                    )
+                    center_segment = fitted_line_segment(
+                        center_line,
+                        center_candidates,
+                        common_x_min,
+                        common_x_max
+                    )
     elif center_points_by_side:
-        center_candidates = next(iter(
+        center_segment = next(iter(
             center_points_by_side.values()
         ))
 
-    if len(center_candidates) >= 2:
-        center_line = refine_line(
-            center_candidates,
-            list(range(len(center_candidates)))
-        )
-        center_points = ordered_projected_line_points(
-            center_line,
-            center_candidates
-        )
-        draw_metric_polyline(
+    has_center = len(center_segment) == 2
+    if has_center:
+        draw_metric_segment(
             bev_image,
-            center_points,
+            center_segment,
             WHITE_GEOMETRY_CENTER_COLOR
         )
 
@@ -1241,7 +1235,7 @@ def draw_white_lane_geometry(
             "L-WHITE" if side == "left" else "R-WHITE",
             color
         ))
-    if boundaries:
+    if has_center:
         legend.append(
             ("CENTER", WHITE_GEOMETRY_CENTER_COLOR)
         )
@@ -1311,27 +1305,19 @@ def render_color_bev_path(
         white_bev,
         cv2.COLOR_GRAY2BGR
     )
-    white_fit_support = cv2.dilate(
-        white_bev,
-        WHITE_FIT_SUPPORT_KERNEL,
-        iterations=1
-    )
     draw_white_boundary_fits(
         color_bev,
-        white_boundaries,
-        support_mask=white_fit_support
+        white_boundaries
     )
     draw_white_boundary_fits(
         drivable_view,
-        white_boundaries,
-        support_mask=white_fit_support
+        white_boundaries
     )
     draw_result_path(color_bev, result)
     draw_result_path(drivable_view, result)
     draw_white_lane_geometry(
         white_geometry_view,
-        white_boundaries,
-        white_fit_support
+        white_boundaries
     )
 
     return cv2.hconcat(
