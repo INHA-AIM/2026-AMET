@@ -196,6 +196,10 @@ std::string_view LaneSourceName(LaneSource source) noexcept
       return "white_line1";
     case LaneSource::kWhiteLine2:
       return "white_line2";
+    case LaneSource::kWhiteLeft:
+      return "white_left";
+    case LaneSource::kWhiteRight:
+      return "white_right";
   }
   return "unknown";
 }

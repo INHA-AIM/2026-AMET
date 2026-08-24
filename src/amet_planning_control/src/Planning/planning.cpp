@@ -109,10 +109,13 @@ ReferenceLaneSelection SelectReferenceLane(
   const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
-  const auto is_safe = [&](const PlanningLane & lane) {
-      if (!IsUsableReferenceLane(lane) ||
-        !IsReferenceInsideWhiteBoundaries(lane, lanes.white_left, lanes.white_right) ||
-        IsPathCollision(lane.path, obstacles, parameters))
+  const auto is_safe = [&](const PlanningLane & lane, bool require_inside_boundaries = true) {
+      if (!IsUsableReferenceLane(lane) || IsPathCollision(lane.path, obstacles, parameters))
+      {
+        return false;
+      }
+      if (require_inside_boundaries &&
+        !IsReferenceInsideWhiteBoundaries(lane, lanes.white_left, lanes.white_right))
       {
         return false;
       }
@@ -153,6 +156,23 @@ ReferenceLaneSelection SelectReferenceLane(
   }
   if (line1_safe) return select(LaneSource::kWhiteLine1, lanes.white_line1);
   if (line2_safe) return select(LaneSource::kWhiteLine2, lanes.white_line2);
+
+  // Derived driving paths can disappear in tight corners even while an outer white
+  // boundary remains visible. In that case, track the boundary itself. Boundary
+  // references intentionally skip the inside-boundary clearance check, but retain
+  // path validity, obstacle, and drivable-area checks.
+  const bool left_safe = is_safe(lanes.white_left, false);
+  const bool right_safe = is_safe(lanes.white_right, false);
+  if (left_safe && right_safe) {
+    if (MeanAbsoluteLateralOffset(lanes.white_left.path) <=
+      MeanAbsoluteLateralOffset(lanes.white_right.path))
+    {
+      return select(LaneSource::kWhiteLeft, lanes.white_left);
+    }
+    return select(LaneSource::kWhiteRight, lanes.white_right);
+  }
+  if (left_safe) return select(LaneSource::kWhiteLeft, lanes.white_left);
+  if (right_safe) return select(LaneSource::kWhiteRight, lanes.white_right);
   return {};
 }
 

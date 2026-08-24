@@ -51,7 +51,10 @@ struct PlanningLane
   DrivableGrid drivable_grid;
 };
 
-enum class LaneSource {kNone, kYellow, kWhiteCenter, kWhiteLine1, kWhiteLine2};
+enum class LaneSource
+{
+  kNone, kYellow, kWhiteCenter, kWhiteLine1, kWhiteLine2, kWhiteLeft, kWhiteRight
+};
 
 struct PerceivedLaneGeometry
 {
