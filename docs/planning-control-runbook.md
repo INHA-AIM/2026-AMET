@@ -9,14 +9,19 @@ All planning data uses the ROS `base_link` vehicle frame in metres.
 - +y: vehicle left;
 - -y: vehicle right;
 - path points: near to far;
-- `/amet/perception/planning_lane`: camera yellow-center reference path;
+- `/sim_truth_publisher/vehicle_pose`: simulator vehicle pose in `map`;
+- `config/world/.../route.json`: closed road-centre route in `map`;
+- `/amet/perception/planning_lane`: drivable grid and corner metadata; its camera
+  path is used only when `use_global_route:=false`;
 - `/obstacles`: LiDAR obstacle centres and radii;
 - `/amet/planning/debug_markers`: sampled and selected local paths.
 
-The LiDAR detector applies the configured LiDAR x/y/yaw offsets before publishing
-`/obstacles` with `header.frame_id=base_link`. The camera BEV also publishes its
-metric yellow path in the vehicle frame, so planning compares paths and obstacles
-without an additional transform.
+In simulator global-route mode, planning projects the current map pose onto the
+nearest route segment, takes the next `global_path_horizon_m` metres in route
+order, and transforms those points into `base_link`. Local candidates, the
+camera drivable grid, and LiDAR obstacles therefore still share one vehicle
+frame. The route is reacquired globally on every pose update, so a forced
+reposition does not depend on an old lap index.
 
 The official URDF places the rear axle at x=-0.09 m, the front axle at x=+0.09 m,
 and the LiDAR at x=-0.027 m from `base_link`. Pure Pursuit therefore uses
@@ -39,11 +44,11 @@ Keep a positive control margin because fence collision carries a separate penalt
 Forced reposition must not require restarting the process or returning to the original start pose.
 The runtime contract is:
 
-1. Do not depend on an absolute start position, lap-progress counter or a fixed world pose to produce
-   a local path.
+1. Do not depend on an absolute start position or accumulated lap-progress counter. Reproject every
+   fresh pose onto the nearest segment of the closed global route.
 2. On a pose discontinuity or input gap, command zero speed and reject stale perception, paths and
    accumulated controller state.
-3. Resume from fresh `base_link`-relative perception and obstacle inputs at the new location.
+3. Resume from a fresh map pose plus `base_link`-relative perception and obstacle inputs.
 4. Do not unconditionally wait for a new traffic-light transition after mid-run reposition; the race
    state transition policy must distinguish initial start from recovery.
 
@@ -52,23 +57,23 @@ the discontinuity detection and state-reset behaviour still require an end-to-en
 
 ## Sampling and selection
 
-1. Resample the yellow reference path every `path_sample_spacing_m` up to
-   `planning_horizon_m`.
+1. In simulator mode, transform the forward global route into `base_link`, then
+   resample it every `path_sample_spacing_m` up to `planning_horizon_m`.
 2. Generate an odd number of lateral candidates along each reference normal.
-   With the current 9 candidates and 0.12 m spacing, offsets are
-   `-0.48, -0.36, -0.24, -0.12, 0, +0.12, +0.24, +0.36, +0.48 m`.
+   With the current 11 candidates and 0.06 m spacing, offsets are
+   `-0.30, -0.24, -0.18, -0.12, -0.06, 0, +0.06, +0.12, +0.18, +0.24, +0.30 m`.
 3. Apply a fifth-order smooth-step so every candidate starts on the current
    reference and moves smoothly toward its requested offset.
 4. For every candidate point and every obstacle, call the team-owned
    `IsCollision()` function. A single collision rejects the complete candidate.
 5. Score collision-free candidates using absolute centre offset and accumulated
-   heading change. The lowest cost wins. Therefore the zero-offset yellow path
-   wins when it is collision-free.
+   heading change. The lowest cost wins. Therefore the zero-offset global
+   centre route wins when it is collision-free.
 6. If no candidate survives, publish a zero `/cmd_vel` command.
 
-Debug marker colours are yellow=reference, grey=rejected, green=safe candidate and
-red=selected path. LiDAR markers and planning markers share `base_link`, so they
-can be displayed together in RViz.
+Debug marker colours are blue=global reference, grey=rejected, green=safe
+candidate and red=selected path. LiDAR markers and planning markers share
+`base_link`, so they can be displayed together in RViz.
 
 ## Build
 
@@ -111,6 +116,7 @@ Useful checks:
 
 ```bash
 ros2 topic echo /amet/perception/planning_lane --once
+ros2 topic echo /sim_truth_publisher/vehicle_pose --once
 ros2 topic echo /obstacles --once
 ros2 topic hz /amet/planning/debug_markers
 ros2 topic echo /cmd_vel

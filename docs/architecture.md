@@ -10,7 +10,9 @@ small set of cross-package topics is the stable integration contract.
 CompressedImage --------> amet_perception
                                 |
                                 | /amet/perception/planning_lane
-                                | PlanningLaneResult (vehicle frame)
+                                | PlanningLaneResult (grid/metadata)
+PoseStamped (map) --------------|
+route.json (map) ---------------|
 Odometry ---------------------->|
 Obstacles (/obstacles) -------->|
                                 v
@@ -20,10 +22,11 @@ Obstacles (/obstacles) -------->|
                       simulator or vehicle
 ```
 
-`amet_planning_control` is the only component permitted to publish `/cmd_vel`. The same
-node samples collision-free local paths from the vehicle-frame reference lane,
-then tracks the selected in-memory path with Pure Pursuit plus lateral PD. It
-emits a stop command when lane, obstacle, or odometry input is stale or invalid,
+`amet_planning_control` is the only component permitted to publish `/cmd_vel`. In
+simulator mode it projects `vehicle_pose` onto the closed `route.json` centreline,
+transforms a forward slice to the vehicle frame, and samples collision-free local paths,
+then tracks the selected in-memory path with Advanced Stanley control. It
+emits a stop command when lane, pose, obstacle, or odometry input is stale or invalid,
 when no safe path exists, or when motion is disabled.
 The initial perception implementation is deliberately a placeholder and reports
 invalid output outside the mock profile.

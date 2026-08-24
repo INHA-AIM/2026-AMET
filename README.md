@@ -189,6 +189,20 @@ python3 -m amet_perception.opencv.bev
 
 ## 전역 경로 추종 코드
 
+시뮬레이터의 map pose 발행 노드를 먼저 실행해 계속 띄워둡니다.
+
+```bash
+cd ~/physicar_ws/2026-AMET
+source install/setup.bash
+ros2 run amet_perception sim_truth_publisher \
+  --ros-args --params-file config/system.yaml
+```
+
+다른 터미널에서 `amet_planning_control`을 실행합니다. 제어기는
+`route.json`의 월드 중심선을 최신 pose 기준 `base_link` 경로로 바꿔
+기존 로컬 플래너와 제어기에 전달합니다.
+
+```bash
 source /opt/ros/jazzy/setup.bash
 
 colcon build --symlink-install \
@@ -200,3 +214,4 @@ source ~/physicar_ws/install/setup.bash
 ros2 run amet_planning_control control_node \
  --ros-args \
  --params-file config/control.yaml
+```

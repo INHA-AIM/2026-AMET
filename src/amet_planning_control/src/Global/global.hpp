@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -18,6 +19,22 @@ struct Point2D
 {
   float64 x{0.0};
   float64 y{0.0};
+};
+
+struct VehiclePose2D
+{
+  float64 x{0.0};
+  float64 y{0.0};
+  float64 yaw_rad{0.0};
+};
+
+struct GlobalPathResult
+{
+  bool valid{false};
+  std::size_t route_segment_index{0U};
+  float64 distance_to_route_m{0.0};
+  float64 heading_rad{0.0};
+  std::vector<Point2D> path;
 };
 
 struct Obstacle2D
@@ -158,6 +175,11 @@ struct PathTarget
 [[nodiscard]] float64 ClampValue(float64 value, float64 minimum, float64 maximum);
 [[nodiscard]] float64 NormalizeAngle(float64 angle) noexcept;
 [[nodiscard]] float64 Normalize2D(float64 x, float64 y) noexcept;
+[[nodiscard]] std::vector<Point2D> LoadRouteWaypoints(const std::string & route_file);
+[[nodiscard]] GlobalPathResult BuildVehicleFrameGlobalPath(
+  const std::vector<Point2D> & map_route,
+  const VehiclePose2D & vehicle_pose,
+  float64 horizon_m);
 [[nodiscard]] PathProjection FindClosestPathProjection(
   const std::vector<Point2D> & path, float64 control_point_x);
 [[nodiscard]] PathTarget FindLookaheadPathTarget(

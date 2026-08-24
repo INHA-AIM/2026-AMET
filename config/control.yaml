@@ -50,6 +50,7 @@ amet_planning_control:
     input_topic: /amet/perception/planning_lane
     obstacle_topic: /obstacles
     odom_topic: /odom
+    vehicle_pose_topic: /sim_truth_publisher/vehicle_pose
     output_topic: /cmd_vel
     planning_debug_topic: /amet/planning/debug_markers
     publish_planning_debug: true
@@ -57,7 +58,15 @@ amet_planning_control:
     input_timeout_sec: 0.75
     obstacle_timeout_sec: 0.3
     odom_timeout_sec: 0.3
+    pose_timeout_sec: 0.5
     enable_motion: true
+
+    # Simulator global centre route
+    use_global_route: true
+    route_file: config/world/71e69ee938032295503bfed557fde18c/route.json
+    global_frame_id: map
+    global_path_horizon_m: 2.0
+    maximum_route_distance_m: 1.0
 
     # Local planning
     candidate_path_count: 11

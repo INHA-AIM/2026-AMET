@@ -1,11 +1,118 @@
 #include "Global/global.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 
 using namespace std;
+
+namespace
+{
+constexpr float64 kDuplicatePointDistanceSquared = 1.0e-12;
+
+struct RouteProjection
+{
+  bool valid{false};
+  std::size_t segment_index{0U};
+  Point2D point;
+  float64 distance_squared{std::numeric_limits<float64>::infinity()};
+};
+
+float64 SquaredDistance(const Point2D & first, const Point2D & second)
+{
+  const float64 dx = second.x - first.x;
+  const float64 dy = second.y - first.y;
+  return dx * dx + dy * dy;
+}
+
+bool IsFinitePoint(const Point2D & point)
+{
+  return IsFinite(point.x) && IsFinite(point.y);
+}
+
+void SkipWhitespace(const std::string & text, std::size_t & position)
+{
+  while (position < text.size() &&
+    std::isspace(static_cast<unsigned char>(text[position])) != 0)
+  {
+    ++position;
+  }
+}
+
+void ExpectCharacter(
+  const std::string & text, std::size_t & position,
+  char expected, const char * context)
+{
+  SkipWhitespace(text, position);
+  if (position >= text.size() || text[position] != expected) {
+    throw std::runtime_error(
+            std::string("invalid route waypoints: expected '") + expected + "' " + context);
+  }
+  ++position;
+}
+
+float64 ParseNumber(const std::string & text, std::size_t & position)
+{
+  SkipWhitespace(text, position);
+  if (position >= text.size()) {
+    throw std::runtime_error("invalid route waypoints: expected number");
+  }
+  char * end = nullptr;
+  const char * start = text.c_str() + position;
+  const float64 value = std::strtod(start, &end);
+  if (end == start || !IsFinite(value)) {
+    throw std::runtime_error("invalid route waypoints: number must be finite");
+  }
+  position += static_cast<std::size_t>(end - start);
+  return value;
+}
+
+RouteProjection FindClosestClosedRouteProjection(
+  const std::vector<Point2D> & route,
+  const Point2D & vehicle)
+{
+  RouteProjection closest;
+  for (std::size_t index = 0U; index < route.size(); ++index) {
+    const Point2D & start = route[index];
+    const Point2D & end = route[(index + 1U) % route.size()];
+    const float64 dx = end.x - start.x;
+    const float64 dy = end.y - start.y;
+    const float64 length_squared = dx * dx + dy * dy;
+    if (length_squared <= kDuplicatePointDistanceSquared) {
+      continue;
+    }
+
+    const float64 ratio = std::clamp(
+      ((vehicle.x - start.x) * dx + (vehicle.y - start.y) * dy) / length_squared,
+      0.0, 1.0);
+    const Point2D projected{start.x + ratio * dx, start.y + ratio * dy};
+    const float64 distance_squared = SquaredDistance(vehicle, projected);
+    if (distance_squared < closest.distance_squared) {
+      closest.valid = true;
+      closest.segment_index = index;
+      closest.point = projected;
+      closest.distance_squared = distance_squared;
+    }
+  }
+  return closest;
+}
+
+Point2D MapToVehicle(const Point2D & map_point, const VehiclePose2D & pose)
+{
+  const float64 dx = map_point.x - pose.x;
+  const float64 dy = map_point.y - pose.y;
+  const float64 cosine = std::cos(pose.yaw_rad);
+  const float64 sine = std::sin(pose.yaw_rad);
+  return Point2D{
+    cosine * dx + sine * dy,
+    -sine * dx + cosine * dy};
+}
+}  // namespace
 
 bool IsFinite(float64 value) noexcept
 {
@@ -28,6 +135,153 @@ float64 NormalizeAngle(float64 angle) noexcept
 float64 Normalize2D(float64 x, float64 y) noexcept
 {
   return std::hypot(x, y);
+}
+
+std::vector<Point2D> LoadRouteWaypoints(const std::string & route_file)
+{
+  if (route_file.empty()) {
+    throw std::invalid_argument("route_file must not be empty");
+  }
+
+  std::ifstream stream(route_file);
+  if (!stream) {
+    throw std::runtime_error("cannot open route file: " + route_file);
+  }
+
+  std::ostringstream buffer;
+  buffer << stream.rdbuf();
+  const std::string document = buffer.str();
+  const std::string key = "\"waypoints\"";
+  std::size_t position = document.find(key);
+  if (position == std::string::npos) {
+    throw std::runtime_error("route file has no waypoints array: " + route_file);
+  }
+  position = document.find(':', position + key.size());
+  if (position == std::string::npos) {
+    throw std::runtime_error("route waypoints key has no value: " + route_file);
+  }
+  ++position;
+  ExpectCharacter(document, position, '[', "after waypoints key");
+
+  std::vector<Point2D> route;
+  while (true) {
+    SkipWhitespace(document, position);
+    if (position < document.size() && document[position] == ']') {
+      ++position;
+      break;
+    }
+
+    ExpectCharacter(document, position, '[', "at waypoint start");
+    const float64 x = ParseNumber(document, position);
+    ExpectCharacter(document, position, ',', "between waypoint coordinates");
+    const Point2D point{x, ParseNumber(document, position)};
+    ExpectCharacter(document, position, ']', "at waypoint end");
+    if (route.empty() ||
+      SquaredDistance(route.back(), point) > kDuplicatePointDistanceSquared)
+    {
+      route.push_back(point);
+    }
+
+    SkipWhitespace(document, position);
+    if (position < document.size() && document[position] == ',') {
+      ++position;
+      continue;
+    }
+    if (position < document.size() && document[position] == ']') {
+      ++position;
+      break;
+    }
+    throw std::runtime_error("invalid route waypoints: expected ',' or array end");
+  }
+
+  if (route.size() >= 2U &&
+    SquaredDistance(route.front(), route.back()) <= kDuplicatePointDistanceSquared)
+  {
+    route.pop_back();
+  }
+  if (route.size() < 2U) {
+    throw std::runtime_error("route must contain at least two distinct waypoints");
+  }
+  return route;
+}
+
+GlobalPathResult BuildVehicleFrameGlobalPath(
+  const std::vector<Point2D> & map_route,
+  const VehiclePose2D & vehicle_pose,
+  float64 horizon_m)
+{
+  GlobalPathResult result;
+  if (map_route.size() < 2U || !IsFinite(vehicle_pose.x) || !IsFinite(vehicle_pose.y) ||
+    !IsFinite(vehicle_pose.yaw_rad) || !IsFinite(horizon_m) || horizon_m <= 0.0)
+  {
+    return result;
+  }
+  for (const auto & point : map_route) {
+    if (!IsFinitePoint(point)) {
+      return result;
+    }
+  }
+
+  const Point2D vehicle_map{vehicle_pose.x, vehicle_pose.y};
+  const RouteProjection projection = FindClosestClosedRouteProjection(map_route, vehicle_map);
+  if (!projection.valid) {
+    return result;
+  }
+
+  std::vector<Point2D> map_path{projection.point};
+  Point2D segment_start = projection.point;
+  std::size_t next_index = (projection.segment_index + 1U) % map_route.size();
+  float64 remaining_distance = horizon_m;
+
+  for (std::size_t traversed_segments = 0U;
+    traversed_segments <= map_route.size() && remaining_distance > 0.0;
+    ++traversed_segments)
+  {
+    const Point2D segment_end = map_route[next_index];
+    const float64 dx = segment_end.x - segment_start.x;
+    const float64 dy = segment_end.y - segment_start.y;
+    const float64 segment_length = Normalize2D(dx, dy);
+    if (segment_length <= std::sqrt(kDuplicatePointDistanceSquared)) {
+      segment_start = segment_end;
+      next_index = (next_index + 1U) % map_route.size();
+      continue;
+    }
+
+    if (remaining_distance < segment_length) {
+      const float64 ratio = remaining_distance / segment_length;
+      map_path.push_back(Point2D{
+        segment_start.x + ratio * dx,
+        segment_start.y + ratio * dy});
+      remaining_distance = 0.0;
+      break;
+    }
+
+    map_path.push_back(segment_end);
+    remaining_distance -= segment_length;
+    segment_start = segment_end;
+    next_index = (next_index + 1U) % map_route.size();
+  }
+
+  for (const auto & map_point : map_path) {
+    const Point2D vehicle_point = MapToVehicle(map_point, vehicle_pose);
+    if (result.path.empty() ||
+      SquaredDistance(result.path.back(), vehicle_point) > kDuplicatePointDistanceSquared)
+    {
+      result.path.push_back(vehicle_point);
+    }
+  }
+  if (result.path.size() < 2U) {
+    result.path.clear();
+    return result;
+  }
+
+  const float64 heading_x = result.path[1].x - result.path[0].x;
+  const float64 heading_y = result.path[1].y - result.path[0].y;
+  result.valid = true;
+  result.route_segment_index = projection.segment_index;
+  result.distance_to_route_m = std::sqrt(projection.distance_squared);
+  result.heading_rad = std::atan2(heading_y, heading_x);
+  return result;
 }
 
 PathProjection FindClosestPathProjection(

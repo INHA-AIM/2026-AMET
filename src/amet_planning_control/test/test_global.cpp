@@ -1,4 +1,6 @@
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 #include "Global/global.hpp"
@@ -65,4 +67,52 @@ TEST(GlobalCalculation, BicycleModelUsesConfiguredWheelbase)
   EXPECT_THROW(
     (void)BicycleYawRate(0.1, 0.1, 0.0),
     std::invalid_argument);
+}
+
+TEST(GlobalCalculation, LoadsRouteWaypointsAndRemovesClosingDuplicate)
+{
+  const auto route_file = std::filesystem::temp_directory_path() /
+    "amet_planning_control_route_test.json";
+  {
+    std::ofstream stream(route_file);
+    stream << R"({"waypoints":[[0,0],[1,0],[1,1],[0,0]]})";
+  }
+
+  const auto route = LoadRouteWaypoints(route_file.string());
+  std::filesystem::remove(route_file);
+
+  ASSERT_EQ(route.size(), 3U);
+  EXPECT_DOUBLE_EQ(route[0].x, 0.0);
+  EXPECT_DOUBLE_EQ(route[1].x, 1.0);
+  EXPECT_DOUBLE_EQ(route[2].y, 1.0);
+}
+
+TEST(GlobalCalculation, BuildsVehicleFramePathFromClosestRouteProjection)
+{
+  const std::vector<Point2D> route{{0.0, 0.0}, {2.0, 0.0}, {2.0, 2.0}, {0.0, 2.0}};
+  const auto result = BuildVehicleFrameGlobalPath(
+    route, VehiclePose2D{0.5, 0.1, 0.0}, 1.0);
+
+  ASSERT_TRUE(result.valid);
+  ASSERT_GE(result.path.size(), 2U);
+  EXPECT_NEAR(result.distance_to_route_m, 0.1, 1.0e-12);
+  EXPECT_NEAR(result.path.front().x, 0.0, 1.0e-12);
+  EXPECT_NEAR(result.path.front().y, -0.1, 1.0e-12);
+  EXPECT_NEAR(result.path.back().x, 1.0, 1.0e-12);
+  EXPECT_NEAR(result.path.back().y, -0.1, 1.0e-12);
+  EXPECT_NEAR(result.heading_rad, 0.0, 1.0e-12);
+}
+
+TEST(GlobalCalculation, RotatesMapRouteAndWrapsAcrossClosedEnd)
+{
+  const std::vector<Point2D> route{{0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}};
+  const auto result = BuildVehicleFrameGlobalPath(
+    route, VehiclePose2D{0.0, 0.2, -c_PI / 2.0}, 0.5);
+
+  ASSERT_TRUE(result.valid);
+  ASSERT_GE(result.path.size(), 3U);
+  EXPECT_EQ(result.route_segment_index, 3U);
+  EXPECT_NEAR(result.path.front().x, 0.0, 1.0e-12);
+  EXPECT_NEAR(result.path.back().x, 0.2, 1.0e-12);
+  EXPECT_NEAR(result.path.back().y, 0.3, 1.0e-12);
 }
