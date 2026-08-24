@@ -15,7 +15,9 @@
 #   TAG                 세션 폴더명에 덧붙일 짧은 태그 (예: brightness_1.0)
 #   EXTRA_TOPICS        추가로 녹화할 토픽 (공백 구분). 인지 노드 출력까지 같이 담을 때 쓴다.
 #                       예: EXTRA_TOPICS="/amet/perception/state /amet_detector/debug/compressed"
-#   SKIP_LOCK_CHECK=1   카메라 자세 확인 건너뛰기 (권장하지 않음)
+#   SKIP_LOCK_CHECK=1      카메라 자세 확인 건너뛰기 (권장하지 않음)
+#   SKIP_DETECTOR_CHECK=1  검출기 출력이 녹화 목록에 없어도 진행
+#   SKIP_LIGHT_CHECK=1     신호등 정답·카메라 불일치를 무시하고 진행
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -97,6 +99,44 @@ if [[ "${SKIP_LOCK_CHECK:-0}" != "1" ]]; then
   (ros2 topic echo --field 의 출력 형식이 배포판마다 달라 파싱을 맞춰야 할 수 있습니다).
   임시로 넘어가려면 SKIP_LOCK_CHECK=1."
   fi
+fi
+
+# 검출기가 떠 있는데 그 출력이 녹화 목록에 없으면 막는다. 2026-08-24 에 EXTRA_TOPICS 를
+# export 한 셸이 아닌 곳에서 실행해 세션 3개를 검출기 토픽 없이 녹화했다 — 주행은
+# 정상이었는데 validate_sim.py 가 쓸 수 없어 전부 버렸다. 사람이 알아채기 어려운 실수다.
+if [[ "${SKIP_DETECTOR_CHECK:-0}" != "1" ]] && grep -qx "/amet/perception/state" <<<"$TOPIC_LIST"; then
+  in_list=0
+  for t in "${TOPICS[@]}"; do [[ "$t" == "/amet/perception/state" ]] && in_list=1; done
+  if (( ! in_list )); then
+    die "검출기가 떠 있는데 그 출력이 녹화 목록에 없다.
+  EXTRA_TOPICS 를 녹화 명령과 같은 줄에 주세요 (export 는 셸을 옮기면 날아갑니다).
+  검출기 출력 없이 원본만 모을 것이면 SKIP_DETECTOR_CHECK=1."
+  fi
+fi
+
+# 신호등 정답과 카메라가 본 색이 어긋난 채 녹화되는 것을 막는다.
+# 시뮬은 색 변경을 '램프색이 구워진 모델 remove+create' 로 하는데, gz **센서** 렌더 씬이
+# 그 교체를 반영하지 못한다 — 웹 뷰어는 바뀌는데 /camera/image_raw 는 안 바뀐다
+# (2026-08-24 실측: 점등 GREEN 550px 고정, API 는 red/green/red). 상태는 먼저 커밋되고
+# 롤백되지 않으므로(sim_api.py _set_light_target / _finish_yellow) 정답 쪽이 틀린 값이 된다.
+# 검출기가 확신을 갖고 다른 색을 볼 때만 막는다 — 멀어서 UNKNOWN 인 것은 정상이다.
+if [[ "${SKIP_LIGHT_CHECK:-0}" != "1" ]] && grep -qx "/amet_detector/traffic_diag" <<<"$TOPIC_LIST"; then
+  echo "신호등 정답·카메라 대조 중..."
+  DIAG="$(timeout 10 ros2 topic echo /amet_detector/traffic_diag --once --full-length 2>/dev/null || true)"
+  TRUTH="$(timeout 10 ros2 topic echo /sim_truth_publisher/traffic_lights --once --full-length 2>/dev/null || true)"
+  VERDICT="$(python3 "$(dirname "${BASH_SOURCE[0]}")/light_consistency.py" "$DIAG" "$TRUTH" 2>/dev/null || echo "skip 대조 스크립트 실행 실패")"
+  case "$VERDICT" in
+    ok*)   echo "  ${VERDICT#ok }" ;;
+    skip*) echo "  건너뜀 — ${VERDICT#skip }" ;;
+    *)     die "신호등 정답이 카메라와 다르다: ${VERDICT#fail }
+  시뮬 쪽 문제다. 정답 쪽이 틀린 값이므로 이대로 녹화하면 거짓 GO 판정이 오탐한다.
+  카메라가 보고 있는 색을 POST 해서 정답을 맞춘 뒤 녹화하세요:
+    curl -X POST -H 'Content-Type: application/json' -d '{\"state\":\"green\"}' \\
+      http://localhost/sim/api/traffic_lights/light1
+  배경과 대응은 docs/perception-s2-runbook.md §10.
+  콘·도로 장면만 녹화할 것이면 SKIP_LIGHT_CHECK=1."
+      ;;
+  esac
 fi
 
 mkdir -p "$SESSION"

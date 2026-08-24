@@ -840,3 +840,111 @@ ROAD_G_HIGH   seed 도달   면적    변동
 가져오지 않은 이유는 두 가지다 — 그쪽 트랙 의미(fork·dash·lane)가 우리와 다르고,
 **VNC·SSH 에서 트랙바는 느리고 기록이 안 남는다.** 표로 내면 그대로 커밋해서 근거가 된다.
 신호등 HSV 를 그렇게 잡았고 한 번에 답이 나왔다(학습 runbook §21).
+
+## 10. 신호등 색이 카메라에 반영되지 않는다 (2026-08-24, 시뮬 쪽 문제)
+
+**`POST /sim/api/traffic_lights/<name>` 이 `/camera/image_raw` 에 반영되지 않는 경우가 있다.**
+웹 뷰어에서는 색이 바뀌는데 ROS 카메라 이미지는 그대로다. 뷰어를 근거로 삼으면 안 된다.
+
+실측 (차량 출발선 정지, 원본 프레임의 램프 영역 픽셀을 직접 셈):
+
+| POST | `/sim/api/traffic_lights` | 카메라 점등 픽셀 |
+|---|---|---|
+| red | red | GREEN 550 px |
+| green | green | GREEN 550 px |
+| red | red | GREEN 550 px |
+
+같은 세 프레임에서 `traffic_diag` 도 `G=1.00` 고정이었다. 18 초 녹화에서 정답은
+red→green→yellow 로 바뀌는데 이미지는 한 번도 변하지 않았다.
+
+### 왜 정답이 틀린 값이 되나
+
+시뮬은 색 변경을 **램프색이 구워진 SDF 변형 모델을 remove + create** 하는 방식으로 한다
+(`sim_api.py:_apply_light_state`). 문제는 상태를 먼저 커밋한다는 것이다.
+
+```python
+_lights[name] = sig                          # 상태를 먼저 커밋
+if not _apply_light_state(world, name, sig): # 재스폰
+    return False, sig, "state change failed" # 롤백하지 않는다
+```
+
+`green→red`(노랑 경유) 경로는 반환값조차 확인하지 않는다.
+
+```python
+_lights[name] = sig
+_apply_light_state(world, name, sig)          # 반환값 무시
+logging.info("light %s: yellow -> %s", ...)   # 실패해도 성공처럼 기록
+```
+
+그래서 gz **센서** 렌더 씬이 교체를 반영하지 못하면 **API·정답만 새 색이 되고 이미지는 옛
+색으로 남는다.** `sim_truth_publisher` 가 그 API 를 재발행하므로 **bag 의 정답이 틀린다** —
+검출기는 맞게 봤는데 `validate_sim.py` 가 거짓 GO 로 판정한다. 조도 슬라이더가 gz 센서
+렌더에 닿지 않는 것과 같은 계열이다(CLAUDE.md "카메라").
+
+`/sim/api/reset` 은 주석에 *"Light STATES are preserved"* 라고 못 박혀 있어 **멈춘 램프를
+되돌리지 못한다.** 시뮬은 대회 제공물이라 우리가 고칠 수 없다(임의 변경은 실격).
+
+### 대응
+
+**녹화 전에 카메라를 근거로 정답을 맞춘다.** `record_session.sh` 가 자동으로 대조한다
+(`light_consistency.py`) — 어긋나면 녹화를 거부하고, 신호등이 멀어 검출기가 색을 확신하지
+못할 때는 건너뛴다(콘 장면을 막지 않는다).
+
+```
+신호등 정답·카메라 대조 중...
+  카메라 GREEN = 정답 GREEN
+```
+
+어긋났을 때는 **카메라가 보고 있는 색을 POST** 해서 정답을 이미지에 맞춘다. 색을 바꾸는 게
+아니라 **정답을 고치는 것**이고, 이러면 bag 이 내부적으로 정합한다.
+
+```bash
+curl -X POST -H 'Content-Type: application/json' -d '{"state":"green"}' \
+  http://localhost/sim/api/traffic_lights/light1
+```
+
+색 **전환**이 필요한 장면(거짓 GO·출발 래치 검증)은 이 상태에서 시뮬로 만들 수 없다.
+대신 **08-23 세션을 새 모델로 재생**한다 — 같은 입력이라 v12 와 직접 비교되고, 시뮬의
+렌더 문제를 통째로 우회한다(§6.5의 격리 도메인 재생).
+
+```bash
+ROS_DOMAIN_ID=42 ros2 launch amet_bringup detector.launch.py profile:=sim \
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
+ROS_DOMAIN_ID=42 ros2 bag play data/sessions/20260823_204456_detector_v12_red2green/bag \
+  --clock </dev/null
+```
+
+### 검출기 출력이 빠진 채 녹화되는 것도 막는다
+
+같은 날 `EXTRA_TOPICS` 를 export 한 셸이 아닌 곳에서 실행해 **세션 3개를 검출기 토픽 없이**
+녹화했다(주행은 정상, 13 토픽). `validate_sim.py` 가 쓸 수 없어 전부 버렸다. 이제
+검출기가 떠 있는데 그 출력이 녹화 목록에 없으면 거부한다.
+
+```
+ERROR: 검출기가 떠 있는데 그 출력이 녹화 목록에 없다.
+  EXTRA_TOPICS 를 녹화 명령과 같은 줄에 주세요 (export 는 셸을 옮기면 날아갑니다).
+```
+
+넘기려면 `SKIP_DETECTOR_CHECK=1` / `SKIP_LIGHT_CHECK=1`.
+
+### 자율주행 상태로 녹화하기
+
+손주행과 자율주행은 궤적 분포가 다르다(자율은 라인이 일정하고 코너 진입이 반복적). 둘 다
+모은다. 자율 스택은 세 노드가 필요하고 **차로 인지(`bev.py`)가 멈추면 차가 서기만 한다** —
+`planning_lane` 이 0 Hz 면 그걸 먼저 확인한다(2026-08-24 에 CPU 0.0% 로 멈춰 있었다).
+
+```bash
+ros2 run amet_lidar_perception lidar_obstacle_node --ros-args \
+  --params-file install/amet_bringup/share/amet_bringup/config/sim/system.yaml
+python3 src/amet_perception/amet_perception/opencv/bev.py     # /amet/perception/planning_lane
+ros2 run amet_planning_control control_node --ros-args \
+  --params-file install/amet_bringup/share/amet_bringup/config/sim/system.yaml \
+  -p minimum_confidence:=0.0 -p input_timeout_sec:=1.5 -p enable_motion:=true
+```
+
+제어 노드를 죽이면 **잔여 명령으로 차가 천천히 계속 돈다**(90 초에 26°). 정지시키려면
+`/cmd_vel` 에 0 을 몇 번 쏘고 나서 텔레포트한다 — 안 그러면 텔레포트가 곧 흐트러진다.
+
+```bash
+ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist '{linear: {x: 0.0}, angular: {z: 0.0}}'
+```

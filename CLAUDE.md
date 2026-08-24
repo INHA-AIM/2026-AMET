@@ -115,6 +115,15 @@ lamp_r 0.02784` 로 들어온다). 시뮬 카메라에는 렌즈 왜곡도 설�
 핀홀이라 화면 중앙 근처는 0.3 px 수준이지만 가장자리에서는 커진다. 둘 다 **S4 오버레이로
 화면 중앙/가장자리를 나눠 재측정한 뒤** 필요하면 모델링한다.
 
+**신호등 색 변경이 카메라에 반영되지 않을 수 있다** (2026-08-24 확인). 시뮬은 색 변경을
+'램프색이 구워진 모델 remove+create' 로 하는데 gz **센서** 렌더 씬이 그 교체를 놓친다 —
+웹 뷰어는 바뀌는데 `/camera/image_raw` 는 그대로다(실측: 점등 GREEN 550 px 고정, API 는
+red/green/red). API 는 상태를 **먼저 커밋하고 롤백하지 않으므로**(`sim_api.py`
+`_set_light_target` / `_finish_yellow`) 이때 **틀리는 쪽은 정답이다.** `/sim/api/reset` 은
+"Light STATES are preserved" 라 못 고친다. **뷰어를 근거로 삼지 말 것** — 녹화 전에
+`record_session.sh` 가 카메라와 대조한다. 색 전환 장면은 08-23 세션 재생으로 검증한다
+(s2-runbook §10).
+
 **신호등 색(적/녹)은 `/sim/api/objects` 에 없다.** `/sim/api/traffic_lights` 의 `state` 에만
 있고, 그래서 `sim_truth_publisher` 가 `~/traffic_lights` 로 재발행하며 녹화 필수 토픽이다.
 빨간불 출발이 10초 패널티이므로 색 없는 수집은 쓸 수 없다.
