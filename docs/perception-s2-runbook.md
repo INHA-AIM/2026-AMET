@@ -1159,3 +1159,58 @@ python3 tools/perception/test_validate_sim.py     # pytest 없이도 돈다
 > `src/` 안만 본다. 파일이 9 개 있는데 자동으로 검사되는 것은 하나도 없다.
 > 대회 뒤에 `check.sh` 에 pytest 단계를 넣는 것이 맞다 — 지금 넣으면 실패 하나에
 > 팀 전원의 push 가 막힌다(08-23 에 두 번 그랬다).
+
+---
+
+## 13. 콘 출력을 각폭 기반으로 (2026-08-25, 컨테이너 실증)
+
+### 13.1 왜 지면 가정이 이 차에서 특히 나쁜가
+
+카메라가 **0.138 m** 로 아주 낮다. 그래서 지면이 화면에서 빠르게 압축된다:
+
+    2.24 m 앞 지면점의 행 = 139 px,  지평선 = 126 px  ->  **차이 13 px**
+
+검출 박스 아랫변이 알려진 대로 ~7 px 높으면 그것만으로 거리가 2.2 m -> 5.2 m 가 된다.
+실제로 `cones_scattered` 한 프레임에서 그렇게 나왔다 (정답 2.236 m):
+
+| | 값 | 오차 |
+|---|---|---|
+| 각폭 기반 | **1.959 m** | −0.28 m |
+| 지면 가정 | 5.151 m | **+2.92 m** |
+
+지면 가정이 원리적으로 틀린 게 아니라 **몇 px 오차에 과민**한 것이다. 정답 박스를
+같은 식에 넣으면 2.267 m 로 잘 나온다. 각폭은 그 민감도가 없다.
+
+### 13.2 컨테이너에서 실증한 것 (2026-08-25)
+
+```bash
+docker run --rm --cpus=6 -v "$PWD:/workspace" -w /workspace amet-ml:latest bash -lc '
+  source /opt/ros/jazzy/setup.bash && source install/setup.bash
+  export OMP_WAIT_POLICY=passive
+  ros2 run amet_perception detector_node --ros-args --params-file config/sim/detector.yaml \
+    -p model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model \
+    -p publish_obstacles:=true -p ncnn_threads:=2 &
+  ros2 bag play data/sessions/<세션>/bag --clock --rate 0.25 --topics /camera/image_raw/compressed'
+```
+
+세 출력을 같은 stamp 로 교차 검증해 **불일치 0** 이었다:
+
+* `angular_span_rad` 에서 거리를 다시 계산하면 `range_m` 과 일치한다
+* 정렬이 `px_height` 내림차순이다
+* `PerceptionState` 의 콘 값이 목록 첫 항목과 같다
+* `obstacles` 의 (x, y) 가 `range*cos/sin(bearing) + 0.1076` 과 일치한다
+
+> **ultralytics·ncnn 은 두 이미지 어디에도 없다** (`requirements-ml.txt` 가 의도적으로
+> 뺐다). 검증할 때는 학습 PC 의 venv 를 `-v .venv-train:/venv` 로 붙이고
+> `PYTHONPATH` 에 넣었다. **빌드할 때는 빼야 한다** — venv 의 setuptools 가
+> colcon 의 python 빌드를 깨뜨린다(`option --uninstall not recognized`).
+
+지연은 처음에 1187 ms 였는데 `ncnn_threads:=2` 와 `OMP_WAIT_POLICY=passive` 로
+**23 ms** 가 됐다. §8 에서 이미 아는 스레드 과다 문제이고, `ros2 run` 으로 직접
+띄우면 launch 파일의 환경변수 설정이 빠진다는 것을 노드가 경고로 알려 준다.
+
+### 13.3 남은 것
+
+`detector.launch.py` 에 `publish_obstacles` 인자가 없다. 파라미터 파일로는 들어가지만
+런치 인자로 덮어쓰려면 선언이 필요하다 — 실차에서 LiDAR 와 A/B 를 돌릴 때 편하다.
+

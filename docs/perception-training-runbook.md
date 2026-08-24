@@ -205,7 +205,7 @@ lut_val = np.clip(x * (r[2] + 1), 0, 255)                 # V 채널 = x * (1 + 
 ### 1.3 권장 설정
 
 ```bash
-yolo detect train model=yolo26n.pt data=amet.yaml imgsz=320 epochs=100 \
+yolo detect train model=../models/pretrained/yolo26n.pt data=amet.yaml imgsz=320 epochs=100 \
      hsv_v=0.8 hsv_s=0.7 hsv_h=0.03
 ```
 
@@ -1193,7 +1193,7 @@ offset_right_001344     v8 신호등 -38.5, 콘 -19.2/-10.7
 ## 19. 첫 정식 학습 결과 — cones_v9 (2026-08-23)
 
 ```bash
-yolo detect train model=yolo26n.pt data=data/training/cones_v9/amet.yaml \
+yolo detect train model=../models/pretrained/yolo26n.pt data=data/training/cones_v9/amet.yaml \
   imgsz=320 epochs=100 batch=64 hsv_v=0.8 hsv_h=0.03
 ```
 

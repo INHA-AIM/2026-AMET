@@ -282,7 +282,7 @@ python3 tools/perception/dataset/color_transfer.py apply \
     --jitter 0.25
 
 # ④ 학습 — 설정은 v15 와 같게 둔다. 바꾸는 것은 데이터 하나뿐이어야 한다
-yolo detect train model=yolo26n.pt data=data/training/cones_v16_real/amet.yaml \
+yolo detect train model=../models/pretrained/yolo26n.pt data=data/training/cones_v16_real/amet.yaml \
     imgsz=320 epochs=100 batch=64 name=v16_real
 ```
 

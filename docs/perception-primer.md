@@ -109,13 +109,13 @@ Ultralytics 가 자동으로 받는다. 이름만 적으면 없을 때 알아서
 
 ```python
 from ultralytics import YOLO
-model = YOLO("yolo26n.pt")   # 파일이 없으면 자동 다운로드
+model = YOLO("../models/pretrained/yolo26n.pt")   # 워크스페이스의 사전학습 cache
 ```
 
 명령줄로도 된다.
 
 ```bash
-yolo predict model=yolo26n.pt source=아무_이미지.jpg
+yolo predict model=../models/pretrained/yolo26n.pt source=아무_이미지.jpg
 ```
 
 출처는 `https://github.com/ultralytics/assets/releases/download/...` 이다.
@@ -245,7 +245,7 @@ segfault 버그가 있어서 고정했다고 적혀 있다. 임의로 올리지 
 
 ```bash
 pip install ultralytics
-yolo export model=yolo26n.pt format=ncnn imgsz=320
+yolo export model=../models/pretrained/yolo26n.pt format=ncnn imgsz=320
 ```
 
 확인할 것:
@@ -283,7 +283,7 @@ curl -X POST http://localhost/sim/api/pose -d '{"name":"cone1","x":..,"y":..}'
 않는다.** 도로를 CV 로 하든 학습으로 하든, 콘과 신호등은 검출 모델이 담당한다.
 
 ```bash
-yolo detect train model=yolo26n.pt data=우리_데이터.yaml imgsz=320 epochs=100
+yolo detect train model=../models/pretrained/yolo26n.pt data=우리_데이터.yaml imgsz=320 epochs=100
 ```
 
 RTX 4060 Ti 에서 2000 장이면 20분 정도다.

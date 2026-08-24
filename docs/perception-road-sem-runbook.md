@@ -2,9 +2,19 @@
 
 ## 현재 상태 (2026-08-24)
 
-코드와 독립 shadow launch까지 구현됐지만 **학습·채택된 road 모델은 아직 없다**. 따라서 공통
-`amet.launch.py`와 기존 `/amet/perception/planning_lane` 발행자는 바뀌지 않았다. 모델 파일을
-임의로 넣거나 semantic 노드를 활성 topic으로 띄우지 않는다.
+코드와 독립 shadow launch, 자동 라벨, binary 학습과 NCNN export까지 완료했다. 현재 후보는
+워크스페이스의 `../runs/semantic/road_binary_v2/`에 있다. 다만 채택 평가 gate가 아직 전부
+통과하지 않았으므로 **등록·배포된 road 모델은 없다**. 따라서 공통 `amet.launch.py`와 기존
+`/amet/perception/planning_lane` 발행자는 바뀌지 않았다. 모델 파일을 임의로 넣거나 semantic
+노드를 활성 topic으로 띄우지 않는다.
+
+재생성 가능한 실행 산출물은 팀 레포 밖의 워크스페이스 `runs/`에 둔다.
+
+```text
+../runs/semantic/
+├── road_binary_v2/        # 100 epoch 후보, PT/NCNN와 평가 결과
+└── road_binary_v2_smoke/  # 1 epoch 학습 파이프라인 확인용
+```
 
 초기 구조는 다음으로 고정한다.
 
@@ -91,7 +101,7 @@ marking만 틀렸고 road가 맞으면 binary 학습은 진행할 수 있다. ma
 
 ```bash
 python3 tools/perception/dataset/build_road_sem_dataset.py \
-  --name road_binary_v1 --schema binary
+  --name road_binary_v2 --schema binary
 git add data/manifest.yaml
 git commit -m "data: road binary 학습셋 등록"
 ```
@@ -104,17 +114,26 @@ git commit -m "data: road binary 학습셋 등록"
 - 모든 0.3~1.0 m road 픽셀이 crop 아래면 y=72를 자르고 320×192 rect 입력을 쓴다.
 - crop 위반이 한 장이라도 있으면 자동으로 full-frame 320×256로 바뀐다.
 
-생성물은 `data/training/road_binary_v1/`에 있고 Git에 넣지 않는다. `build_manifest.yaml`의
+생성물은 `data/training/road_binary_v2/`에 있고 Git에 넣지 않는다. `build_manifest.yaml`의
 `crop_top_px`와 `network_input_hw`는 학습·export·runtime 설정의 정본이다.
 `masks/`는 loss용 0/1/255이고, `evaluation_masks/`는 콘 bbox 아래 원래 road를 보존한
 주행 metric 전용 0/1 정답이다.
+
+v3 다양성 대조군은 같은 holdout을 유지하면서 pose bin마다 시간·세션 순서상 고르게 최대
+3장을 남긴다. v2의 최대 1장보다 조도·시간 변화가 더 많이 보존된다. 현재 생성 결과는
+train 4,150장, val 1,739장이며 아직 학습하지 않았다.
+
+```bash
+python3 tools/perception/dataset/build_road_sem_dataset.py \
+  --name road_binary_v3 --schema binary --max-per-bin 3
+```
 
 학습셋에서 train/val 표본을 한 폴더에서 직접 검수하려면 다음을 실행한다. 녹색은 road,
 흰 선은 mask 경계, 자홍색은 ignore다.
 
 ```bash
 python3 tools/perception/dataset/visualize_road_sem_dataset.py \
-  --data data/training/road_binary_v1/amet_road_binary.yaml
+  --data data/training/road_binary_v2/amet_road_binary.yaml
 ```
 
 특정 hard frame을 표본 50장에 더해 항상 렌더링하려면 `--include-stems stem1 stem2 ...`를
@@ -124,12 +143,15 @@ python3 tools/perception/dataset/visualize_road_sem_dataset.py \
 ## 4. 학습과 NCNN export
 
 인터넷 가능한 GPU PC에 팀이 사용하는 YOLO26 semantic 지원 Ultralytics와
-`yolo26n-sem.pt`, NCNN export용 `pnnx`를 먼저 준비한다.
+워크스페이스 `../models/pretrained/yolo26n-sem.pt`, NCNN export용 `pnnx`를 먼저 준비한다.
+이 파일은 우리 road 결과가 아니라 학습 시작점인 semantic 사전학습 가중치다.
 
 ```bash
 python3 tools/perception/dataset/train_road_sem.py \
-  --data data/training/road_binary_v1/amet_road_binary.yaml \
-  --model yolo26n-sem.pt --epochs 100 --batch 32 --device 0 --export-ncnn
+  --data data/training/road_binary_v2/amet_road_binary.yaml \
+  --model ../models/pretrained/yolo26n-sem.pt \
+  --project ../runs/semantic --name road_binary_v2 \
+  --epochs 100 --batch 32 --device 0 --export-ncnn
 ```
 
 도구가 고정하는 주요 값은 `rect=True`, `imgsz=320`, seed 9, mosaic/mixup/copy-paste 0,
@@ -143,15 +165,15 @@ PyTorch를 평가하면서 기존 CV road와 같은 val 프레임에서 비교�
 
 ```bash
 python3 tools/perception/dataset/evaluate_road_sem.py \
-  --model runs/semantic/road_binary_v1/weights/best.pt \
-  --data data/training/road_binary_v1/amet_road_binary.yaml \
-  --output /tmp/road_sem_pt.json
+  --model ../runs/semantic/road_binary_v2/weights/best.pt \
+  --data data/training/road_binary_v2/amet_road_binary.yaml \
+  --output ../runs/semantic/road_binary_v2/evaluation_pt.json
 
 python3 tools/perception/dataset/evaluate_road_sem.py \
-  --model runs/semantic/road_binary_v1/weights/best_ncnn_model \
-  --reference-model runs/semantic/road_binary_v1/weights/best.pt \
-  --data data/training/road_binary_v1/amet_road_binary.yaml \
-  --output /tmp/road_sem_ncnn.json
+  --model ../runs/semantic/road_binary_v2/weights/best_ncnn_model \
+  --reference-model ../runs/semantic/road_binary_v2/weights/best.pt \
+  --data data/training/road_binary_v2/amet_road_binary.yaml \
+  --output ../runs/semantic/road_binary_v2/evaluation_ncnn.json
 ```
 
 `gates`가 전부 true여야 한다.
@@ -166,10 +188,10 @@ python3 tools/perception/dataset/evaluate_road_sem.py \
 
 ```bash
 python3 tools/perception/dataset/register_road_sem_model.py \
-  --evaluation /tmp/road_sem_ncnn.json \
-  --best runs/semantic/road_binary_v1/weights/best.pt \
-  --ncnn runs/semantic/road_binary_v1/weights/best_ncnn_model \
-  --version v1_binary
+  --evaluation ../runs/semantic/road_binary_v2/evaluation_ncnn.json \
+  --best ../runs/semantic/road_binary_v2/weights/best.pt \
+  --ncnn ../runs/semantic/road_binary_v2/weights/best_ncnn_model \
+  --version v2_binary
 ```
 
 ## 6. shadow runtime
@@ -183,8 +205,11 @@ colcon build --symlink-install --packages-up-to amet_perception amet_bringup
 source install/setup.bash
 
 ros2 launch amet_bringup road_sem.launch.py profile:=sim \
-  model_path:="$PWD/models/road_segmentation/v1_binary/best_ncnn_model"
+  model_path:="$PWD/../runs/semantic/road_binary_v2/weights/best_ncnn_model"
 ```
+
+shadow 검증과 모든 gate 통과 후 등록한 모델 경로는
+`models/road_segmentation/v2_binary/best_ncnn_model`이다.
 
 관찰할 topic:
 
@@ -211,7 +236,7 @@ Sem이 비었거나 차량 하단과 연결되지 않거나 x=0.2~0.6 m의 road 
 ```bash
 python3 tools/perception/dataset/pseudo_label_real_road.py \
   data/captures/frames/<실차세션> \
-  --model models/road_segmentation/v1_binary/best_ncnn_model \
+  --model models/road_segmentation/v2_binary/best_ncnn_model \
   --output data/sessions/<실차세션>/dataset
 ```
 
@@ -231,14 +256,15 @@ Roboflow는 private workspace가 있을 때 mask 수정 UI로만 써도 된다. 
 
 ```bash
 python3 tools/perception/dataset/build_road_sim2real_dataset.py \
-  --sim-data data/training/road_binary_v1/amet_road_binary.yaml \
+  --sim-data data/training/road_binary_v2/amet_road_binary.yaml \
   --real-layers data/sessions/<실차세션>/dataset/road_layers \
   --name road_binary_sim2real_v1 --real-fraction 0.40
 
 python3 tools/perception/dataset/train_road_sem.py \
   --data data/training/road_binary_sim2real_v1/amet_road_binary_sim2real.yaml \
-  --model models/road_segmentation/v1_binary/weights/best.pt \
-  --name road_binary_sim2real_v1 --epochs 30 --lr0 0.001 --device 0 --export-ncnn
+  --model models/road_segmentation/v2_binary/weights/best.pt \
+  --project ../runs/semantic --name road_binary_sim2real_v1 \
+  --epochs 30 --lr0 0.001 --device 0 --export-ncnn
 ```
 
 주 YAML의 val은 real gold다. 별도 `amet_road_binary_sim_holdout.yaml`로 시뮬 holdout도 평가한다.
