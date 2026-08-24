@@ -57,8 +57,18 @@ def select_rows(
     holdout_session: str,
     stationary_session: str,
     stationary_limit: int,
+    max_per_bin: int = 1,
 ) -> tuple[list[dict], list[dict]]:
-    """Session holdout plus train-only pose diversity de-duplication."""
+    """Session holdout plus train-only pose diversity sampling.
+
+    Rows within one pose bin are ordered by session and time, then sampled at
+    evenly spaced indices.  ``max_per_bin=1`` exactly preserves the original
+    v2 first-frame de-duplication; larger values retain lighting/session and
+    temporal variation without letting long adjacent sequences dominate.
+    """
+
+    if max_per_bin < 1:
+        raise ValueError("max_per_bin must be at least 1")
 
     validation = [row for row in rows if row["session"] == holdout_session]
     candidates = [row for row in rows if row["session"] != holdout_session]
@@ -74,20 +84,38 @@ def select_rows(
             if row["session"] != stationary_session or row["stem"] in keep_stems
         ]
 
-    selected: dict[tuple[int, int, int], dict] = {}
+    grouped: dict[tuple[int, int, int], list[dict]] = {}
     for row in sorted(candidates, key=lambda item: (item["session"], item["frame_index"])):
-        selected.setdefault(diversity_key(row), row)
-    training = sorted(selected.values(), key=lambda item: (item["session"], item["frame_index"]))
+        grouped.setdefault(diversity_key(row), []).append(row)
+
+    training = []
+    for group in grouped.values():
+        if len(group) <= max_per_bin:
+            training.extend(group)
+            continue
+        indices = np.linspace(0, len(group) - 1, max_per_bin, dtype=int)
+        training.extend(group[int(index)] for index in indices)
+    training.sort(key=lambda item: (item["session"], item["frame_index"]))
     validation = sorted(validation, key=lambda item: item["frame_index"])
     return training, validation
 
 
 def find_image(source: Path, stem: str) -> Path:
-    images_dir = source.parent / "images"
-    matches = list(images_dir.glob(f"{stem}.*"))
-    if len(matches) != 1:
-        raise FileNotFoundError(f"expected one source image for {stem}, found {len(matches)}")
-    return matches[0]
+    """Prefer the road generator's own images; they are guaranteed to pair.
+
+    ``dataset/images/`` is shared with the detector labels, which number frames
+    from a different accepted-frame count, so a stem there can be a different
+    moment entirely.  Older sessions have no ``road_layers/images/`` and still
+    fall back to it.
+    """
+
+    for images_dir in (source / "images", source.parent / "images"):
+        matches = list(images_dir.glob(f"{stem}.*"))
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise FileNotFoundError(f"ambiguous source image for {stem} in {images_dir}")
+    raise FileNotFoundError(f"no source image for {stem}")
 
 
 def load_layers(source: Path, stem: str) -> dict[str, np.ndarray]:
@@ -167,7 +195,11 @@ def build(args) -> dict:
             rows.append(row)
 
     training, validation = select_rows(
-        rows, args.holdout_session, args.stationary_session, args.stationary_limit
+        rows,
+        args.holdout_session,
+        args.stationary_session,
+        args.stationary_limit,
+        args.max_per_bin,
     )
     crop_unsafe = any(int(row.get("crop_violation_pixels", 0)) > 0 for row in training + validation)
     crop_top = 0 if crop_unsafe else args.crop_top
@@ -218,6 +250,7 @@ def build(args) -> dict:
         "holdout_session": args.holdout_session,
         "stationary_session": args.stationary_session,
         "stationary_limit": args.stationary_limit,
+        "max_per_diversity_bin": args.max_per_bin,
         "frames": {"train": len(training), "val": len(validation)},
         "sessions": {
             split: sorted({row["session"] for row in split_rows})
@@ -256,6 +289,12 @@ def main() -> None:
     parser.add_argument("--holdout-session", default=DEFAULT_HOLDOUT)
     parser.add_argument("--stationary-session", default=DEFAULT_STATIONARY)
     parser.add_argument("--stationary-limit", type=int, default=50)
+    parser.add_argument(
+        "--max-per-bin",
+        type=int,
+        default=1,
+        help="maximum frames retained per 0.1m/0.05m/5deg pose bin",
+    )
     parser.add_argument("--crop-top", type=int, default=72)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--no-manifest", action="store_true", help="validation run: do not edit data/manifest.yaml")

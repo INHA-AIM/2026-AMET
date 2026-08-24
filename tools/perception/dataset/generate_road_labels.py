@@ -36,11 +36,15 @@ import label_refine  # noqa: E402
 from road_label_geometry import (  # noqa: E402
     BOUNDARY_BAND_HALF_WIDTH_M,
     BOUNDARY_SNAP_MAX_PX,
+    ASPHALT_EDGE_GROWTH_MAX_PX,
+    ASPHALT_ROAD_CONTACT_GAP_PX,
     CENTER_BAND_HALF_WIDTH_M,
+    DISTANT_COLOR_PRUNE_MAX_ROW,
     LOCAL_ROUTE_AHEAD_M,
     LOCAL_ROUTE_BEHIND_M,
     LOCAL_ROUTE_TRUST_AHEAD_M,
     RouteGeometry,
+    ROAD_EFFECTIVE_PITCH_DOWN_DEG,
     ROAD_PROJECTION_ROW_OFFSET_PX,
     boundary_row_steps,
     build_source_layers,
@@ -61,6 +65,29 @@ LAYER_NAMES = (
     "outer_boundary_white",
     "ignore",
 )
+
+# Frames that exposed projection/association regressions during manual review.
+# Always include them in source-layer overlays when their session is rebuilt.
+REGRESSION_OVERLAY_STEMS = {
+    "20260821_123251_brightness_0.2_000090",
+    "20260821_123251_brightness_0.2_000195",
+    "20260821_123251_brightness_0.2_000255",
+    "20260821_123251_brightness_0.2_000266",
+    "20260821_123251_brightness_0.2_000381",
+    "20260821_123251_brightness_0.2_000794",
+    "20260821_123251_brightness_0.2_000807",
+    "20260821_123430_brightness_0.6_000134",
+    "20260821_123828_brightness_1.5_000453",
+    "20260821_124002_brightness_2.0_000403",
+    "20260821_124002_brightness_2.0_000507",
+    "20260821_124002_brightness_2.0_000550",
+    "20260822_193459_start_line_light_000401",
+    "20260822_193918_offset_left_000403",
+    "20260822_193918_offset_left_000648",
+    "20260822_193918_offset_left_001032",
+    "20260822_193918_offset_left_001303",
+    "20260822_193918_offset_left_001561",
+}
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -166,12 +193,14 @@ def draw_overlay(frame: np.ndarray, layers: dict[str, np.ndarray]) -> np.ndarray
 
 
 def choose_overlay_stems(metadata: list[dict], limit: int) -> set[str]:
+    available = {row["stem"] for row in metadata}
+    regression = REGRESSION_OVERLAY_STEMS & available
     if limit <= 0 or len(metadata) <= limit:
-        return {row["stem"] for row in metadata}
+        return available
     # Sort by route progress first so straight/corner/lap regions are represented.
     ordered = sorted(metadata, key=lambda row: (row["route_progress_m"], row["frame_index"]))
     indices = np.linspace(0, len(ordered) - 1, limit, dtype=int)
-    return {ordered[int(index)]["stem"] for index in indices}
+    return {ordered[int(index)]["stem"] for index in indices} | regression
 
 
 def write_schema(
@@ -184,7 +213,7 @@ def write_schema(
     stats: dict,
 ) -> None:
     schema = {
-        "schema_version": 2,
+        "schema_version": 5,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "git_commit": dataset_manifest.get_git_commit(),
         "world_id": world_payload.get("world_id"),
@@ -194,24 +223,35 @@ def write_schema(
         "image_width": int(camera_shape[1]),
         "image_height": int(camera_shape[0]),
         "layers": {
-            "road_full": "ego-local drivable asphalt including the yellow centre dash on it; the white edge line is NOT merged in",
+            "road_full": "ego-local drivable surface including yellow centre paint and the complete white outer boundary line",
             "center_marking_yellow": "visible yellow center paint; overlaps road_full",
-            "outer_boundary_white": "visible left/right outer white paint, just outside road_full",
+            "outer_boundary_white": "visible route-associated left/right outer white paint; overlaps road_full",
             "ignore": "non-local visible route, projected cone/light boxes and uncertain pixels; training ID 255",
         },
         "derived": {
             "binary": "road = road_full",
-            "multiclass": "road_base = road_full - center_marking_yellow",
+            "multiclass": "road_base = road_full - center_marking_yellow - outer_boundary_white",
         },
         "geometry": {
             "center_search_half_width_m": CENTER_BAND_HALF_WIDTH_M,
             "boundary_search_half_width_m": BOUNDARY_BAND_HALF_WIDTH_M,
             "visible_boundary_snap_max_px": BOUNDARY_SNAP_MAX_PX,
+            "boundary_identity": "projected route edge; never image-half x<width/2",
+            "boundary_gap_fill": "smoothed per-edge residual over curved route projection",
+            "close_asphalt_recovery": "team BEV connected asphalt + touching yellow; only overlapping/near-contact row runs may extend road",
+            "close_asphalt_max_edge_growth_px": ASPHALT_EDGE_GROWTH_MAX_PX,
+            "close_asphalt_contact_gap_px": ASPHALT_ROAD_CONTACT_GAP_PX,
+            "distant_color_prune_max_row": DISTANT_COLOR_PRUNE_MAX_ROW,
+            "distant_color_prune": "remove grass unsupported by connected road/white; detached route becomes ignore",
             "local_route_behind_m": LOCAL_ROUTE_BEHIND_M,
             "local_route_ahead_m": LOCAL_ROUTE_AHEAD_M,
             "local_route_trust_ahead_m": LOCAL_ROUTE_TRUST_AHEAD_M,
-            "projection_pitch_down_deg": "per-frame",
-            "projection_pitch_source": "/joint_states camera_tilt_joint (pitch_down=-joint)",
+            "projection_pitch_down_deg": ROAD_EFFECTIVE_PITCH_DOWN_DEG,
+            "projection_pitch_source": "empirical road/BEV image alignment (fixed effective angle)",
+            "projection_pitch_warning": (
+                "17 deg is not the physical joint angle; the commanded/observed camera angle "
+                "remains about 15 deg. It temporarily absorbs unresolved camera-model error."
+            ),
             "commanded_pitch_down_deg": commanded_pitch_down_deg,
             "observed_pitch_down_deg": observed_pitch_down_deg,
             "lens_distortion_gain": cp.DISTORTION_GAIN,
@@ -242,7 +282,18 @@ def generate(
     visual = gl.load_visual_geometry(str(world_payload.get("world_id", "")))
 
     layer_root = output_dir / "road_layers"
-    images_dir = output_dir / "images"
+    # Road frames get their own image directory, written from the same camera
+    # message as the mask beside it.
+    #
+    # They used to share ``dataset/images/`` with the detector labels, and that
+    # silently mispaired them.  Both generators number frames by counting the
+    # frames they *accepted*, so any skip shifts every later stem -- and they do
+    # not skip the same frames.  When this run dropped 30 tilt-excursion frames
+    # from weave_slalom, every later mask landed on a detector image of a
+    # different moment, and the writer kept the existing file rather than
+    # overwriting it, so nothing complained: 5.7% of the median frame's "road"
+    # was grass, and 99.96% of it at p95.
+    images_dir = layer_root / "images"
     images_dir.mkdir(parents=True, exist_ok=True)
     for name in LAYER_NAMES:
         (layer_root / name).mkdir(parents=True, exist_ok=True)
@@ -307,21 +358,27 @@ def generate(
         frame_index += 1
         stem = f"{session_name}_{frame_index:06d}"
         image_path = images_dir / f"{stem}.{gl.guess_extension(getattr(camera_message, 'format', ''))}"
-        if not image_path.exists():
-            image_path.write_bytes(bytes(camera_message.data))
+        # Always write: the bytes must come from the same message as the mask.
+        image_path.write_bytes(bytes(camera_message.data))
+        # Keep physical pitch for settling/audit, but use the same empirical
+        # effective angle as runtime BEV. Do not combine it with a row offset.
+        projection_pitch_down_rad = math.radians(ROAD_EFFECTIVE_PITCH_DOWN_DEG)
         projected = project_route_bands(
-            route, vehicle_pose, pitch_down_rad, image_shape
+            route, vehicle_pose, projection_pitch_down_rad, image_shape
         )
         layers = build_source_layers(frame, projected)
         layers["ignore"] = cv2.bitwise_or(
-            projected["untrusted_route_ignore"],
-            object_ignore_mask(
-                objects,
-                frame,
-                vehicle_pose,
-                pitch_down_rad,
-                offsets,
-                visual,
+            layers["color_conflict_ignore"],
+            cv2.bitwise_or(
+                projected["untrusted_route_ignore"],
+                object_ignore_mask(
+                    objects,
+                    frame,
+                    vehicle_pose,
+                    projection_pitch_down_rad,
+                    offsets,
+                    visual,
+                ),
             ),
         )
         if not np.any(layers["road_full"]):
@@ -330,11 +387,11 @@ def generate(
             # from the track.  It is only a projection failure if the 0.3--1 m
             # route gate says road should have been visible.
             unexpected_empty_road += int(np.any(projected["crop_relevant_road"]))
-        # Only the centre dash has to lie inside road_full.  The white edge line
-        # is no longer merged into the road (see build_source_layers), so it is
-        # expected to sit just outside it.
+        # Both paint layers overlap road_full: the competition explicitly counts
+        # a wheel touching the white boundary as still on track.
         invariant_failed = bool(
             np.any((layers["center_marking_yellow"] > 0) & (layers["road_full"] == 0))
+            or np.any((layers["outer_boundary_white"] > 0) & (layers["road_full"] == 0))
         )
         layer_invariant_failures += int(invariant_failed)
         boundary_alignment_errors.extend(
@@ -358,7 +415,7 @@ def generate(
             "stamp_ns": int(stamp_ns),
             "vehicle_pose": [float(value) for value in vehicle_pose],
             "pitch_down_rad": float(pitch_down_rad),
-            "projection_pitch_down_rad": float(pitch_down_rad),
+            "projection_pitch_down_rad": float(projection_pitch_down_rad),
             "crop_violation_pixels": crop_violation_pixels,
             **route_frame_metrics(route, vehicle_pose),
         }
