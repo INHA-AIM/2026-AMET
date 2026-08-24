@@ -15,11 +15,11 @@
 
 | | 현재 | 근거 |
 |---|---|---|
-| **학습 세트** | `data/training/cones_v12` | §25 |
+| **학습 세트** | `data/training/cones_v15` | §29·§30 |
 | 라벨 파이프라인 | header.stamp 정합(§18) + 렌즈 왜곡(§16) + pose 보간(§17) + 패널 기하(§24) + 색 정제(§25) |
 | 신호등 거리 한계 | **2 m** (`--light-max-distance 2.0`) | §22 ②, §25 확장 불가 확인 |
 | 콘 거리 한계 | 6 m (기본값) | §12.3 |
-| **배포 모델** | `models/object_detection/v12_refined/` | §26 |
+| **배포 모델** | `models/object_detection/v15_refined/` | §30 |
 
 ### 데이터셋 계보
 
@@ -496,7 +496,7 @@ yolo export model=runs/aug_hsv/weights/best.pt format=ncnn imgsz=320
 
 배포본: `models/object_detection/v1_aug_hsv/best_ncnn_model/`
 
-> 그 시점 배포본이다. **현재는 `v12_refined`** (맨 위 표).
+> 그 시점 배포본이다. **현재는 `v15_refined`** (맨 위 표).
 > 아래 이름 규칙 함정은 지금도 유효하다.
 (checksum은 `models/manifest.yaml`).
 
@@ -1287,7 +1287,7 @@ yolo export model=runs/v9_aug/weights/best.pt format=ncnn imgsz=320
 
 ```bash
 ros2 launch amet_bringup detector.launch.py profile:=vehicle \
-  model_path:=$PWD/models/object_detection/v12_refined/best_ncnn_model
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
 ```
 
 레포를 못 쓰는 상황이면 `data/exports/amet_detector_v9_20260823.tar`(9.2 MB)를
@@ -1873,3 +1873,89 @@ road 를 학습한다면(C2/C3) 이 절이 다시 중요해진다. 세 가지가
 
 > **v12 와 mAP 를 그대로 비교하면 안 된다** — 콘 라벨 기하가 바뀌었으므로 정답이 다르다.
 > §26.2 와 같은 함정이다. 반드시 **같은 정답**으로 다시 재야 한다.
+
+---
+
+## 30. v15_refined — 현재 배포본 (2026-08-24)
+
+### 30.1 학습 결과
+
+`cones_v15` (12 세션, train 15,136 / val 626, holdout `20260821_124002_brightness_2.0`),
+yolo26n, imgsz 320, 100 ep, batch 64. best @ epoch 98.
+
+| | mAP50 | mAP50-95 | P | R |
+|---|---|---|---|---|
+| **v15_refined** | **0.9743** | **0.8881** | 0.965 | 0.951 |
+
+### 30.2 v12 와의 같은-정답 대조 — **차이를 과장한다**
+
+두 모델을 `cones_v15` val 로 채점하면:
+
+| | mAP50 | mAP50-95 | cone AP50 | light AP50 | R |
+|---|---|---|---|---|---|
+| v12_refined | 0.5655 | 0.3943 | 0.4017 | 0.7293 | 0.508 |
+| **v15_refined** | **0.9743** | **0.8900** | **0.9774** | **0.9713** | **0.959** |
+
+> ⚠️ **이 표를 "v15 가 두 배 낫다"로 읽으면 안 된다.** v12 는 자기가 배운 적 없는 박스
+> 규약(§29 원뿔 실루엣)으로 채점받는다. 콘을 **못 찾는** 것이 아니라 박스가 체계적으로
+> 넓고 낮아 IoU 0.5 를 못 넘긴다. 진짜 개선폭은 이보다 작다 — 실측은 시뮬 주행이다.
+> §26.2 와 같은 함정이며, 이번에는 우리가 그 함정 쪽에 서 있다.
+
+### 30.3 거리 구간별 recall (conf 0.25)
+
+| 거리 | 5.5 m | 4.0 m | 2.8 m | 1.7 m | 0.6 m |
+|---|---|---|---|---|---|
+| cone R | 0.869 | 0.968 | 0.993 | 0.994 | 1.000 |
+
+traffic_light R 0.975. 회피 판단에 실제로 쓰이는 3 m 이내는 0.99 이상이다.
+
+### 30.4 conf 스윕 — **평평 구간이 사라졌다**
+
+| conf | cone R | 먼 콘 R | light R | FP/frame |
+|---|---|---|---|---|
+| 0.15 | 0.969 | 0.919 | 0.975 | 0.233 |
+| 0.20 | 0.968 | 0.915 | 0.975 | 0.203 |
+| **0.25** | **0.965** | **0.908** | **0.975** | **0.182** |
+| 0.30 | 0.962 | 0.896 | 0.975 | 0.171 |
+| 0.35 | 0.954 | 0.873 | 0.975 | 0.158 |
+| 0.45 | 0.944 | 0.846 | 0.949 | 0.136 |
+| 0.55 | 0.917 | 0.765 | 0.937 | 0.117 |
+
+v12 는 0.15~0.30 이 평평해 "공짜로 FP 만 깎는" 구간이 있었다(§26.4). **v15 에는 없다** —
+매 단계가 recall 과 FP 를 교환한다. 라벨이 타이트해지면서 예측 신뢰도 분포가 함께
+옮겨간 결과로 보인다.
+
+FP/frame 이 v12(0.30 에서 0.093)의 약 두 배인데, 이 중 일부는 **측정 아티팩트**다:
+정답 박스가 작아졌으므로 살짝 어긋난 예측 하나가 miss 와 FP 로 **두 번** 계산된다.
+순수한 유령 검출은 이보다 적다.
+
+**배포 conf 는 0.25** — 놓친 콘은 충돌이고 유령 콘은 회피 한 번이므로 recall 쪽에 선다.
+`config/{sim,vehicle,mock}/detector.yaml` 에 반영했다.
+
+### 30.5 NCNN export
+
+| | mAP50 | mAP50-95 |
+|---|---|---|
+| PyTorch | 0.9743 | 0.8900 |
+| NCNN (imgsz 320) | 0.9704 | 0.8875 |
+| 손실 | **-0.0039** | -0.0025 |
+
+정사각 320 export 다 — §27 의 rect export 실패(콘 recall 0.974 → 0.190)를 반복하지 않는다.
+`tar` 로 묶어 다른 경로에서 풀고 `YOLO_OFFLINE=1` 추론까지 확인했다.
+
+```
+models/object_detection/v15_refined/
+├── weights/best.pt        # 5.4 MB
+└── best_ncnn_model/       # 9.5 MB — 실차에 올리는 것
+```
+
+```bash
+ros2 launch amet_bringup detector.launch.py profile:=vehicle \
+  model_path:=$PWD/models/object_detection/v15_refined/best_ncnn_model
+```
+
+### 30.6 남은 검증
+
+모든 수치가 **시뮬 val** 이다. 실차에서 다시 재야 하는 것은
+[vehicle-day1-checklist.md](vehicle-day1-checklist.md) 의 M4·M5 — IR 카메라의 색·질감이
+시뮬과 다르므로 콘 recall 과 신호등 색 판정은 실차 프레임으로 재확인한다.
