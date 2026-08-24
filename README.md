@@ -200,7 +200,8 @@ ros2 run amet_perception sim_truth_publisher \
 
 다른 터미널에서 `amet_planning_control`을 실행합니다. 제어기는
 `route.json`의 월드 중심선을 최신 pose 기준 `base_link` 경로로 바꿔
-기존 로컬 플래너와 제어기에 전달합니다.
+기존 로컬 플래너와 제어기에 전달합니다. 이 모드에서는 카메라 planning
+result 토픽을 구독하지 않습니다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash

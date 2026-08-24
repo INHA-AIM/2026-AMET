@@ -11,22 +11,20 @@ All planning data uses the ROS `base_link` vehicle frame in metres.
 - path points: near to far;
 - `/sim_truth_publisher/vehicle_pose`: simulator vehicle pose in `map`;
 - `config/world/.../route.json`: closed road-centre route in `map`;
-- `/amet/perception/planning_lane`: drivable grid and corner metadata; its camera
-  path is used only when `use_global_route:=false`;
 - `/obstacles`: LiDAR obstacle centres and radii;
 - `/amet/planning/debug_markers`: sampled and selected local paths.
 
 In simulator global-route mode, planning projects the current map pose onto the
 nearest route segment, takes the next `global_path_horizon_m` metres in route
 order, and transforms those points into `base_link`. Local candidates, the
-camera drivable grid, and LiDAR obstacles therefore still share one vehicle
-frame. The route is reacquired globally on every pose update, so a forced
+global reference, and LiDAR obstacles therefore share one vehicle frame. Camera
+path, drivable grid, and corner metadata are not used. The route is reacquired
+globally on every pose update, so a forced
 reposition does not depend on an old lap index.
 
 The official URDF places the rear axle at x=-0.09 m, the front axle at x=+0.09 m,
-and the LiDAR at x=-0.027 m from `base_link`. Pure Pursuit therefore uses
-`control_point_offset_m=-0.09` while obstacle and path coordinates remain in
-`base_link`.
+and the LiDAR at x=-0.027 m from `base_link`. Advanced Stanley uses the configured
+`control_point_offset_m` while obstacle and path coordinates remain in `base_link`.
 
 ## Off-track boundary and forced reposition contract
 
@@ -46,9 +44,9 @@ The runtime contract is:
 
 1. Do not depend on an absolute start position or accumulated lap-progress counter. Reproject every
    fresh pose onto the nearest segment of the closed global route.
-2. On a pose discontinuity or input gap, command zero speed and reject stale perception, paths and
-   accumulated controller state.
-3. Resume from a fresh map pose plus `base_link`-relative perception and obstacle inputs.
+2. On a pose discontinuity or input gap, command zero speed and reject stale paths and accumulated
+   controller state.
+3. Resume from a fresh map pose plus `base_link`-relative obstacle inputs.
 4. Do not unconditionally wait for a new traffic-light transition after mid-run reposition; the race
    state transition policy must distinguish initial start from recovery.
 
@@ -85,20 +83,13 @@ source install/setup.bash
 export ROS_DOMAIN_ID=42
 ```
 
-Camera BEV, LiDAR obstacle detection, and planning-control share
-`config/system.yaml` and start together. The launch file locates the installed
-configuration automatically.
+`amet_planning_control` is global-route-only. It does not subscribe to the camera
+planning result, drivable grid, or corner metadata.
 
-## 1. Run the integrated pipeline safely
-
-```bash
-ros2 launch amet_bringup amet.launch.py enable_motion:=false
-```
-
-After verifying perception and planned paths, restart with motion enabled.
+## 1. Run the simulator pipeline
 
 ```bash
-ros2 launch amet_bringup amet.launch.py enable_motion:=true
+./run.sh
 ```
 
 ## 2. Display the top-down debug view
@@ -115,7 +106,6 @@ Set Fixed Frame to `base_link` and add two `MarkerArray` displays:
 Useful checks:
 
 ```bash
-ros2 topic echo /amet/perception/planning_lane --once
 ros2 topic echo /sim_truth_publisher/vehicle_pose --once
 ros2 topic echo /obstacles --once
 ros2 topic hz /amet/planning/debug_markers

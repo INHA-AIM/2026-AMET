@@ -12,6 +12,25 @@ TEST(Planning, ChoosesCenterPathWhenItIsSafe)
   const auto r = PlanLocalPath(StraightReference(), {}, PlanningParameters{});
   ASSERT_TRUE(r.valid()); EXPECT_DOUBLE_EQ(r.selected_lateral_offset_m, 0.0);
 }
+TEST(Planning, SamplesFromClosestGlobalRouteProjection)
+{
+  const std::vector<Point2D> map_route{
+    {0.0, 0.0}, {2.0, 0.0}, {2.0, 2.0}, {0.0, 2.0}};
+  const auto global_path = BuildVehicleFrameGlobalPath(
+    map_route, VehiclePose2D{0.5, 0.1, 0.0}, 1.0);
+  ASSERT_TRUE(global_path.valid);
+
+  PlanningParameters parameters;
+  parameters.path_sample_spacing_m = 0.25;
+  parameters.planning_horizon_m = 0.5;
+  const auto sampled = SampleReferencePath(global_path.path, parameters);
+
+  ASSERT_GE(sampled.size(), 3U);
+  EXPECT_NEAR(sampled.front().x, 0.0, 1e-12);
+  EXPECT_NEAR(sampled.front().y, -0.1, 1e-12);
+  EXPECT_NEAR(sampled[1].x, 0.25, 1e-12);
+  EXPECT_NEAR(sampled[1].y, -0.1, 1e-12);
+}
 TEST(Planning, SelectsMinimumCostPathWhenObstacleCoversLattice)
 {
   const Obstacle2D o{0U, 0.5, 0.0, 1.0};

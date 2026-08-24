@@ -47,7 +47,6 @@ amet_control:
 amet_planning_control:
   ros__parameters:
     # ROS interfaces
-    input_topic: /amet/perception/planning_lane
     obstacle_topic: /obstacles
     odom_topic: /odom
     vehicle_pose_topic: /sim_truth_publisher/vehicle_pose
@@ -55,14 +54,12 @@ amet_planning_control:
     planning_debug_topic: /amet/planning/debug_markers
     publish_planning_debug: true
     publish_rate_hz: 20.0
-    input_timeout_sec: 0.75
     obstacle_timeout_sec: 0.3
     odom_timeout_sec: 0.3
     pose_timeout_sec: 0.5
     enable_motion: true
 
     # Simulator global centre route
-    use_global_route: true
     route_file: config/world/71e69ee938032295503bfed557fde18c/route.json
     global_frame_id: map
     global_path_horizon_m: 2.0
@@ -75,7 +72,7 @@ amet_planning_control:
     path_sample_spacing_m: 0.04
     center_offset_weight: 1.0
     smoothness_weight: 0.15
-    drivable_area_weight: 5.0
+    drivable_area_weight: 0.0
     obstacle_collision_weight: 100.0
 
     # Vehicle geometry

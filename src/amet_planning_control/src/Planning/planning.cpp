@@ -100,7 +100,7 @@ float64 CalculateDrivableAreaCost(
          static_cast<float64>(path.size());
 }
 
-// 인지 기준 경로를 계획 거리 안에서 일정한 호 길이 간격의 점으로 다시 샘플링한다.
+// 차량 최근접 투영점부터 시작하는 전역 기준 경로를 일정한 호 길이 간격으로 샘플링한다.
 // ==================== 후보 경로 생성 ====================
 std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path, const PlanningParameters & parameters)

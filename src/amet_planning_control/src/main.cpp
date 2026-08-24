@@ -10,7 +10,6 @@
 #include "Global/global.hpp"
 #include "Planning/planning.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
-#include "amet_msgs/msg/planning_lane_result.hpp"
 #include "geometry_msgs/msg/point.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
@@ -26,7 +25,6 @@ class ControlNode final : public rclcpp::Node
 public:
   ControlNode() : Node("amet_planning_control"), steady_clock_(RCL_STEADY_TIME)
   {
-    const auto lane_topic = declare_parameter<std::string>("input_topic", "/amet/perception/planning_lane");
     const auto obstacle_topic = declare_parameter<std::string>("obstacle_topic", "/obstacles");
     const auto odom_topic = declare_parameter<std::string>("odom_topic", "/odom");
     const auto vehicle_pose_topic = declare_parameter<std::string>(
@@ -36,12 +34,10 @@ public:
       "planning_debug_topic", "/amet/planning/debug_markers");
     publish_planning_debug_ = declare_parameter<bool>("publish_planning_debug", true);
     const float64 rate = declare_parameter<float64>("publish_rate_hz", 20.0);
-    input_timeout_sec_ = declare_parameter<float64>("input_timeout_sec", 0.5);
     obstacle_timeout_sec_ = declare_parameter<float64>("obstacle_timeout_sec", 0.5);
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     pose_timeout_sec_ = declare_parameter<float64>("pose_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
-    use_global_route_ = declare_parameter<bool>("use_global_route", false);
     global_frame_id_ = declare_parameter<std::string>("global_frame_id", "map");
     global_path_horizon_m_ = declare_parameter<float64>("global_path_horizon_m", 2.0);
     maximum_route_distance_m_ = declare_parameter<float64>("maximum_route_distance_m", 1.0);
@@ -55,7 +51,7 @@ public:
     planning_parameters_.path_sample_spacing_m = declare_parameter<float64>("path_sample_spacing_m", 0.04);
     planning_parameters_.center_offset_weight = declare_parameter<float64>("center_offset_weight", 1.0);
     planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
-    planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight", 5.0);
+    planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight", 0.0);
     planning_parameters_.obstacle_collision_weight = declare_parameter<float64>("obstacle_collision_weight", 100.0);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
@@ -81,86 +77,50 @@ public:
     control_parameters_.maximum_acceleration_mps2 = declare_parameter<float64>("maximum_acceleration_mps2", 0.25);
     control_parameters_.maximum_deceleration_mps2 = declare_parameter<float64>("maximum_deceleration_mps2", 0.50);
 
-    if (!IsFinite(rate) || rate <= 0.0 || input_timeout_sec_ <= 0.0 ||
-      obstacle_timeout_sec_ <= 0.0 || odom_timeout_sec_ <= 0.0 ||
+    if (!IsFinite(rate) || rate <= 0.0 || obstacle_timeout_sec_ <= 0.0 ||
+      odom_timeout_sec_ <= 0.0 ||
       pose_timeout_sec_ <= 0.0)
     {
       throw std::invalid_argument("invalid rate or timeout");
     }
     ValidatePlanningParameters(planning_parameters_);
     ValidateControlParameters(control_parameters_);
-    if (use_global_route_) {
-      if (!IsFinite(global_path_horizon_m_) ||
-        global_path_horizon_m_ < planning_parameters_.planning_horizon_m)
-      {
-        throw std::invalid_argument(
-                "global_path_horizon_m must cover planning_horizon_m");
-      }
-      if (!IsFinite(maximum_route_distance_m_) || maximum_route_distance_m_ <= 0.0) {
-        throw std::invalid_argument("maximum_route_distance_m must be positive");
-      }
-      map_route_ = LoadRouteWaypoints(route_file);
+    if (!IsFinite(global_path_horizon_m_) ||
+      global_path_horizon_m_ < planning_parameters_.planning_horizon_m)
+    {
+      throw std::invalid_argument(
+              "global_path_horizon_m must cover planning_horizon_m");
     }
+    if (!IsFinite(maximum_route_distance_m_) || maximum_route_distance_m_ <= 0.0) {
+      throw std::invalid_argument("maximum_route_distance_m must be positive");
+    }
+    map_route_ = LoadRouteWaypoints(route_file);
 
     publisher_ = create_publisher<geometry_msgs::msg::Twist>(output_topic, rclcpp::QoS(10).reliable());
     if (publish_planning_debug_) {
       planning_debug_publisher_ = create_publisher<visualization_msgs::msg::MarkerArray>(
         planning_debug_topic, 10);
     }
-    lane_subscription_ = create_subscription<amet_msgs::msg::PlanningLaneResult>(
-      lane_topic, rclcpp::QoS(1).reliable(), std::bind(&ControlNode::OnLane, this, std::placeholders::_1));
     obstacle_subscription_ = create_subscription<amet_msgs::msg::ObstacleArray>(
       obstacle_topic, rclcpp::QoS(10).reliable(), std::bind(&ControlNode::OnObstacles, this, std::placeholders::_1));
     odom_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic, rclcpp::SensorDataQoS(), std::bind(&ControlNode::OnOdometry, this, std::placeholders::_1));
-    if (use_global_route_) {
-      vehicle_pose_subscription_ = create_subscription<geometry_msgs::msg::PoseStamped>(
-        vehicle_pose_topic, rclcpp::QoS(10).reliable(),
-        std::bind(&ControlNode::OnVehiclePose, this, std::placeholders::_1));
-    }
+    vehicle_pose_subscription_ = create_subscription<geometry_msgs::msg::PoseStamped>(
+      vehicle_pose_topic, rclcpp::QoS(10).reliable(),
+      std::bind(&ControlNode::OnVehiclePose, this, std::placeholders::_1));
     timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::duration<float64>(1.0 / rate)), std::bind(&ControlNode::RunPlanningAndControl, this));
     last_control_time_ = steady_clock_.now();
     RCLCPP_WARN(
       get_logger(),
-      "Integrated planning+Advanced Stanley %s; reference=%s lane=%s obstacles=%s output=%s",
-      enable_motion_ ? "ENABLED" : "DISABLED",
-      use_global_route_ ? "global route" : "perception path", lane_topic.c_str(),
-      obstacle_topic.c_str(), output_topic.c_str());
-    if (use_global_route_) {
-      RCLCPP_INFO(
-        get_logger(), "Loaded %zu global route points from %s; pose=%s frame=%s",
-        map_route_.size(), route_file.c_str(), vehicle_pose_topic.c_str(), global_frame_id_.c_str());
-    }
+      "Integrated planning+Advanced Stanley %s; reference=global route; camera=unused; obstacles=%s output=%s",
+      enable_motion_ ? "ENABLED" : "DISABLED", obstacle_topic.c_str(), output_topic.c_str());
+    RCLCPP_INFO(
+      get_logger(), "Loaded %zu global route points from %s; pose=%s frame=%s",
+      map_route_.size(), route_file.c_str(), vehicle_pose_topic.c_str(), global_frame_id_.c_str());
   }
 
 private:
-  // 최신 인지 웨이포인트를 공용 주행 상태 구조체에 저장한다.
-  void OnLane(const amet_msgs::msg::PlanningLaneResult::SharedPtr message)
-  {
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    state_.reference_lane.frame_sequence = message->frame_sequence;
-    state_.reference_lane.has_corner = message->has_corner;
-    state_.reference_lane.distance_to_corner_m = message->distance_to_corner_m;
-    state_.reference_lane.drivable_grid.resolution_m = message->drivable_resolution_m;
-    state_.reference_lane.drivable_grid.x_min_m = message->drivable_x_min_m;
-    state_.reference_lane.drivable_grid.y_min_m = message->drivable_y_min_m;
-    state_.reference_lane.drivable_grid.width = message->drivable_width;
-    state_.reference_lane.drivable_grid.height = message->drivable_height;
-    state_.reference_lane.drivable_grid.data.assign(
-      message->drivable_data.begin(), message->drivable_data.end());
-    if (!use_global_route_) {
-      state_.reference_lane.valid = message->valid;
-      state_.reference_lane.confidence = message->confidence;
-      state_.reference_lane.heading_rad = message->heading_rad;
-      state_.reference_lane.path.clear();
-      for (const auto & point : message->path) {
-        state_.reference_lane.path.push_back({point.x, point.y});
-      }
-    }
-    last_lane_time_ = steady_clock_.now(); has_lane_ = true;
-  }
-
   // 시뮬 map pose를 route.json 중심선의 전방 base_link 기준 경로로 변환한다.
   void OnVehiclePose(const geometry_msgs::msg::PoseStamped::SharedPtr message)
   {
@@ -205,7 +165,11 @@ private:
 
     state_.reference_lane.valid = true;
     state_.reference_lane.confidence = 1.0;
+    state_.reference_lane.frame_sequence = ++global_frame_sequence_;
     state_.reference_lane.heading_rad = global_path.heading_rad;
+    state_.reference_lane.has_corner = false;
+    state_.reference_lane.distance_to_corner_m = 0.0;
+    state_.reference_lane.drivable_grid = DrivableGrid{};
     state_.reference_lane.path = global_path.path;
     latest_route_segment_index_ = global_path.route_segment_index;
     latest_route_distance_m_ = global_path.distance_to_route_m;
@@ -277,11 +241,7 @@ private:
         message.markers.push_back(marker);
       };
 
-    if (use_global_route_) {
-      add_path(reference.path, "01_reference_global", 0, 0.0F, 0.65F, 1.0F, 0.018F, 0.02F);
-    } else {
-      add_path(reference.path, "01_reference_yellow", 0, 1.0F, 0.85F, 0.0F, 0.018F, 0.02F);
-    }
+    add_path(reference.path, "01_reference_global", 0, 0.0F, 0.65F, 1.0F, 0.018F, 0.02F);
     for (size_t index = 0; index < plan.candidates.size(); ++index) {
       const auto & candidate = plan.candidates[index];
       if (candidate.collision) {
@@ -306,19 +266,17 @@ private:
     const float64 dt = ClampValue((now - last_control_time_).seconds(), 0.001, 0.10);
     last_control_time_ = now;
     SharedDrivingState snapshot;
-    rclcpp::Time lane_time(0, 0, RCL_STEADY_TIME), obstacle_time(0, 0, RCL_STEADY_TIME), odom_time(0, 0, RCL_STEADY_TIME);
+    rclcpp::Time obstacle_time(0, 0, RCL_STEADY_TIME), odom_time(0, 0, RCL_STEADY_TIME);
     rclcpp::Time pose_time(0, 0, RCL_STEADY_TIME);
-    bool lane_ready, obstacles_ready, odom_ready, pose_ready, global_path_valid;
+    bool obstacles_ready, odom_ready, pose_ready, global_path_valid;
     std::size_t route_segment_index;
     float64 route_distance_m;
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       snapshot = state_;
-      lane_time = last_lane_time_;
       obstacle_time = last_obstacle_time_;
       odom_time = last_odom_time_;
       pose_time = last_pose_time_;
-      lane_ready = has_lane_;
       obstacles_ready = has_obstacles_;
       odom_ready = has_odometry_;
       pose_ready = has_pose_;
@@ -326,15 +284,13 @@ private:
       route_segment_index = latest_route_segment_index_;
       route_distance_m = latest_route_distance_m_;
     }
-    if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) return PublishStop("lane missing or stale");
     if (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_) return PublishStop("obstacles missing or stale");
     if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
-    if (use_global_route_ &&
-      (!pose_ready || (now - pose_time).seconds() > pose_timeout_sec_))
+    if (!pose_ready || (now - pose_time).seconds() > pose_timeout_sec_)
     {
       return PublishStop("vehicle pose missing or stale");
     }
-    if (use_global_route_ && !global_path_valid) {
+    if (!global_path_valid) {
       return PublishStop("global route projection invalid or too far");
     }
 
@@ -352,24 +308,17 @@ private:
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
     if (last_reported_state_ != "tracking") {
-      if (use_global_route_) {
-        RCLCPP_INFO(
-          get_logger(),
-          "Tracking global route: segment=%zu route_error=%.3fm offset=%.3fm safe=%zu/%zu",
-          route_segment_index, route_distance_m, plan.selected_lateral_offset_m,
-          plan.collision_free_count, plan.candidate_count);
-      } else {
-        RCLCPP_INFO(
-          get_logger(), "Tracking perception path: offset=%.3fm safe=%zu/%zu",
-          plan.selected_lateral_offset_m, plan.collision_free_count, plan.candidate_count);
-      }
+      RCLCPP_INFO(
+        get_logger(),
+        "Tracking global route: segment=%zu route_error=%.3fm offset=%.3fm safe=%zu/%zu",
+        route_segment_index, route_distance_m, plan.selected_lateral_offset_m,
+        plan.collision_free_count, plan.candidate_count);
       last_reported_state_ = "tracking";
     }
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
-  bool use_global_route_{false};
+  bool enable_motion_{false}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 pose_timeout_sec_{0.5};
   float64 global_path_horizon_m_{2.0};
   float64 maximum_route_distance_m_{1.0};
@@ -377,14 +326,14 @@ private:
   std::vector<Point2D> map_route_;
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
-  rclcpp::Time last_lane_time_{0, 0, RCL_STEADY_TIME}, last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_pose_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
-  bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false}, has_pose_{false};
+  rclcpp::Time last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_pose_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
+  bool has_obstacles_{false}, has_odometry_{false}, has_pose_{false};
   bool global_path_valid_{false};
   std::size_t latest_route_segment_index_{0U};
+  uint64 global_frame_sequence_{0U};
   float64 latest_route_distance_m_{0.0};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
   std::string last_reported_state_;
-  rclcpp::Subscription<amet_msgs::msg::PlanningLaneResult>::SharedPtr lane_subscription_;
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscription_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr vehicle_pose_subscription_;
