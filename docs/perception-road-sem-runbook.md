@@ -71,7 +71,7 @@ python3 tools/perception/dataset/generate_road_labels.py \
 여유를 둔 2.25 m 이후와 이 범위 밖에서 보이는 반대편·이후 route는, 같은 아스팔트를
 background로 오학습하거나 원거리 투영 오차를 학습하지 않도록 `ignore`로 둔다. 카메라
 joint 실측값은 메타데이터에 별도로 보존하지만, 투영 각도의 정본은
-`config/sim/system.yaml`의 시뮬 설정값 15°다. 노란
+`config/system.yaml`의 시뮬 설정값 15°다. 노란
 점선과 흰 외곽선은 local route 주변 metric band 안에서만 HSV로 추출하며 콘·신호등 투영
 bbox도 `ignore`다. 실행 직후 `data/manifest.yaml`이 바뀌므로 목록을 커밋한다.
 

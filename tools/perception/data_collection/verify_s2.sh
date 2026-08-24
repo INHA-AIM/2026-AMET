@@ -5,8 +5,8 @@
 #   ./tools/perception/data_collection/verify_s2.sh
 #
 # 사전에 두 노드가 떠 있어야 한다.
-#   ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/sim/system.yaml
-#   ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+#   ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/system.yaml
+#   ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/system.yaml
 #
 # 이 스크립트는 읽기만 하고 아무것도 바꾸지 않는다. 결과를 그대로 복사해 팀에 공유하면 된다.
 # 배경과 실패 시 조치는 docs/perception-s2-runbook.md §4.

@@ -21,7 +21,7 @@ mkdir -p data/sessions            # 실차 bag 을 여기 남긴다
 차량 시간이 가장 비싼 자원이다.
 
 ```bash
-ros2 run amet_perception camera_pose_hold --ros-args --params-file config/vehicle/system.yaml &
+ros2 run amet_perception camera_pose_hold --ros-args --params-file config/system.yaml &
 ./tools/perception/data_collection/record_session.sh   # TAG=vehicle_day1
 ```
 
@@ -45,8 +45,8 @@ sleep 2 && ros2 topic echo /joint_states --once | grep -A3 camera_tilt_joint
 | ❌ | **+0.26 근처** → 부호 반대. `tilt_joint_sign: -1.0` |
 | ❌ | 0 근처에서 안 움직임 → 서보 미동작. 하드웨어 확인 |
 
-**적용:** `config/vehicle/system.yaml` 의 `camera_pose_hold.tilt_joint_sign`
-(지금 `0.0` = 자동 판별로 되어 있다 — 실측값으로 **고정**한다).
+**적용:** `config/system.yaml` 의 `camera_pose_hold.tilt_joint_sign`
+(기본값 `0.0`은 자동 판별이며, 실측이 끝나면 필요할 때만 확정값으로 고정한다).
 
 > 라벨 생성·BEV·검출기 거리가 모두 이 값을 통해 나온다. 여기서 틀리면 나머지 점검이 전부
 > 헛수고다.

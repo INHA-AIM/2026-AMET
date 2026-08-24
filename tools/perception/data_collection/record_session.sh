@@ -5,8 +5,8 @@
 #   ./tools/perception/data_collection/record_session.sh
 #
 # 사전에 두 노드가 떠 있어야 한다.
-#   ros2 run amet_perception camera_pose_hold      --ros-args --params-file config/sim/system.yaml
-#   ros2 run amet_perception sim_truth_publisher   --ros-args --params-file config/sim/system.yaml
+#   ros2 run amet_perception camera_pose_hold      --ros-args --params-file config/system.yaml
+#   ros2 run amet_perception sim_truth_publisher   --ros-args --params-file config/system.yaml
 #
 # 환경변수
 #   AMET_SESSION_ROOT   세션 저장 루트 (기본 <레포>/data/sessions — data/README.md 참고)
@@ -152,7 +152,7 @@ if [[ "${SKIP_CLOCK_CHECK:-0}" != "1" ]]; then
     *)     die "카메라와 정답 pose 가 다른 시계를 쓴다: ${CLOCK#fail }
   정답 노드를 파라미터 파일과 함께 다시 띄우세요 (use_sim_time: true 가 거기 있습니다):
 
-    ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+    ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/system.yaml
 
   이대로 녹화하면 자동 라벨도 validate_sim.py 의 pose 매칭(60ms 허용)도 전부 실패합니다.
   넘기려면 SKIP_CLOCK_CHECK=1."

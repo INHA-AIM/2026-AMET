@@ -162,7 +162,7 @@ Roboflow project credential과 API key는 Git에 저장하지 않는다. export�
 `camera_pose_hold` 노드가 주기적으로 재지령하고 `/joint_states` 로 검증한다.
 
 ```bash
-ros2 run amet_perception camera_pose_hold --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception camera_pose_hold --ros-args --params-file config/system.yaml
 ```
 
 정합 상태는 `~/locked`(`std_msgs/Bool`)로 발행된다. **수집과 추론은 이 값이 true 일 때만 진행한다.**
@@ -196,11 +196,11 @@ ros2 topic pub --once /camera/tilt std_msgs/msg/Float64 "{data: -0.2618}"   # 15
 시뮬 SDF 축(`0 -1 0`)이 서로 어긋나기 때문이다.
 
 **2026-08-20 시뮬 실측 결과: `tilt_joint_sign = +1`** (명령 `-15.0deg` → joint `-14.2deg`).
-`config/sim/system.yaml` 에 고정했다. 투영 코드에서 URDF 규약(+ 가 아래)으로 쓰려면
+통합 `config/system.yaml`은 시뮬·실차 공용으로 자동 판별(`0.0`)을 사용한다. 투영 코드에서 URDF 규약(+ 가 아래)으로 쓰려면
 `t_urdf = -joint_value` 로 뒤집는다.
 
 > **실차에서 반드시 다시 측정한다.** 시뮬 SDF 축(`0 -1 0`)과 URDF 축(`0 1 0`)이 반대라
-> 실차의 부호가 뒤집힐 수 있다. `config/vehicle/system.yaml` 은 `0.0`(자동 판별)로 두었다.
+> 실차의 부호가 뒤집힐 수 있으므로 시작 로그의 자동 판별 결과를 확인한다.
 
 서보는 지령보다 약 0.8deg 덜 움직인다(-15.0 지령 → -14.2 정착). 투영·BEV 는 목표가 아니라
 `/joint_states` 실측값을 쓰므로 정확도에는 영향이 없고, `tolerance_deg` 만 2.0 으로 두어
@@ -218,9 +218,9 @@ flapping 을 막았다.
 
 ```bash
 # 터미널 1
-ros2 run amet_perception camera_pose_hold --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception camera_pose_hold --ros-args --params-file config/system.yaml
 # 터미널 2
-ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/system.yaml
 # 터미널 3
 SCENARIO="콘 6개 예선배치, 시계방향 1랩" ./tools/perception/data_collection/record_session.sh
 ```
@@ -246,8 +246,7 @@ python3 tools/perception/data_collection/check_bag.py <세션>/bag
 > 개발 환경에 ROS 2 가 없어 확인하지 못한 가정(echo 출력 형식, 폴링률, 시계 정합)이
 > runbook §4 에 정리돼 있고, 각각 확인 명령과 실패 시 조치가 있다.
 
-`sim_truth_publisher` 는 **시뮬 전용**이다. 실차에는 `/sim/api` 가 없어 `config/vehicle/system.yaml`
-에 넣지 않았다.
+`sim_truth_publisher` 는 **시뮬 전용**이다. 설정은 통합 `config/system.yaml`에 있지만 실차에서는 실행하지 않는다.
 
 ## 인지 1차 개발 단계
 

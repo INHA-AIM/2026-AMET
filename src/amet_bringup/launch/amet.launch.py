@@ -1,4 +1,4 @@
-"""Launch the AMET pipeline from one of the tracked runtime profiles."""
+"""Launch camera BEV, lidar perception, and planning-control from one config."""
 
 from pathlib import Path
 
@@ -18,11 +18,10 @@ def _launch_nodes(context):
     config = (
         Path(get_package_share_directory("amet_bringup"))
         / "config"
-        / profile
         / "system.yaml"
     )
     if not config.is_file():
-        raise RuntimeError(f"profile configuration not found: {config}")
+        raise RuntimeError(f"integrated configuration not found: {config}")
 
     enable_motion = ParameterValue(
         LaunchConfiguration("enable_motion"), value_type=bool
@@ -30,15 +29,25 @@ def _launch_nodes(context):
     mock_stop_after = ParameterValue(
         LaunchConfiguration("mock_stop_after_sec"), value_type=float
     )
-    common_parameters = [str(config), {"enable_motion": enable_motion}]
-    nodes = [
-        Node(
-            package="amet_perception",
-            executable="perception_node",
-            name="amet_perception",
+
+    camera_node = Node(
+        package="amet_perception",
+        executable="bev_node",
+        name="amet_bev_sim_capture",
+        output="screen",
+        parameters=[str(config)],
+    )
+    if profile == "mock":
+        camera_node = Node(
+            package="amet_bringup",
+            executable="amet_mock_sensors",
+            name="amet_mock_sensors",
             output="screen",
-            parameters=[str(config)],
-        ),
+            parameters=[str(config), {"stop_after_sec": mock_stop_after}],
+        )
+
+    return [
+        camera_node,
         Node(
             package="amet_lidar_perception",
             executable="lidar_obstacle_node",
@@ -51,21 +60,9 @@ def _launch_nodes(context):
             executable="control_node",
             name="amet_planning_control",
             output="screen",
-            parameters=common_parameters,
+            parameters=[str(config), {"enable_motion": enable_motion}],
         ),
     ]
-    if profile == "mock":
-        nodes.insert(
-            0,
-            Node(
-                package="amet_bringup",
-                executable="amet_mock_sensors",
-                name="amet_mock_sensors",
-                output="screen",
-                parameters=[str(config), {"stop_after_sec": mock_stop_after}],
-            ),
-        )
-    return nodes
 
 
 def generate_launch_description():
@@ -74,7 +71,8 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "profile",
                 default_value="sim",
-                description="Runtime profile: mock, sim, or vehicle",
+                choices=["mock", "sim", "vehicle"],
+                description="Optional compatibility mode; all modes use config/system.yaml",
             ),
             DeclareLaunchArgument(
                 "enable_motion",

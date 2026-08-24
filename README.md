@@ -49,7 +49,7 @@ source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 colcon build --symlink-install
 source install/setup.bash
-ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py profile:=mock
+ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py enable_motion:=false
 ```
 
 시뮬레이터나 실차에서 실행할 때도 전체 파이프라인 검증이 끝나기 전까지
@@ -123,8 +123,8 @@ Git commit, 저장 경로, FPS, 프레임 수 등)가 자동으로 기록된다.
 
 ```bash
 # 터미널 1·2·3
-ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/sim/system.yaml
-ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/sim/system.yaml
+ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/system.yaml
+ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/system.yaml
 SCENARIO="설명" ./tools/perception/data_collection/record_session.sh
 ```
 
