@@ -62,10 +62,44 @@ BEV path.
 
 | Topic | Type | Contract |
 |---|---|---|
-| `/traffic_light/green_flag` | `std_msgs/Bool` | **Latched start signal.** Latency-insensitive: `TRANSIENT_LOCAL`, so a late subscriber still receives it. Goes `true` once and never returns to `false`. The same topic name is used by `opencv/traffic_light.py`, so consumers do not care which node runs. |
+| `/traffic_light/green_flag` | `std_msgs/Bool` | **Latched start signal.** Latency-insensitive: `TRANSIENT_LOCAL`, so a late subscriber still receives it. Goes `true` once and never returns to `false`. The same topic name is used by `opencv/traffic_light.py`, so consumers do not care which node runs. **The latch only clears when the detector process restarts** — see the warning below. |
 | `/amet_detector/traffic_diag` | `std_msgs/String` (JSON) | Diagnostic only. Box height, estimated range, lit-pixel count, per-colour ratios, and the reason a state is `UNKNOWN`. Used to retune thresholds on the vehicle. |
 | `/amet_detector/latency` | `std_msgs/String` (JSON) | Diagnostic only. `processed_fps` is the trustworthy figure; `dropped_in_callback` under-reports because `sensor_data` QoS discards inside the middleware. |
 | `/amet_detector/debug/compressed` | `sensor_msgs/CompressedImage` | Diagnostic only. Draws **every** detection with size and range so the usable range can be read off the image. |
+
+#### `cone_range_m` is only trustworthy within 3 m
+
+The range comes from the ground-plane assumption (the box bottom touches the
+ground), not from a depth sensor. That assumption degrades with distance: the
+error is ~0.13 m at 1.5 m and grows to **tens of metres beyond 5 m**, because a
+single pixel of bottom-edge error maps to metres near the horizon. It is a
+structural limit of the method, not a model defect — a better detector does not
+fix it.
+
+**Planning must not use `cone_range_m` beyond 3 m.** Use `cone_detected` and
+`cone_bearing_rad` for anything further out; bearing stays accurate (median
+0.71 deg over a full autonomous lap) because it is a horizontal quantity and does
+not depend on the ground plane. For range beyond 3 m, LiDAR is the right source.
+
+#### The start latch survives a run — restart the detector between runs
+
+`green_flag` is `TRANSIENT_LOCAL`, so a subscriber that connects late receives
+the last sample immediately. If the detector is **not** restarted between runs
+and it saw green in the previous run, that stale `true` is what the new
+subscriber gets — the planner starts on a red light, which is a 10 s penalty.
+
+Observed in `20260823_210216_light_sweep`: ground truth was RED for the whole
+111 s recording, yet `green_flag` carried exactly one `true` at t=0.
+
+Either restart the detector for every run, or clear the latch explicitly:
+
+```bash
+ros2 topic pub --once /amet_detector/reset_green_flag std_msgs/msg/Empty {}
+```
+
+`tools/perception/validate_sim.py` checks this, but only when the recording
+starts with the light **red** — a session that begins green cannot distinguish a
+carried-over latch from a legitimate one.
 
 `traffic_confirmed` is deliberately conservative — it requires a minimum box
 size for colour (25 px) and for confirmation (30 px) plus three consecutive
