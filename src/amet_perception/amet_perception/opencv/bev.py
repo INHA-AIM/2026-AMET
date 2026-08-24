@@ -654,36 +654,6 @@ class CornerTracker:
         return candidate
 
 
-class MaskPersistence:
-    """Accept additions now and delay removals by a bounded frame count."""
-
-    def __init__(self, previous_frame_count=2):
-        self.previous_frame_count = max(
-            0,
-            int(previous_frame_count)
-        )
-        self.history = []
-
-    def update(self, current):
-        if any(
-            previous.shape != current.shape
-            for previous in self.history
-        ):
-            self.history.clear()
-
-        stabilized = current
-        for previous in self.history:
-            stabilized = cv2.bitwise_or(
-                stabilized,
-                previous
-            )
-
-        self.history.append(current.copy())
-        if len(self.history) > self.previous_frame_count:
-            del self.history[0]
-        return stabilized
-
-
 # ============================================================
 # 7. Camera orientation
 # ============================================================
@@ -1156,7 +1126,14 @@ def keep_vehicle_connected_bev(drivable_bev):
         128,
         cv2.CMP_EQ
     )
-    return stabilize_drivable_bev(connected)
+    # 흰선의 도로 접촉 판정 전에 한두 픽셀 균열만 닫는다. 비싼 내부
+    # 구멍 연결요소 검사는 흰선을 합친 최종 마스크에서 한 번만 수행한다.
+    return cv2.morphologyEx(
+        connected,
+        cv2.MORPH_CLOSE,
+        BEV_MASK_CLOSE_KERNEL,
+        iterations=1
+    )
 
 
 def make_planning_drivable_data(drivable_bev):
@@ -1546,8 +1523,7 @@ def process_white_lanes(
     hsv_roi,
     map_x,
     white_map_y,
-    drivable_bev,
-    mask_persistence=None
+    drivable_bev
 ):
     """Detect and fit white paths once for ROS output and optional GUI."""
 
@@ -1568,12 +1544,6 @@ def process_white_lanes(
         BEV_MASK_CLOSE_KERNEL,
         iterations=1
     )
-    if mask_persistence is not None:
-        # HSV/압축 노이즈로 흰 성분이 한 프레임 사라져도 바로 지우지
-        # 않는다. 이후 도로 접촉 필터를 다시 통과시킨다.
-        white_bev = mask_persistence.update(
-            white_bev
-        )
     white_bev, component_data = filter_white_bev_by_drivable(
         white_bev,
         drivable_bev,
@@ -4016,8 +3986,6 @@ def main():
     white_bev_map_y = (
         bev_map_y - float(ROI_Y_START)
     ).astype(np.float32)
-    drivable_mask_persistence = MaskPersistence(2)
-    white_mask_persistence = MaskPersistence(2)
     web_viewer = None
 
     if show_gui:
@@ -4104,13 +4072,11 @@ def main():
                 hsv_roi,
                 yellow_mask
             )
-            drivable_bev = drivable_mask_persistence.update(
-                make_drivable_bev(
-                    frame,
-                    bev_map_x,
-                    bev_map_y,
-                    yellow_mask
-                )
+            drivable_bev = make_drivable_bev(
+                frame,
+                bev_map_x,
+                bev_map_y,
+                yellow_mask
             )
             # 흰선은 GUI 전용 정보가 아니다. 시각화 OFF에서도 계산해
             # 같은 프레임의 판단제어 메시지에 5개 경로를 포함한다.
@@ -4118,8 +4084,7 @@ def main():
                 hsv_roi,
                 bev_map_x,
                 white_bev_map_y,
-                drivable_bev,
-                white_mask_persistence
+                drivable_bev
             )
             # 오검출 필터를 통과한 흰 경계만 주행 가능 영역에 포함한다.
             # 이후 격자 변환과 GUI 모두 이 결합 결과를 사용한다.
