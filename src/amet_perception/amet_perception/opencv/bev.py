@@ -320,7 +320,6 @@ YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
 # 시작점이 없는 성분은 주행 가능 영역으로 인정하지 않는다.
 ROAD_BEV_MIN_COMPONENT_AREA = 20
 ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
-BEV_MASK_CLOSE_KERNEL_SIZE = 3
 _road_image_rows, _road_image_columns = np.ogrid[
     :IMAGE_HEIGHT,
     :IMAGE_WIDTH
@@ -363,13 +362,6 @@ YELLOW_ROAD_CONTACT_KERNEL = cv2.getStructuringElement(
     (
         YELLOW_ROAD_CONTACT_KERNEL_SIZE,
         YELLOW_ROAD_CONTACT_KERNEL_SIZE
-    )
-)
-BEV_MASK_CLOSE_KERNEL = cv2.getStructuringElement(
-    cv2.MORPH_ELLIPSE,
-    (
-        BEV_MASK_CLOSE_KERNEL_SIZE,
-        BEV_MASK_CLOSE_KERNEL_SIZE
     )
 )
 BEV_VIEW_SEPARATOR = np.full(
@@ -1469,14 +1461,6 @@ def process_white_lanes(
         interpolation=cv2.INTER_NEAREST,
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0
-    )
-    # BEV 최근접 보간과 HSV 경계에서 생기는 한두 픽셀 균열을 먼저
-    # 닫아 연결요소 전체가 프레임마다 갈라지는 현상을 줄인다.
-    white_bev = cv2.morphologyEx(
-        white_bev,
-        cv2.MORPH_CLOSE,
-        BEV_MASK_CLOSE_KERNEL,
-        iterations=1
     )
     white_bev, component_data = filter_white_bev_by_drivable(
         white_bev,
