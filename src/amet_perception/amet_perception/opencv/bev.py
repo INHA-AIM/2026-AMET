@@ -170,6 +170,25 @@ DISTANT_YELLOW_HIGH = np.array(
     dtype=np.uint8
 )
 
+# 흰색 도로 경계. H는 전체 범위를 허용하고 채도가 낮으며
+# 밝은 픽셀만 사용한다.
+WHITE_LOW = np.array(
+    [0, 0, 180],
+    dtype=np.uint8
+)
+WHITE_HIGH = np.array(
+    [179, 60, 255],
+    dtype=np.uint8
+)
+WHITE_ROI_Y_START = 162
+WHITE_MIN_COMPONENT_AREA = 40
+WHITE_ROW_STEP_PX = 2
+WHITE_MIN_FIT_POINTS = 6
+WHITE_FIT_DISTANCE_THRESHOLD_M = 0.035
+WHITE_MIN_FIT_SPAN_M = 0.08
+WHITE_LEFT_COLOR = (255, 255, 0)
+WHITE_RIGHT_COLOR = (255, 0, 255)
+
 
 # ============================================================
 # 4. Metric BEV
@@ -845,12 +864,56 @@ def draw_result_path(bev_image, result):
         )
 
 
+def draw_white_boundary_fits(
+    bev_image,
+    boundaries
+):
+    """Draw finite observed white-boundary fits on an existing BEV panel."""
+
+    for line, points, color in boundaries:
+        start = None
+        end = None
+        longest_distance = -1.0
+
+        for i in range(len(points)):
+            for j in range(i + 1, len(points)):
+                distance = point_distance(
+                    points[i],
+                    points[j]
+                )
+                if distance > longest_distance:
+                    longest_distance = distance
+                    start = project_point_to_line(
+                        points[i],
+                        line
+                    )
+                    end = project_point_to_line(
+                        points[j],
+                        line
+                    )
+
+        if start is None or end is None:
+            continue
+
+        start_pixel = metric_to_bev_pixel(start)
+        end_pixel = metric_to_bev_pixel(end)
+        cv2.line(
+            bev_image,
+            start_pixel,
+            end_pixel,
+            color,
+            2,
+            cv2.LINE_AA
+        )
+
+
 def render_color_bev_path(
     frame,
     result,
     map_x,
     map_y,
-    drivable_bev
+    drivable_bev,
+    hsv_roi
 ):
     """Render color result and drivable mask side by side for debugging."""
 
@@ -869,6 +932,17 @@ def render_color_bev_path(
         cv2.COLOR_GRAY2BGR
     )
 
+    white_boundaries = detect_white_boundaries(
+        hsv_roi
+    )
+    draw_white_boundary_fits(
+        color_bev,
+        white_boundaries
+    )
+    draw_white_boundary_fits(
+        drivable_view,
+        white_boundaries
+    )
     draw_result_path(color_bev, result)
     draw_result_path(drivable_view, result)
 
@@ -1386,6 +1460,161 @@ def get_inlier_points(
         )
         < RANSAC_DISTANCE_THRESHOLD
     ]
+
+
+def extract_white_boundary_points(
+    white_mask,
+    side
+):
+    """Extract the road-side edge of the largest white component per side."""
+
+    roi_mask = white_mask[
+        WHITE_ROI_Y_START:IMAGE_HEIGHT,
+        :
+    ]
+    (
+        component_count,
+        labels,
+        stats,
+        centroids
+    ) = cv2.connectedComponentsWithStats(
+        roi_mask,
+        connectivity=8
+    )
+
+    candidate_labels = []
+    for label in range(1, component_count):
+        area = stats[label, cv2.CC_STAT_AREA]
+        center_x = centroids[label, 0]
+        if area < WHITE_MIN_COMPONENT_AREA:
+            continue
+        if side == "left" and center_x >= CX:
+            continue
+        if side == "right" and center_x < CX:
+            continue
+        candidate_labels.append(label)
+
+    if not candidate_labels:
+        return []
+
+    selected_label = max(
+        candidate_labels,
+        key=lambda label: stats[
+            label,
+            cv2.CC_STAT_AREA
+        ]
+    )
+    points = []
+
+    for local_v in range(
+        0,
+        roi_mask.shape[0],
+        WHITE_ROW_STEP_PX
+    ):
+        component_x = np.flatnonzero(
+            labels[local_v] == selected_label
+        )
+        if component_x.size == 0:
+            continue
+
+        # 왼쪽 흰선은 가장 오른쪽, 오른쪽 흰선은 가장 왼쪽이
+        # 도로와 맞닿는 안쪽 경계이다.
+        if side == "left":
+            image_u = int(component_x[-1])
+        else:
+            image_u = int(component_x[0])
+        image_v = local_v + WHITE_ROI_Y_START
+        metric = pixel_to_ground(
+            image_u,
+            image_v
+        )
+        if metric is None:
+            continue
+        if not (
+            BEV_X_MIN <= metric.x <= BEV_X_MAX
+            and BEV_Y_MIN <= metric.y <= BEV_Y_MAX
+        ):
+            continue
+        points.append(metric)
+
+    return points
+
+
+def fit_white_boundary(points):
+    """Fit and trim one observed white road boundary in metric coordinates."""
+
+    if len(points) < WHITE_MIN_FIT_POINTS:
+        return LineModel(), []
+
+    initial_line = refine_line(
+        points,
+        list(range(len(points)))
+    )
+    if not initial_line.valid:
+        return LineModel(), []
+
+    inlier_points = [
+        point
+        for point in points
+        if point_line_distance(
+            point,
+            initial_line
+        ) <= WHITE_FIT_DISTANCE_THRESHOLD_M
+    ]
+    if len(inlier_points) < WHITE_MIN_FIT_POINTS:
+        return LineModel(), []
+    if point_set_span(inlier_points) < WHITE_MIN_FIT_SPAN_M:
+        return LineModel(), []
+
+    fitted_line = refine_line(
+        inlier_points,
+        list(range(len(inlier_points)))
+    )
+    if not fitted_line.valid:
+        return LineModel(), []
+
+    final_points = [
+        point
+        for point in inlier_points
+        if point_line_distance(
+            point,
+            fitted_line
+        ) <= WHITE_FIT_DISTANCE_THRESHOLD_M
+    ]
+    if len(final_points) < WHITE_MIN_FIT_POINTS:
+        return LineModel(), []
+
+    return fitted_line, final_points
+
+
+def detect_white_boundaries(hsv_roi):
+    """Return fitted left/right white boundaries for debug visualization."""
+
+    white_mask = make_roi_color_mask(
+        hsv_roi,
+        WHITE_LOW,
+        WHITE_HIGH
+    )
+    white_mask[:WHITE_ROI_Y_START, :] = 0
+
+    boundaries = []
+    for side, color in (
+        ("left", WHITE_LEFT_COLOR),
+        ("right", WHITE_RIGHT_COLOR)
+    ):
+        points = extract_white_boundary_points(
+            white_mask,
+            side
+        )
+        line, inliers = fit_white_boundary(
+            points
+        )
+        if line.valid and inliers:
+            boundaries.append(
+                (line, inliers, color)
+            )
+
+    return boundaries
 
 
 def build_primary_chain(points, start, second):
@@ -2770,7 +2999,8 @@ def main():
                     result,
                     bev_map_x,
                     bev_map_y,
-                    drivable_bev
+                    drivable_bev,
+                    hsv_roi
                 )
                 web_viewer.publish(color_bev)
                 visualization_time_total_sec += (
