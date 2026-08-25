@@ -110,6 +110,14 @@ class TrafficLightDetector(Node):
 
         super().__init__("traffic_light_detector")
 
+        # ROI 를 파라미터로 연다. **기본값은 기존 상수 그대로**라 동작은 안 바뀐다.
+        # 실차에서는 출발 위치와 신호등 위치가 고정이라 이 창 하나로 충분하지만,
+        # 그 위치가 카메라 화각 안 어디에 오는지는 그날 재봐야 한다.
+        #   ros2 run amet_perception traffic_light_node --ros-args -p roi_x_start:=280
+        self._roi_x_start = int(
+            self.declare_parameter("roi_x_start", ROI_X_START).value
+        )
+
         # GREEN 연속 검출 횟수
         self.green_count = 0
 
@@ -200,7 +208,7 @@ class TrafficLightDetector(Node):
         # ROI Check
         # ====================================================
 
-        if width <= ROI_X_START:
+        if width <= self._roi_x_start:
             return
 
 
@@ -213,7 +221,7 @@ class TrafficLightDetector(Node):
 
         roi = frame[
             :,
-            ROI_X_START:width
+            self._roi_x_start:width
         ]
 
 
@@ -400,8 +408,8 @@ class TrafficLightDetector(Node):
         # ROI 시작 위치 표시
         cv2.line(
             debug,
-            (ROI_X_START, 0),
-            (ROI_X_START, height - 1),
+            (self._roi_x_start, 0),
+            (self._roi_x_start, height - 1),
             (255, 255, 255),
             2
         )
