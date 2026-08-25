@@ -521,10 +521,11 @@ private:
     if (last_reported_state_ != tracking_state) {
       RCLCPP_INFO(
         get_logger(),
-        "Driving mode[%u]=%s: heading_change=%.1fdeg speed_setting=%.3fm/s speed_command=%.3fm/s LD=%.3fm segment=%zu route_error=%.3fm offset=%.3fm safe=%zu/%zu",
+        "Driving mode[%u]=%s: heading_change=%.1fdeg signed_heading_change=%.1fdeg speed_setting=%.3fm/s speed_command=%.3fm/s LD=%.3fm segment=%zu route_error=%.3fm offset=%.3fm safe=%zu/%zu",
         static_cast<unsigned int>(driving_mode.mode),
         std::string(DrivingModeName(driving_mode.mode)).c_str(),
         driving_mode.maximum_heading_change_rad * 180.0 / c_PI,
+        driving_mode.signed_maximum_heading_change_rad * 180.0 / c_PI,
         active_control_parameters.cruise_speed_mps,
         command.linear_velocity_mps, command.lookahead_distance_m,
         route_segment_index, route_distance_m,

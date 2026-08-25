@@ -150,12 +150,18 @@ TEST(GlobalCalculation, SelectsDrivingModeFromUpcomingHeadingChange)
   const auto corner = SelectDrivingMode(
     {{0.2, 0.0}, {0.7, 0.0}, {0.7, 1.0}}, false, 2.0,
     s_curve_threshold, corner_threshold, s_curve_reentry_threshold);
+  const auto right_corner = SelectDrivingMode(
+    {{0.2, 0.0}, {0.7, 0.0}, {0.7, -1.0}}, false, 2.0,
+    s_curve_threshold, corner_threshold, s_curve_reentry_threshold);
 
   EXPECT_EQ(straight.mode, DrivingMode::kStraight);
   EXPECT_EQ(s_curve.mode, DrivingMode::kSCurve);
   EXPECT_EQ(corner.mode, DrivingMode::kCorner);
+  EXPECT_EQ(right_corner.mode, DrivingMode::kSCurve);
   EXPECT_NEAR(s_curve.maximum_heading_change_rad, 45.0 * c_PI / 180.0, 1e-12);
   EXPECT_NEAR(corner.maximum_heading_change_rad, c_PI / 2.0, 1e-12);
+  EXPECT_NEAR(corner.signed_maximum_heading_change_rad, c_PI / 2.0, 1e-12);
+  EXPECT_NEAR(right_corner.signed_maximum_heading_change_rad, -c_PI / 2.0, 1e-12);
 }
 
 TEST(GlobalCalculation, ReentersSCurveModeAtHundredDegrees)

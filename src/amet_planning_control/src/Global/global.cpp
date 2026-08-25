@@ -367,9 +367,12 @@ DrivingModeSelection SelectDrivingMode(
     const float64 length = Normalize2D(dx, dy);
     if (length > std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
       const float64 heading = std::atan2(dy, dx);
-      result.maximum_heading_change_rad = std::max(
-        result.maximum_heading_change_rad,
-        std::abs(NormalizeAngle(heading - initial_heading)));
+      const float64 signed_heading_change = NormalizeAngle(heading - initial_heading);
+      const float64 absolute_heading_change = std::abs(signed_heading_change);
+      if (absolute_heading_change > result.maximum_heading_change_rad) {
+        result.maximum_heading_change_rad = absolute_heading_change;
+        result.signed_maximum_heading_change_rad = signed_heading_change;
+      }
       remaining_distance -= std::min(remaining_distance, length);
     }
     segment_start = segment_end;
@@ -378,7 +381,9 @@ DrivingModeSelection SelectDrivingMode(
   if (result.maximum_heading_change_rad >= s_curve_reentry_heading_change_rad) {
     result.mode = DrivingMode::kSCurve;
   } else if (result.maximum_heading_change_rad >= corner_min_heading_change_rad) {
-    result.mode = DrivingMode::kCorner;
+    // base_link에서 음의 헤딩 변화는 우회전이므로 S-curve 파라미터를 사용한다.
+    result.mode = result.signed_maximum_heading_change_rad < 0.0 ?
+      DrivingMode::kSCurve : DrivingMode::kCorner;
   } else if (result.maximum_heading_change_rad >= s_curve_min_heading_change_rad) {
     result.mode = DrivingMode::kSCurve;
   }

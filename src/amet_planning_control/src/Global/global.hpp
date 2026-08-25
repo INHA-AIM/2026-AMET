@@ -140,6 +140,7 @@ struct DrivingModeSelection
 {
   DrivingMode mode{DrivingMode::kStraight};
   float64 maximum_heading_change_rad{0.0};
+  float64 signed_maximum_heading_change_rad{0.0};
 };
 
 enum class PlanningStatus {kPlanned, kInvalidReference, kNoSafePath};
