@@ -46,8 +46,15 @@ def keep_vehicle_connected(
     seed_x_ratio=(0.25, 0.75),
     seed_y_min_ratio=0.82,
     min_area=200,
+    preserve_largest_when_unseeded=True,
 ) -> np.ndarray:
-    """Keep road components touching the broad bottom-centre vehicle seed."""
+    """Prefer vehicle-connected road, preserving the largest visible fallback.
+
+    The fallback matters after an off-track excursion or forced relocation: the
+    camera can still see the track while the bottom-centre seed contains only
+    grass.  Returning an empty mask in that state discards a valid recovery cue.
+    Small remote islands are still rejected by the area check.
+    """
 
     binary = (mask > 0).astype(np.uint8)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
@@ -57,7 +64,12 @@ def keep_vehicle_connected(
     seeds = np.unique(labels[y0:, x0:x1])
     valid = [index for index in seeds if index and stats[index, cv2.CC_STAT_AREA] >= min_area]
     if not valid:
-        return np.zeros_like(mask, dtype=np.uint8)
+        if not preserve_largest_when_unseeded or count <= 1:
+            return np.zeros_like(mask, dtype=np.uint8)
+        largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        if stats[largest, cv2.CC_STAT_AREA] < min_area:
+            return np.zeros_like(mask, dtype=np.uint8)
+        valid = [largest]
     return np.where(np.isin(labels, valid), 255, 0).astype(np.uint8)
 
 

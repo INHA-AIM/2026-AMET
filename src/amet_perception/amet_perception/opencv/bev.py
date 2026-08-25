@@ -143,7 +143,7 @@ CY = IMAGE_HEIGHT / 2.0
 # 를 **함께** 재봐야 한다. 셋 다 같은 오차를 서로 다른 자리에서 흡수하고 있다.
 #
 # 담당: 장원태(BEV). 2026-08-24 안승현 확인 후 15 -> 17.
-CAMERA_PITCH_DOWN_DEG = 17
+CAMERA_PITCH_DOWN_DEG = 21
 
 # 내부 계산용 radian
 CAMERA_PITCH_DOWN_RAD = math.radians(
@@ -162,12 +162,12 @@ CAMERA_Z = 0.138362
 # ============================================================
 
 YELLOW_LOW = np.array(
-    [0, 76, 90],
+    [0, 69, 158],
     dtype=np.uint8
 )
 
 YELLOW_HIGH = np.array(
-    [24, 255, 255],
+    [18, 255, 255],
     dtype=np.uint8
 )
 
@@ -175,12 +175,12 @@ YELLOW_HIGH = np.array(
 # 이 범위는 line1 검출에는 사용하지 않고, line1과 연결되는 line2 후보를
 # 찾을 때만 제한적으로 사용한다.
 DISTANT_YELLOW_LOW = np.array(
-    [0, 45, 55],
+    [0, 55, 100],
     dtype=np.uint8
 )
 
 DISTANT_YELLOW_HIGH = np.array(
-    [52, 255, 255],
+    [18, 255, 255],
     dtype=np.uint8
 )
 
@@ -320,6 +320,11 @@ YELLOW_ROAD_CONTACT_KERNEL_SIZE = 5
 # 시작점이 없는 성분은 주행 가능 영역으로 인정하지 않는다.
 ROAD_BEV_MIN_COMPONENT_AREA = 20
 ROAD_BEV_MAX_SEED_DISTANCE_M = 0.25
+
+# 2026-HMAAC의 largest_component_center()와 동일하게 가장 큰 contour가
+# 이 면적보다 작으면 중심점을 무효로 처리한다.
+DRIVABLE_CENTER_MIN_AREA_PX = 1000.0
+DRIVABLE_CENTER_COLOR = (0, 0, 255)
 _road_image_rows, _road_image_columns = np.ogrid[
     :IMAGE_HEIGHT,
     :IMAGE_WIDTH
@@ -400,6 +405,9 @@ PRIMARY_START_X_WINDOW_M = 0.12
 PRIMARY_MAX_POINT_GAP_M = 0.35
 PRIMARY_MIN_POINT_ADVANCE_M = 0.02
 PRIMARY_MIN_SPAN_M = 0.12
+# line1의 가장 가까운 시작점이 영상 상단에만 있으면 도로 밖 노란
+# 글자나 시설물일 가능성이 높으므로 원본 영상 y=0~180은 거부한다.
+PRIMARY_START_REJECT_MAX_IMAGE_Y_PX = 180.0
 # ㄱ자 도로의 코너 접근 중에는 화면의 정상 점선도 차량 전방 기준
 # 약 70도까지 기울 수 있다. 완전한 횡방향(90도)만 막는다.
 PRIMARY_MAX_HEADING_DEG = 85.0
@@ -408,6 +416,9 @@ PRIMARY_MAX_HEADING_DEG = 85.0
 MIN_SECOND_LINE_INLIERS = 3
 MIN_SECOND_LINE_SPAN_M = 0.25
 MAX_CORNER_ENDPOINT_GAP_M = 0.30
+# 코너는 line1의 관측 끝점보다 앞쪽(차량 쪽)에 생기면 안 된다.
+# 직선 피팅 오차만큼만 끝점 안쪽 교차를 허용한다.
+MAX_CORNER_LINE1_END_BACKTRACK_M = RANSAC_DISTANCE_THRESHOLD
 MAX_SECOND_LINE_POINT_GAP_M = 0.30
 MIN_SECOND_POINTS_NEAR_CORNER = 2
 
@@ -1062,6 +1073,96 @@ def keep_vehicle_connected_bev(drivable_bev):
     )
 
 
+def largest_component_center(
+    mask,
+    minimum_area=DRIVABLE_CENTER_MIN_AREA_PX
+):
+    """Return ((column, row), area) for the largest filled component."""
+
+    if mask.size == 0:
+        return None, 0.0
+
+    contours, _hierarchy = cv2.findContours(
+        cv2.convertScaleAbs(mask),
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE
+    )
+    if not contours:
+        return None, 0.0
+
+    contour = max(contours, key=cv2.contourArea)
+    area = float(cv2.contourArea(contour))
+    moments = cv2.moments(contour)
+    if area < minimum_area or moments["m00"] <= 0.0:
+        return None, area
+
+    center_column = float(moments["m10"] / moments["m00"])
+    center_row = float(moments["m01"] / moments["m00"])
+
+    # 오목한 contour의 면적 중심은 수학적으로 contour 밖에 생길 수
+    # 있다. 중심 픽셀이 실제 성분 밖이면 가장 가까운 내부 픽셀로
+    # 옮겨, 판단 및 디버그에 쓰는 점이 항상 주행 가능 영역 안에
+    # 있도록 보장한다.
+    rounded_column = int(round(center_column))
+    rounded_row = int(round(center_row))
+    inside_image = (
+        0 <= rounded_column < mask.shape[1]
+        and 0 <= rounded_row < mask.shape[0]
+    )
+    if not inside_image or mask[rounded_row, rounded_column] == 0:
+        component_mask = np.zeros(mask.shape[:2], dtype=np.uint8)
+        cv2.drawContours(
+            component_mask,
+            [contour],
+            -1,
+            255,
+            cv2.FILLED
+        )
+        component_pixels = cv2.findNonZero(component_mask)
+        if component_pixels is None:
+            return None, area
+        coordinates = component_pixels[:, 0, :].astype(np.float64)
+        offsets = coordinates - np.array(
+            [center_column, center_row],
+            dtype=np.float64
+        )
+        nearest_index = int(np.argmin(np.einsum(
+            "ij,ij->i",
+            offsets,
+            offsets
+        )))
+        center_column, center_row = coordinates[nearest_index]
+
+    return (float(center_column), float(center_row)), area
+
+
+def extract_drivable_center_path(drivable_bev):
+    """Place the largest component's moment centre in metric BEV.
+
+    2026-HMAAC의 ``largest_component_center()``처럼 contour moment로
+    중심 열을 계산하고, 실제 위치에 표시하기 위해 중심 행도 함께 쓴다.
+    반환값은 다점 궤적이 아니라 단일 조향 기준점이다.
+    """
+
+    if drivable_bev.shape != (BEV_HEIGHT, BEV_WIDTH):
+        raise ValueError(
+            "drivable_bev must match the metric BEV size"
+        )
+
+    center_pixel, _area = largest_component_center(
+        drivable_bev
+    )
+    if center_pixel is None:
+        return []
+    center_column, center_row = center_pixel
+    return [MetricPoint(
+        BEV_X_MAX
+        - (center_row + 0.5) * BEV_RESOLUTION,
+        BEV_Y_MAX
+        - (center_column + 0.5) * BEV_RESOLUTION
+    )]
+
+
 def make_planning_drivable_data(drivable_bev):
     """Convert debug-oriented BEV pixels to vehicle-frame 1cm grid data."""
 
@@ -1130,6 +1231,33 @@ def draw_result_path(
             False,
             (0, 255, 0),
             2,
+            cv2.LINE_AA
+        )
+
+
+def draw_drivable_center_path(bev_image, path):
+    """Draw the largest drivable component's moment centre."""
+
+    pixels = np.asarray(
+        [metric_to_bev_pixel(point) for point in path],
+        dtype=np.int32
+    )
+    if len(pixels) >= 2:
+        cv2.polylines(
+            bev_image,
+            [pixels],
+            False,
+            DRIVABLE_CENTER_COLOR,
+            2,
+            cv2.LINE_AA
+        )
+    for pixel in pixels:
+        cv2.circle(
+            bev_image,
+            tuple(pixel),
+            6,
+            DRIVABLE_CENTER_COLOR,
+            -1,
             cv2.LINE_AA
         )
 
@@ -1556,6 +1684,7 @@ def render_color_bev_path(
     map_x,
     map_y,
     drivable_bev,
+    drivable_center_path,
     white_bev,
     white_result
 ):
@@ -1570,7 +1699,7 @@ def render_color_bev_path(
         borderValue=(0, 0, 0)
     )
     # 왼쪽: 원본 컬러 BEV와 최종 노란 중앙 경로.
-    # 가운데: 주행 가능 영역 이진 마스크.
+    # 가운데: 주행 가능 영역 이진 마스크와 그 중심 궤적만 표시한다.
     # 오른쪽: 흰색 이진 BEV와 토픽으로 전달하는 5개 흰선 경로.
     drivable_view = cv2.cvtColor(
         drivable_bev,
@@ -1600,20 +1729,24 @@ def render_color_bev_path(
             color,
             pixels
         )
-        draw_white_path_result(
-            drivable_view,
-            path_result,
-            color,
-            pixels
-        )
     path_pixels = result_path_pixels(result)
     draw_result_path(
         color_bev,
         path_pixels=path_pixels
     )
-    draw_result_path(
+    draw_drivable_center_path(
         drivable_view,
-        path_pixels=path_pixels
+        drivable_center_path
+    )
+    cv2.putText(
+        drivable_view,
+        "DRIVABLE CENTER",
+        (5, BEV_HEIGHT - 8),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.38,
+        DRIVABLE_CENTER_COLOR,
+        1,
+        cv2.LINE_AA
     )
     draw_white_lane_geometry(
         white_geometry_view,
@@ -2585,12 +2718,19 @@ def detect_white_boundaries(
     return boundaries
 
 
-def build_primary_chain(points, start, second):
+def build_primary_chain(
+    points,
+    start_index,
+    second_index,
+    point_x,
+    point_y,
+    pairwise_distances
+):
     """Follow one straight, gap-limited centroid chain from a near point."""
 
-    dx = second.x - start.x
-    dy = second.y - start.y
-    gap = math.hypot(dx, dy)
+    dx = point_x[second_index] - point_x[start_index]
+    dy = point_y[second_index] - point_y[start_index]
+    gap = pairwise_distances[start_index, second_index]
 
     if (
         dx < PRIMARY_MIN_POINT_ADVANCE_M
@@ -2606,50 +2746,55 @@ def build_primary_chain(points, start, second):
     if heading_deg > PRIMARY_MAX_HEADING_DEG:
         return []
 
-    candidate = line_from_two_points(
-        start,
-        second
-    )
-    if not candidate.valid:
-        return []
-
     direction_x = dx / gap
     direction_y = dy / gap
-    ordered = []
+    start_x = point_x[start_index]
+    start_y = point_y[start_index]
+    ordered_indices = []
 
-    for point in points:
+    # 한 프레임의 중심점은 보통 10개 안팎이므로 후보마다 NumPy 임시
+    # 배열을 만드는 것보다, 위에서 한 번 만든 좌표/거리 배열을 읽는
+    # 짧은 반복이 더 빠르다.
+    for point_index in range(len(points)):
+        relative_x = point_x[point_index] - start_x
+        relative_y = point_y[point_index] - start_y
         along = (
-            (point.x - start.x) * direction_x
-            + (point.y - start.y) * direction_y
+            relative_x * direction_x
+            + relative_y * direction_y
         )
         if along < -RANSAC_DISTANCE_THRESHOLD:
             continue
-        if (
-            point_line_distance(point, candidate)
-            >= RANSAC_DISTANCE_THRESHOLD
-        ):
+        line_distance = abs(
+            relative_x * direction_y
+            - relative_y * direction_x
+        )
+        if line_distance >= RANSAC_DISTANCE_THRESHOLD:
             continue
-        ordered.append((along, point))
+        ordered_indices.append((along, point_index))
 
-    ordered.sort(key=lambda item: item[0])
-    chain = [start]
-    last = start
+    ordered_indices.sort(key=lambda item: item[0])
+
+    chain = [points[start_index]]
+    last_index = start_index
     last_along = 0.0
 
-    for along, point in ordered:
-        if point is start:
+    for along, point_index in ordered_indices:
+        if point_index == start_index:
             continue
         if along <= last_along + 1e-6:
             continue
 
-        point_gap = point_distance(last, point)
+        point_gap = pairwise_distances[
+            last_index,
+            point_index
+        ]
         if point_gap > PRIMARY_MAX_POINT_GAP_M:
             # 같은 무한 직선 위라도 중간 관측이 끊겼으면 도로 밖 물체로
             # 이어 붙이지 않는다.
             break
 
-        chain.append(point)
-        last = point
+        chain.append(points[point_index])
+        last_index = point_index
         last_along = along
 
     return chain
@@ -2661,39 +2806,61 @@ def select_continuous_primary_points(points):
     if len(points) < MIN_LINE_INLIERS:
         return []
 
-    nearest_x = min(point.x for point in points)
+    point_xy = np.asarray(
+        [(point.x, point.y) for point in points],
+        dtype=np.float64
+    )
+    point_x = point_xy[:, 0]
+    point_y = point_xy[:, 1]
+    coordinate_differences = (
+        point_xy[:, None, :]
+        - point_xy[None, :, :]
+    )
+    pairwise_distances = np.hypot(
+        coordinate_differences[:, :, 0],
+        coordinate_differences[:, :, 1]
+    )
+
+    nearest_x = float(np.min(point_x))
     start_x_max = min(
         PRIMARY_SEED_MAX_X_M,
         nearest_x + PRIMARY_START_X_WINDOW_M
     )
-    start_points = [
-        point
-        for point in points
-        if point.x <= start_x_max
-    ]
+    start_indices = np.flatnonzero(
+        point_x <= start_x_max
+    )
 
     # 차량 가까이에 실제 노란 점이 없으면 멀리 있는 차량이나 시설물만으로
     # 주행선을 새로 만들지 않는다.
-    if not start_points:
+    if not len(start_indices):
         return []
 
     best_chain = []
     best_score = None
 
-    for start in start_points:
-        for second in points:
-            if second is start:
+    for start_index_value in start_indices:
+        start_index = int(start_index_value)
+        for second_index in range(len(points)):
+            if second_index == start_index:
                 continue
 
             chain = build_primary_chain(
                 points,
-                start,
-                second
+                start_index,
+                second_index,
+                point_x,
+                point_y,
+                pairwise_distances
             )
             if len(chain) < MIN_LINE_INLIERS:
                 continue
 
-            span = point_set_span(chain)
+            # build_primary_chain()이 후보선 진행 방향으로 정렬했으므로
+            # 모든 점 쌍을 다시 비교하지 않고 양 끝점 거리만 사용한다.
+            span = point_distance(
+                chain[0],
+                chain[-1]
+            )
             if span < PRIMARY_MIN_SPAN_M:
                 continue
 
@@ -2702,7 +2869,7 @@ def select_continuous_primary_points(points):
             score = (
                 len(chain),
                 span,
-                -start.x
+                -points[start_index].x
             )
             if best_score is None or score > best_score:
                 best_score = score
@@ -2718,6 +2885,17 @@ def fit_primary_line(points):
         points
     )
     if len(primary_points) < MIN_LINE_INLIERS:
+        return LineModel(), []
+
+    start_pixel = ground_to_pixel(
+        primary_points[0].x,
+        primary_points[0].y
+    )
+    if (
+        start_pixel is None
+        or start_pixel[1]
+        <= PRIMARY_START_REJECT_MAX_IMAGE_Y_PX
+    ):
         return LineModel(), []
 
     line = refine_line(
@@ -2852,11 +3030,83 @@ def nearest_point_distance(reference, points):
     )
 
 
+def primary_line_endpoints(line, points):
+    """Return the vehicle-near start and observed far end of line1."""
+
+    if not line.valid or not points:
+        return None, None
+
+    start = nearest_projected_point(
+        points,
+        line
+    )
+    if start is None:
+        return None, None
+
+    end = farthest_projected_point(
+        points,
+        line,
+        start
+    )
+    return start, end
+
+
+def corner_connects_to_primary_end(
+    corner,
+    line1,
+    line1_points,
+    line1_start=None,
+    line1_end=None
+):
+    """Accept a corner only at or just beyond line1's observed far end."""
+
+    if line1_start is None or line1_end is None:
+        line1_start, line1_end = primary_line_endpoints(
+            line1,
+            line1_points
+        )
+    if line1_start is None or line1_end is None:
+        return False
+
+    line1_length = point_distance(
+        line1_start,
+        line1_end
+    )
+    if line1_length < 1e-8:
+        return False
+
+    if (
+        point_distance(corner, line1_end)
+        > MAX_CORNER_ENDPOINT_GAP_M
+    ):
+        return False
+
+    direction_x = (
+        line1_end.x - line1_start.x
+    ) / line1_length
+    direction_y = (
+        line1_end.y - line1_start.y
+    ) / line1_length
+    beyond_end = (
+        (corner.x - line1_end.x) * direction_x
+        + (corner.y - line1_end.y) * direction_y
+    )
+
+    # 무한직선 교차점이 line1의 중간이나 차량 가까운 시작점에 생기면
+    # 실제 관측 끝점과의 거리가 30 cm 이내여도 코너로 인정하지 않는다.
+    return (
+        beyond_end
+        >= -MAX_CORNER_LINE1_END_BACKTRACK_M
+    )
+
+
 def connected_corner_candidate(
     line1,
     line1_points,
     line2,
-    line2_points
+    line2_points,
+    line1_start=None,
+    line1_end=None
 ):
     """Accept line2 only when its measured segment connects to line1."""
 
@@ -2889,13 +3139,14 @@ def connected_corner_candidate(
     ):
         return None
 
-    # 무한 직선끼리 교차하는 것만으로는 부족하다. 실제로 관측된 두 선분의
-    # 끝이 교차점 가까이에 있어야 도로의 연속된 코너로 판단한다.
-    if (
-        nearest_point_distance(
-            corner,
-            line1_points
-        ) > MAX_CORNER_ENDPOINT_GAP_M
+    # line1의 아무 점이 아니라 차량에서 먼 실제 관측 끝점에만 line2를
+    # 연결한다. 선분 중간이나 시작점에서 생긴 가상 교차점은 거부한다.
+    if not corner_connects_to_primary_end(
+        corner,
+        line1,
+        line1_points,
+        line1_start,
+        line1_end
     ):
         return None
 
@@ -2996,6 +3247,13 @@ def fit_connected_second_line(
     if not line1.valid or not line1_points:
         return LineModel(), [], None
 
+    line1_start, line1_end = primary_line_endpoints(
+        line1,
+        line1_points
+    )
+    if line1_start is None or line1_end is None:
+        return LineModel(), [], None
+
     line1_end_x = max(
         point.x
         for point in line1_points
@@ -3054,11 +3312,13 @@ def fit_connected_second_line(
             ):
                 continue
 
-            line1_gap = nearest_point_distance(
+            if not corner_connects_to_primary_end(
                 corner,
-                line1_points
-            )
-            if line1_gap > MAX_CORNER_ENDPOINT_GAP_M:
+                line1,
+                line1_points,
+                line1_start,
+                line1_end
+            ):
                 continue
 
             base_direction = line_direction(candidate)
@@ -3117,7 +3377,9 @@ def fit_connected_second_line(
                     line1,
                     line1_points,
                     refined,
-                    refined_chain
+                    refined_chain,
+                    line1_start,
+                    line1_end
                 )
                 if accepted_corner is None:
                     continue
@@ -3126,9 +3388,9 @@ def fit_connected_second_line(
                     accepted_corner,
                     refined_chain
                 )
-                accepted_line1_gap = nearest_point_distance(
+                accepted_line1_gap = point_distance(
                     accepted_corner,
-                    line1_points
+                    line1_end
                 )
                 span = point_set_span(
                     refined_chain,
@@ -3634,56 +3896,12 @@ def process_frame(
     outgoing_end = None
 
     if has_corner:
-
-        near1 = (
-            nearest_projected_point(
-                line1_points,
-                line1
-            )
-        )
-
-        near2 = (
-            nearest_projected_point(
-                line2_points,
-                line2
-            )
-        )
-
-        d1 = math.hypot(
-            near1.x,
-            near1.y
-        )
-
-        d2 = math.hypot(
-            near2.x,
-            near2.y
-        )
-
-        if d1 <= d2:
-
-            incoming_line = line1
-            outgoing_line = line2
-
-            incoming_points = (
-                line1_points
-            )
-
-            outgoing_points = (
-                line2_points
-            )
-
-        else:
-
-            incoming_line = line2
-            outgoing_line = line1
-
-            incoming_points = (
-                line2_points
-            )
-
-            outgoing_points = (
-                line1_points
-            )
+        # line1은 차량 가까운 점에서 시작하도록 이미 선택된 진입선이다.
+        # 거리 비교로 line1/line2를 뒤집지 않고 line2를 진출선으로 고정한다.
+        incoming_line = line1
+        outgoing_line = line2
+        incoming_points = line1_points
+        outgoing_points = line2_points
 
         incoming_start = (
             nearest_projected_point(
@@ -3979,6 +4197,9 @@ def main():
                 bev_map_y,
                 yellow_mask
             )
+            drivable_center_path = extract_drivable_center_path(
+                drivable_bev
+            )
             # 흰선은 GUI 전용 정보가 아니다. 시각화 OFF에서도 계산해
             # 같은 프레임의 판단제어 메시지에 5개 경로를 포함한다.
             white_bev, white_result = process_white_lanes(
@@ -4016,6 +4237,7 @@ def main():
                     bev_map_x,
                     bev_map_y,
                     drivable_bev,
+                    drivable_center_path,
                     white_bev,
                     white_result
                 )
@@ -4085,6 +4307,8 @@ def main():
                     f"centroids={result.accepted_centroid_count}/"
                     f"{result.raw_centroid_count}, "
                     f"path={len(result.path)}, "
+                    "drivable_center="
+                    f"{bool(drivable_center_path)}, "
                     f"corner={result.has_corner}, "
                     f"confidence={result.confidence:.2f}"
                 )
@@ -4096,12 +4320,15 @@ def main():
                 visualization_time_total_sec = 0.0
 
     except KeyboardInterrupt:
-        node.get_logger().info("Ctrl+C detected")
+        # rclpy의 SIGINT 처리기가 ROS context를 먼저 닫을 수 있으므로
+        # 종료 알림은 rosout publisher 대신 표준 출력으로 남긴다.
+        print("Ctrl+C detected", flush=True)
     finally:
         if web_viewer is not None:
             web_viewer.close()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":
