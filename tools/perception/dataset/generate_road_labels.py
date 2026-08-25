@@ -36,15 +36,11 @@ import label_refine  # noqa: E402
 from road_label_geometry import (  # noqa: E402
     BOUNDARY_BAND_HALF_WIDTH_M,
     BOUNDARY_SNAP_MAX_PX,
-    ASPHALT_EDGE_GROWTH_MAX_PX,
-    ASPHALT_ROAD_CONTACT_GAP_PX,
     CENTER_BAND_HALF_WIDTH_M,
-    DISTANT_COLOR_PRUNE_MAX_ROW,
     LOCAL_ROUTE_AHEAD_M,
     LOCAL_ROUTE_BEHIND_M,
     LOCAL_ROUTE_TRUST_AHEAD_M,
     RouteGeometry,
-    ROAD_EFFECTIVE_PITCH_DOWN_DEG,
     ROAD_PROJECTION_ROW_OFFSET_PX,
     boundary_row_steps,
     build_source_layers,
@@ -110,7 +106,15 @@ def resolve_route(world_payload: dict) -> tuple[Path, RouteGeometry]:
 def configured_sim_pitch_down_deg() -> float:
     """Read the simulator camera command; it is the projection source of truth."""
 
-    path = dataset_manifest.REPO_ROOT / "config" / "sim" / "system.yaml"
+    # ``config/system.yaml`` is the canonical location after the camera/lidar/
+    # planning settings were consolidated.  The old per-profile path is still
+    # accepted so an older checkout, or a worktree holding recorded sessions,
+    # can regenerate labels without being updated first.
+    path = dataset_manifest.REPO_ROOT / "config" / "system.yaml"
+    if not path.is_file():
+        path = dataset_manifest.REPO_ROOT / "config" / "sim" / "system.yaml"
+    if not path.is_file():
+        raise SystemExit(f"camera settings not found: {path}")
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     return float(config["camera_pose_hold"]["ros__parameters"]["tilt_down_deg"])
 
@@ -213,7 +217,7 @@ def write_schema(
     stats: dict,
 ) -> None:
     schema = {
-        "schema_version": 5,
+        "schema_version": 7,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "git_commit": dataset_manifest.get_git_commit(),
         "world_id": world_payload.get("world_id"),
@@ -238,19 +242,14 @@ def write_schema(
             "visible_boundary_snap_max_px": BOUNDARY_SNAP_MAX_PX,
             "boundary_identity": "projected route edge; never image-half x<width/2",
             "boundary_gap_fill": "smoothed per-edge residual over curved route projection",
-            "close_asphalt_recovery": "team BEV connected asphalt + touching yellow; only overlapping/near-contact row runs may extend road",
-            "close_asphalt_max_edge_growth_px": ASPHALT_EDGE_GROWTH_MAX_PX,
-            "close_asphalt_contact_gap_px": ASPHALT_ROAD_CONTACT_GAP_PX,
-            "distant_color_prune_max_row": DISTANT_COLOR_PRUNE_MAX_ROW,
-            "distant_color_prune": "remove grass unsupported by connected road/white; detached route becomes ignore",
             "local_route_behind_m": LOCAL_ROUTE_BEHIND_M,
             "local_route_ahead_m": LOCAL_ROUTE_AHEAD_M,
             "local_route_trust_ahead_m": LOCAL_ROUTE_TRUST_AHEAD_M,
-            "projection_pitch_down_deg": ROAD_EFFECTIVE_PITCH_DOWN_DEG,
-            "projection_pitch_source": "empirical road/BEV image alignment (fixed effective angle)",
-            "projection_pitch_warning": (
-                "17 deg is not the physical joint angle; the commanded/observed camera angle "
-                "remains about 15 deg. It temporarily absorbs unresolved camera-model error."
+            "projection_pitch_down_deg": "per-frame measured joint angle",
+            "projection_pitch_source": "/joint_states camera_tilt_joint (pitch_down = -joint)",
+            "projection_alignment": (
+                "residual alignment is a principal-point row offset applied inside "
+                "road_label_geometry, not a pitch fudge; see projection_row_offset_px"
             ),
             "commanded_pitch_down_deg": commanded_pitch_down_deg,
             "observed_pitch_down_deg": observed_pitch_down_deg,
@@ -360,25 +359,23 @@ def generate(
         image_path = images_dir / f"{stem}.{gl.guess_extension(getattr(camera_message, 'format', ''))}"
         # Always write: the bytes must come from the same message as the mask.
         image_path.write_bytes(bytes(camera_message.data))
-        # Keep physical pitch for settling/audit, but use the same empirical
-        # effective angle as runtime BEV. Do not combine it with a row offset.
-        projection_pitch_down_rad = math.radians(ROAD_EFFECTIVE_PITCH_DOWN_DEG)
+        # Project with the measured joint angle.  The residual alignment is a
+        # principal-point row offset applied inside ``_world_polygon_to_pixels``;
+        # adding an effective-pitch fudge on top would correct twice.
+        projection_pitch_down_rad = pitch_down_rad
         projected = project_route_bands(
             route, vehicle_pose, projection_pitch_down_rad, image_shape
         )
         layers = build_source_layers(frame, projected)
         layers["ignore"] = cv2.bitwise_or(
-            layers["color_conflict_ignore"],
-            cv2.bitwise_or(
-                projected["untrusted_route_ignore"],
-                object_ignore_mask(
-                    objects,
-                    frame,
-                    vehicle_pose,
-                    projection_pitch_down_rad,
-                    offsets,
-                    visual,
-                ),
+            projected["untrusted_route_ignore"],
+            object_ignore_mask(
+                objects,
+                frame,
+                vehicle_pose,
+                projection_pitch_down_rad,
+                offsets,
+                visual,
             ),
         )
         if not np.any(layers["road_full"]):
@@ -387,11 +384,13 @@ def generate(
             # from the track.  It is only a projection failure if the 0.3--1 m
             # route gate says road should have been visible.
             unexpected_empty_road += int(np.any(projected["crop_relevant_road"]))
-        # Both paint layers overlap road_full: the competition explicitly counts
-        # a wheel touching the white boundary as still on track.
+        # Only the centre dash has to lie inside road_full.  ``build_source_layers``
+        # deliberately keeps the white edge line out of the road -- white paint and
+        # the concrete shoulder are the same colour, so growing the road out to the
+        # paint also reached into the shoulder -- so white sitting just outside is
+        # the intended shape, not a violation.
         invariant_failed = bool(
             np.any((layers["center_marking_yellow"] > 0) & (layers["road_full"] == 0))
-            or np.any((layers["outer_boundary_white"] > 0) & (layers["road_full"] == 0))
         )
         layer_invariant_failures += int(invariant_failed)
         boundary_alignment_errors.extend(
