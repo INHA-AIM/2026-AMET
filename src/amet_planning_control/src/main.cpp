@@ -53,7 +53,7 @@ public:
     planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>(
       "local_planner.lateral_sample_spacing_m", 0.06);
     planning_parameters_.planning_horizon_m = declare_parameter<float64>(
-      "local_planner.planning_horizon_m", 0.80);
+      "local_planner.planning_horizon_m", 1.20);
     planning_parameters_.path_sample_spacing_m = declare_parameter<float64>(
       "local_planner.path_sample_spacing_m", 0.04);
     planning_parameters_.center_offset_weight = declare_parameter<float64>(
@@ -64,12 +64,9 @@ public:
       "local_planner.drivable_area_weight", 0.0);
     planning_parameters_.obstacle_collision_weight = declare_parameter<float64>(
       "local_planner.obstacle_collision_weight", 100.0);
-    planning_parameters_.activation_roi_forward_m = declare_parameter<float64>(
-      "local_planner.activation_roi_forward_m", 1.20);
-    planning_parameters_.activation_roi_rear_m = declare_parameter<float64>(
-      "local_planner.activation_roi_rear_m", 0.17);
-    planning_parameters_.activation_roi_half_width_m = declare_parameter<float64>(
-      "local_planner.activation_roi_half_width_m", 0.65);
+    planning_parameters_.obstacle_preview_horizon_m = declare_parameter<float64>(
+      "local_planner.obstacle_preview_horizon_m", 1.50);
+    local_planner_hold_sec_ = declare_parameter<float64>("local_planner.hold_sec", 0.50);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
@@ -105,7 +102,7 @@ public:
 
     if (!IsFinite(rate) || rate <= 0.0 || obstacle_timeout_sec_ <= 0.0 ||
       odom_timeout_sec_ <= 0.0 ||
-      pose_timeout_sec_ <= 0.0)
+      pose_timeout_sec_ <= 0.0 || !IsFinite(local_planner_hold_sec_) || local_planner_hold_sec_ < 0.0)
     {
       throw std::invalid_argument("invalid rate or timeout");
     }
@@ -364,8 +361,12 @@ private:
       return PublishStop("global route projection invalid or too far");
     }
 
-    const bool local_planner_active = ShouldRunLocalPlanner(
-      snapshot.obstacles, planning_parameters_);
+    const bool obstacle_on_preview_path = ShouldRunLocalPlanner(
+      snapshot.reference_lane.path, snapshot.obstacles, planning_parameters_);
+    if (obstacle_on_preview_path) last_local_planner_activation_time_ = now;
+    const bool local_planner_active = obstacle_on_preview_path ||
+      (last_local_planner_activation_time_.nanoseconds() > 0 &&
+      (now - last_local_planner_activation_time_).seconds() <= local_planner_hold_sec_);
     PlanningResult plan;
     if (local_planner_active) {
       plan = PlanLocalPath(snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
@@ -422,6 +423,7 @@ private:
   ControlParameters local_control_parameters_;
   bool enable_motion_{false}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 pose_timeout_sec_{0.5};
+  float64 local_planner_hold_sec_{0.50};
   float64 global_path_horizon_m_{4.0};
   float64 maximum_route_distance_m_{1.0};
   float64 corner_curvature_threshold_per_m_{1.0};
@@ -431,6 +433,7 @@ private:
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
   rclcpp::Time last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_pose_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
+  rclcpp::Time last_local_planner_activation_time_{0, 0, RCL_STEADY_TIME};
   bool has_obstacles_{false}, has_odometry_{false}, has_pose_{false};
   bool global_path_valid_{false};
   std::size_t latest_route_segment_index_{0U};

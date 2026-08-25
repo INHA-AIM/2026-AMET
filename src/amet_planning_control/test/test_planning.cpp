@@ -15,18 +15,30 @@ TEST(Planning, ChoosesCenterPathWhenItIsSafe)
 TEST(Planning, RunsLocalPlannerOnlyWhenLidarReportsObstacle)
 {
   const PlanningParameters parameters;
-  EXPECT_FALSE(ShouldRunLocalPlanner({}, parameters));
-  EXPECT_TRUE(ShouldRunLocalPlanner({Obstacle2D{0U, 0.5, 0.0, 0.1}}, parameters));
+  const auto reference = StraightReference().path;
+  EXPECT_FALSE(ShouldRunLocalPlanner(reference, {}, parameters));
+  EXPECT_TRUE(ShouldRunLocalPlanner(
+    reference, {Obstacle2D{0U, 0.5, 0.0, 0.1}}, parameters));
 }
 TEST(Planning, RearObstacleDoesNotActivateLocalPlanner)
 {
   const PlanningParameters parameters;
-  EXPECT_FALSE(ShouldRunLocalPlanner({Obstacle2D{0U, -0.5, 0.0, 0.17}}, parameters));
+  EXPECT_FALSE(ShouldRunLocalPlanner(
+    StraightReference().path, {Obstacle2D{0U, -0.5, 0.0, 0.17}}, parameters));
 }
-TEST(Planning, SideObstacleInsideRoiActivatesLocalPlanner)
+TEST(Planning, SideObstacleOutsideFuturePathDoesNotActivateLocalPlanner)
 {
   const PlanningParameters parameters;
-  EXPECT_TRUE(ShouldRunLocalPlanner({Obstacle2D{0U, 0.0, 0.5, 0.17}}, parameters));
+  EXPECT_FALSE(ShouldRunLocalPlanner(
+    StraightReference().path, {Obstacle2D{0U, 0.0, 0.5, 0.17}}, parameters));
+}
+TEST(Planning, TrackOutObstacleOnCurvedFuturePathActivatesLocalPlanner)
+{
+  const PlanningParameters parameters;
+  const std::vector<Point2D> corner_exit_path{
+    {0.2, 0.0}, {0.6, 0.0}, {0.9, 0.2}, {0.9, 0.6}};
+  EXPECT_TRUE(ShouldRunLocalPlanner(
+    corner_exit_path, {Obstacle2D{0U, 0.9, 0.5, 0.17}}, parameters));
 }
 TEST(Planning, SamplesFromClosestGlobalRouteProjection)
 {

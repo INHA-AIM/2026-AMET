@@ -86,15 +86,14 @@ amet_planning_control:
       lookahead_m: 0.2
       candidate_path_count: 11
       lateral_sample_spacing_m: 0.06
-      planning_horizon_m: 0.80
+      planning_horizon_m: 1.20
       path_sample_spacing_m: 0.04
       center_offset_weight: 1.0
       smoothness_weight: 0.15
       drivable_area_weight: 0.0
       obstacle_collision_weight: 100.0
-      activation_roi_forward_m: 1.20
-      activation_roi_rear_m: 0.17
-      activation_roi_half_width_m: 0.65
+      obstacle_preview_horizon_m: 1.50
+      hold_sec: 0.50
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18

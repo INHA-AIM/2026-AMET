@@ -39,26 +39,24 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
     !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
     !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
     !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0 ||
-    !IsFinite(parameters.activation_roi_forward_m) || parameters.activation_roi_forward_m <= 0.0 ||
-    !IsFinite(parameters.activation_roi_rear_m) || parameters.activation_roi_rear_m < 0.0 ||
-    !IsFinite(parameters.activation_roi_half_width_m) ||
-    parameters.activation_roi_half_width_m <= 0.0)
+    !IsFinite(parameters.obstacle_preview_horizon_m) ||
+    parameters.obstacle_preview_horizon_m <= 0.0)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
 }
 
 bool ShouldRunLocalPlanner(
+  const std::vector<Point2D> & reference_path,
   const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters) noexcept
+  const PlanningParameters & parameters)
 {
-  return std::any_of(obstacles.begin(), obstacles.end(), [&parameters](const Obstacle2D & obstacle) {
-    return IsFinite(obstacle.x) && IsFinite(obstacle.y) && IsFinite(obstacle.radius) &&
-           obstacle.radius >= 0.0 &&
-           obstacle.x >= -parameters.activation_roi_rear_m &&
-           obstacle.x <= parameters.activation_roi_forward_m &&
-           std::abs(obstacle.y) <= parameters.activation_roi_half_width_m;
-  });
+  if (reference_path.size() < 2U || obstacles.empty()) return false;
+  PlanningParameters preview_parameters = parameters;
+  preview_parameters.planning_horizon_m = parameters.obstacle_preview_horizon_m;
+  const std::vector<Point2D> preview_path = SampleReferencePath(
+    reference_path, preview_parameters);
+  return CountCollidingPathPoints(preview_path, obstacles) > 0U;
 }
 
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.

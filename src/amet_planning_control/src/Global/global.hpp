@@ -88,15 +88,13 @@ struct PlanningParameters
 {
   std::size_t candidate_path_count{11};
   float64 lateral_sample_spacing_m{0.06};
-  float64 planning_horizon_m{0.80};
+  float64 planning_horizon_m{1.20};
   float64 path_sample_spacing_m{0.04};
   float64 center_offset_weight{1.0};
   float64 smoothness_weight{0.15};
   float64 drivable_area_weight{5.0};
   float64 obstacle_collision_weight{100.0};
-  float64 activation_roi_forward_m{1.20};
-  float64 activation_roi_rear_m{0.17};
-  float64 activation_roi_half_width_m{0.65};
+  float64 obstacle_preview_horizon_m{1.50};
 };
 
 // ==================== 제어 구조체 ====================
