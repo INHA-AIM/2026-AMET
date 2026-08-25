@@ -292,9 +292,6 @@ DRIVABLE_MIN_COVERAGE = 0.5
 
 VISUALIZATION_MODE_OFF = "off"
 VISUALIZATION_MODE_GUI = "gui"
-OPENCV_WINDOW_NAME = "AMET Original Camera"
-OPENCV_WINDOW_WIDTH = IMAGE_WIDTH * 2
-OPENCV_WINDOW_HEIGHT = IMAGE_HEIGHT * 2
 WEB_GUI_HOST = "0.0.0.0"
 WEB_GUI_PORT = 5000
 WEB_GUI_JPEG_QUALITY = 80
@@ -4083,19 +4080,6 @@ def main():
         )
 
     try:
-        if show_gui:
-            # imshow는 waitKey가 함께 호출돼야 창 이벤트와 새 프레임이
-            # 처리된다. WINDOW_NORMAL을 사용해 로컬에서 크기도 조절한다.
-            cv2.namedWindow(
-                OPENCV_WINDOW_NAME,
-                cv2.WINDOW_NORMAL
-            )
-            cv2.resizeWindow(
-                OPENCV_WINDOW_NAME,
-                OPENCV_WINDOW_WIDTH,
-                OPENCV_WINDOW_HEIGHT
-            )
-
         while rclpy.ok():
             rclpy.spin_once(
                 node,
@@ -4186,20 +4170,10 @@ def main():
                     white_result
                 )
                 web_viewer.publish(color_bev)
-
-                # 원본 카메라는 별도의 OpenCV 창에 표시한다. waitKey가
-                # 없으면 창이 첫 프레임에서 멈추고 Ctrl+C 반응도 나빠진다.
-                cv2.imshow(OPENCV_WINDOW_NAME, frame)
-                key = cv2.waitKey(1) & 0xFF
                 visualization_time_total_sec += (
                     time.perf_counter()
                     - visualization_started_at
                 )
-                if key in (ord("q"), 27):
-                    node.get_logger().info(
-                        "OpenCV GUI close requested"
-                    )
-                    break
 
             processed_frames += 1
 
@@ -4278,8 +4252,6 @@ def main():
         # 종료 알림은 rosout publisher 대신 표준 출력으로 남긴다.
         print("Ctrl+C detected", flush=True)
     finally:
-        if show_gui:
-            cv2.destroyAllWindows()
         if web_viewer is not None:
             web_viewer.close()
         node.destroy_node()
