@@ -99,8 +99,8 @@ amet_planning_control:
         speed_mps: 0.50
         lookahead_m: 0.80
       r_corner:
-        speed_mps: 0.30
-        lookahead_m: 0.4
+        speed_mps: 0.20
+        lookahead_m: 0.8
       obstacle:
         speed_mps: 0.30
         lookahead_m: 0.20
