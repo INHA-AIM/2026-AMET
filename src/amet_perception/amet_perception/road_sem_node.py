@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from contextlib import suppress
@@ -14,7 +15,9 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
+from nav_msgs.msg import Odometry
 from std_msgs.msg import String
+from amet_msgs.msg import LanePoint, RoadCorridor
 
 from amet_perception import cpu_budget
 from amet_perception.opencv import bev as lane_cv
@@ -22,7 +25,12 @@ from amet_perception.road_sem_core import (
     keep_vehicle_connected,
     mask_to_bev,
     restore_crop_mask,
+    extract_road_corridor,
+    Pose2D,
+    semantic_boundary_points,
+    stabilize_road_corridor,
     validate_drivable_bev,
+    yellow_path_corridor_bev,
 )
 
 
@@ -43,13 +51,45 @@ class RoadSemNode(Node):
         self._publish_planning_output = bool(
             parameter("publish_planning_output", True).value
         )
+        self._publish_corridor_output = bool(
+            parameter("publish_corridor_output", True).value
+        )
+        self._corridor_topic = str(
+            parameter("corridor_topic", "/amet/perception/road_corridor").value
+        )
+        self._yellow_fallback_width_m = float(
+            parameter("yellow_fallback_width_m", 0.55).value
+        )
+        self._road_width_m = float(parameter("road_width_m", 0.70).value)
+        self._temporal_ema_enabled = bool(
+            parameter("corridor_temporal_ema_enabled", True).value
+        )
+        self._temporal_ema_alpha = float(
+            parameter("corridor_temporal_ema_alpha", 0.7).value
+        )
+        self._odom_topic = str(parameter("odom_topic", "/odom").value)
         self._log_period = float(parameter("latency_log_period_sec", 5.0).value)
         self._min_width = float(parameter("min_road_width_m", 0.4).value)
         self._max_width = float(parameter("max_road_width_m", 1.1).value)
+        self._boundary_source = str(parameter("boundary_source", "white").value).strip().lower()
+        self._camera_model = lane_cv.CameraModel(
+            fx=float(parameter("bev_fx", lane_cv.FX).value),
+            fy=float(parameter("bev_fy", lane_cv.FY).value),
+            cx=float(parameter("bev_cx", lane_cv.CX).value),
+            cy=float(parameter("bev_cy", lane_cv.CY).value),
+            pitch_down_rad=math.radians(float(parameter(
+                "bev_pitch_down_deg", lane_cv.CAMERA_PITCH_DOWN_DEG
+            ).value)),
+            x_m=float(parameter("bev_camera_x_m", lane_cv.CAMERA_X).value),
+            y_m=float(parameter("bev_camera_y_m", lane_cv.CAMERA_Y).value),
+            z_m=float(parameter("bev_camera_z_m", lane_cv.CAMERA_Z).value),
+        )
         if not self._model_path:
             raise SystemExit("model_path is required and must point to an *_ncnn_model directory")
         if not 0 <= self._crop_top < 360:
             raise SystemExit("crop_top_px must be in [0, 359]")
+        if self._boundary_source not in {"white", "semantic"}:
+            raise SystemExit("boundary_source must be 'white' or 'semantic'")
 
         threads = int(parameter("ncnn_threads", 2).value)
         available, detail = cpu_budget.effective_cpus()
@@ -77,13 +117,21 @@ class RoadSemNode(Node):
 
         # Path and drivable grid must share one exact vehicle-frame projection.
         # Reuse the established map instead of maintaining a second calibration.
-        self._map_x, self._map_y = lane_cv.build_metric_bev_map()
-        self._centerline = lane_cv.YellowCenterlineDetector()
+        self._map_x, self._map_y = lane_cv.build_metric_bev_map(self._camera_model)
+        self._white_map_y = (
+            self._map_y - float(lane_cv.ROI_Y_START)
+        ).astype(np.float32)
+        self._centerline = lane_cv.YellowCenterlineDetector(self._camera_model)
         self._publisher = (
             self.create_publisher(
                 lane_cv.PlanningLaneResult, self._output_topic, lane_cv.PLANNING_QOS
             )
             if self._publish_planning_output
+            else None
+        )
+        self._corridor_publisher = (
+            self.create_publisher(RoadCorridor, self._corridor_topic, lane_cv.PLANNING_QOS)
+            if self._publish_corridor_output
             else None
         )
         self._diagnostics = self.create_publisher(String, "~/diagnostics", 5)
@@ -96,6 +144,7 @@ class RoadSemNode(Node):
         self.create_subscription(
             CompressedImage, self._camera_topic, self._on_image, qos_profile_sensor_data
         )
+        self.create_subscription(Odometry, self._odom_topic, self._on_odometry, qos_profile_sensor_data)
         self._busy = False
         self._frame_sequence = 0
         self._received = self._dropped = self._processed = self._fallbacks = 0
@@ -104,10 +153,18 @@ class RoadSemNode(Node):
         self._publish_gaps_ms: list[float] = []
         self._last_publish_time: float | None = None
         self._last_report = time.monotonic()
+        self._odom_pose: Pose2D | None = None
+        self._previous_corridor = None
+        self._previous_corridor_pose: Pose2D | None = None
+        self._previous_corridor_sequence: int | None = None
         self.get_logger().info(
             f"road Sem ready: {self._camera_topic} -> "
             f"{self._output_topic if self._publisher is not None else 'visualization-only'}; "
-            f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, threads={threads}"
+            f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, "
+            f"threads={threads}, boundary_source={self._boundary_source}"
+            f", bev=(fx={self._camera_model.fx:.3f}, fy={self._camera_model.fy:.3f}, "
+            f"cx={self._camera_model.cx:.3f}, cy={self._camera_model.cy:.3f}, "
+            f"pitch={math.degrees(self._camera_model.pitch_down_rad):.3f}deg)"
         )
 
     def _set_ncnn_threads(self, count: int) -> None:
@@ -151,6 +208,16 @@ class RoadSemNode(Node):
             self.get_logger().error(f"road Sem frame failed: {exc}")
         finally:
             self._busy = False
+
+    def _on_odometry(self, message: Odometry) -> None:
+        orientation = message.pose.pose.orientation
+        siny = 2.0 * (orientation.w * orientation.z + orientation.x * orientation.y)
+        cosy = 1.0 - 2.0 * (orientation.y * orientation.y + orientation.z * orientation.z)
+        self._odom_pose = Pose2D(
+            float(message.pose.pose.position.x),
+            float(message.pose.pose.position.y),
+            float(np.arctan2(siny, cosy)),
+        )
 
     def _process(self, message: CompressedImage) -> None:
         started = time.perf_counter()
@@ -200,9 +267,74 @@ class RoadSemNode(Node):
                 # silently replacing it with the CV fallback.
                 source = "semantic_invalid"
 
+        yellow_path = [(float(point.x), float(point.y)) for point in lane_result.path]
+        corridor = extract_road_corridor(
+            drivable_bev,
+            yellow_path,
+            lane_confidence=float(lane_result.confidence),
+            cv_fallback=(source == "cv_fallback"),
+            lane_width_m=self._road_width_m,
+        )
+        # If the learned surface is unusable but the yellow path remains valid,
+        # retain a low-confidence, speed-limited recovery corridor instead of
+        # losing the road altogether.
+        if not corridor.valid and lane_result.valid and len(yellow_path) >= 2:
+            yellow_bev = yellow_path_corridor_bev(
+                yellow_path, lane_width_m=self._yellow_fallback_width_m
+            )
+            fallback_corridor = extract_road_corridor(
+                yellow_bev,
+                yellow_path,
+                lane_confidence=float(lane_result.confidence),
+                cv_fallback=True,
+                lane_width_m=self._road_width_m,
+            )
+            if fallback_corridor.valid:
+                corridor = fallback_corridor
+                source = "yellow_band_fallback"
+
+        if self._temporal_ema_enabled:
+            consecutive = (
+                self._previous_corridor_sequence is not None and
+                int(lane_result.frame_sequence) == self._previous_corridor_sequence + 1
+            )
+            corridor = stabilize_road_corridor(
+                corridor,
+                self._previous_corridor if consecutive else None,
+                self._odom_pose,
+                self._previous_corridor_pose if consecutive else None,
+                alpha=self._temporal_ema_alpha,
+            )
+            if corridor.valid:
+                self._previous_corridor = corridor
+                self._previous_corridor_pose = self._odom_pose
+                self._previous_corridor_sequence = int(lane_result.frame_sequence)
+            else:
+                self._previous_corridor = None
+                self._previous_corridor_pose = None
+                self._previous_corridor_sequence = None
+
+        if self._corridor_publisher is not None:
+            self._corridor_publisher.publish(
+                self._make_corridor_message(corridor, message, lane_result.frame_sequence)
+            )
+
         if self._publisher is not None:
+            if self._boundary_source == "white":
+                _white_bev, boundary_result = lane_cv.process_white_lanes(
+                    hsv_roi,
+                    self._map_x,
+                    self._white_map_y,
+                    drivable_bev,
+                )
+            else:
+                boundary_result = self._make_semantic_lane_result(drivable_bev)
             drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
-            planning_message = lane_cv.make_planning_lane_message(lane_result, drivable_data)
+            planning_message = lane_cv.make_planning_lane_message(
+                lane_result,
+                drivable_data,
+                boundary_result,
+            )
             self._publisher.publish(planning_message)
         finished = time.perf_counter()
         if self._last_publish_time is not None:
@@ -222,12 +354,73 @@ class RoadSemNode(Node):
             "semantic_gate": reason,
             "lane_valid": bool(lane_result.valid),
             "lane_confidence": round(float(lane_result.confidence), 3),
+            "boundary_source": self._boundary_source,
+            "corridor_valid": bool(corridor.valid),
+            "corridor_point_count": len(corridor.points),
+            "corridor_confidence": round(float(corridor.confidence), 3),
+            "surface_target_valid": bool(corridor.surface_target_valid),
             **detail,
         }
+        if self._publisher is not None:
+            diagnostic["boundary_paths_valid"] = sum(
+                int(path.valid)
+                for path in (
+                    boundary_result.left,
+                    boundary_result.right,
+                    boundary_result.center,
+                    boundary_result.line1,
+                    boundary_result.line2,
+                )
+            )
         self._diagnostics.publish(String(data=json.dumps(diagnostic)))
         if self._debug is not None:
             self._publish_debug(frame, road_mask, yellow, lane_result, source, reason, message)
         self._report_if_due()
+
+    @staticmethod
+    def _make_corridor_message(corridor, image_message, frame_sequence):
+        output = RoadCorridor()
+        output.header.stamp = image_message.header.stamp
+        output.header.frame_id = "base_link"
+        output.frame_sequence = int(frame_sequence)
+        output.valid = bool(corridor.valid)
+        output.point_count = len(corridor.points)
+        output.source_flags = int(corridor.source_flags)
+        output.confidence = float(corridor.confidence)
+        output.surface_target_valid = bool(corridor.surface_target_valid)
+        output.surface_target = LanePoint(
+            x=float(corridor.surface_target[0]), y=float(corridor.surface_target[1])
+        )
+        centres = [LanePoint() for _ in range(6)]
+        left = [0.0] * 6
+        right = [0.0] * 6
+        for index, point in enumerate(corridor.points[:6]):
+            centres[index] = LanePoint(x=float(point.x), y=float(point.y))
+            left[index] = float(point.left_clearance_m)
+            right[index] = float(point.right_clearance_m)
+        output.center_points = centres
+        output.left_clearance_m = left
+        output.right_clearance_m = right
+        return output
+
+    @staticmethod
+    def _make_semantic_lane_result(drivable_bev):
+        """Adapt the road-mask envelope to the established five-path contract."""
+
+        sampled = semantic_boundary_points(drivable_bev)
+        boundaries = []
+        for side, color in (
+            ("left", lane_cv.WHITE_LEFT_COLOR),
+            ("right", lane_cv.WHITE_RIGHT_COLOR),
+        ):
+            points = [
+                lane_cv.MetricPoint(x, y)
+                for x, y in sampled[side]
+            ]
+            line, inliers = lane_cv.fit_white_boundary(points)
+            if line.valid and inliers:
+                boundaries.append((side, line, inliers, color))
+        return lane_cv.build_white_lane_result(boundaries)
 
     def _publish_debug(self, frame, road, yellow, lane_result, source, reason, message) -> None:
         overlay = frame.copy()

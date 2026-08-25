@@ -24,6 +24,7 @@ from amet_perception.road_sem_core import (  # noqa: E402
     restore_crop_mask,
     validate_drivable_bev,
 )
+from road_label_geometry import ROAD_EFFECTIVE_PITCH_DOWN_DEG  # noqa: E402
 
 
 def semantic_array(result) -> np.ndarray:
@@ -118,6 +119,11 @@ def main() -> None:
     data_yaml = Path(args.data).expanduser().resolve()
     data = yaml.safe_load(data_yaml.read_text(encoding="utf-8"))
     root = Path(data["path"])
+    # Training manifests preserve the host absolute path for provenance.  The
+    # same dataset is mounted at /workspace in the ML container, so resolve
+    # relative to the supplied YAML when that recorded host path is absent.
+    if not root.is_dir():
+        root = data_yaml.parent
     build = yaml.safe_load((root / "build_manifest.yaml").read_text(encoding="utf-8"))
     crop_top = int(build["crop_top_px"])
     input_h, input_w = map(int, build["network_input_hw"])

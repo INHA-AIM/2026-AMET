@@ -660,7 +660,21 @@ class CornerTracker:
 # 7. Camera orientation
 # ============================================================
 
-def build_optical_to_base_rotation():
+@dataclass(frozen=True)
+class CameraModel:
+    """One camera/IPM calibration, kept separate between sim and vehicle."""
+
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+    pitch_down_rad: float
+    x_m: float
+    y_m: float
+    z_m: float
+
+
+def build_optical_to_base_rotation(pitch_down_rad=None):
     """
     Camera optical coordinate:
         +X = right
@@ -675,7 +689,7 @@ def build_optical_to_base_rotation():
     Camera is pitched downward by theta.
     """
 
-    theta = CAMERA_PITCH_DOWN_RAD
+    theta = CAMERA_PITCH_DOWN_RAD if pitch_down_rad is None else float(pitch_down_rad)
 
     c = math.cos(theta)
     s = math.sin(theta)
@@ -726,41 +740,51 @@ CAMERA_POSITION = np.array(
     dtype=np.float64
 )
 
+DEFAULT_CAMERA_MODEL = CameraModel(
+    FX, FY, CX, CY, CAMERA_PITCH_DOWN_RAD,
+    CAMERA_X, CAMERA_Y, CAMERA_Z,
+)
+
 
 # ============================================================
 # 8. Metric BEV projection shared by planning output and debug GUI
 # ============================================================
 
-def ground_to_pixel(x, y):
+def ground_to_pixel(x, y, camera_model=None):
     """Project one vehicle-frame ground point into the camera image."""
 
-    point_base = np.array(
-        [x, y, 0.0],
-        dtype=np.float64
-    )
-    point_optical = (
-        R_BASE_FROM_OPTICAL.T
-        @ (point_base - CAMERA_POSITION)
-    )
+    camera = DEFAULT_CAMERA_MODEL if camera_model is None else camera_model
+    sine = math.sin(camera.pitch_down_rad)
+    cosine = math.cos(camera.pitch_down_rad)
+    base_x = float(x) - camera.x_m
+    base_y = float(y) - camera.y_m
+    base_z = -camera.z_m
+    optical_x = -base_y
+    optical_y = -sine * base_x - cosine * base_z
+    optical_z = cosine * base_x - sine * base_z
 
-    if point_optical[2] <= 1e-6:
+    if optical_z <= 1e-6:
         return None
 
     u = (
-        FX * point_optical[0]
-        / point_optical[2]
-        + CX
+            camera.fx * optical_x
+        / optical_z
+        + camera.cx
     )
     v = (
-        FY * point_optical[1]
-        / point_optical[2]
-        + CY
+            camera.fy * optical_y
+        / optical_z
+        + camera.cy
     )
     return float(u), float(v)
 
 
-def build_metric_bev_map():
+def build_metric_bev_map(camera_model=None):
     """Build the inverse-perspective map shared by output and GUI."""
+
+    camera = DEFAULT_CAMERA_MODEL if camera_model is None else camera_model
+    rotation = build_optical_to_base_rotation(camera.pitch_down_rad)
+    position = np.array((camera.x_m, camera.y_m, camera.z_m), dtype=np.float64)
 
     x_values = (
         BEV_X_MAX
@@ -787,20 +811,20 @@ def build_metric_bev_map():
     # Each row vector performs the same operation as
     # R_BASE_FROM_OPTICAL.T @ (point - CAMERA_POSITION).
     optical_points = (
-        ground_points - CAMERA_POSITION
-    ) @ R_BASE_FROM_OPTICAL
+        ground_points - position
+    ) @ rotation
     optical_depth = optical_points[:, :, 2]
 
     with np.errstate(divide="ignore", invalid="ignore"):
         image_u = (
-            FX * optical_points[:, :, 0]
+            camera.fx * optical_points[:, :, 0]
             / optical_depth
-            + CX
+            + camera.cx
         )
         image_v = (
-            FY * optical_points[:, :, 1]
+            camera.fy * optical_points[:, :, 1]
             / optical_depth
-            + CY
+            + camera.cy
         )
 
     valid = (
@@ -1895,7 +1919,7 @@ class BevWebViewer:
 # 9. Image pixel -> metric ground
 # ============================================================
 
-def pixel_to_ground(u, v):
+def pixel_to_ground(u, v, camera_model=None):
     """
     Image pixel (u,v)
         -> normalized camera ray
@@ -1903,25 +1927,22 @@ def pixel_to_ground(u, v):
         -> vehicle metric coordinate (X,Y)
     """
 
-    x_normalized = (u - CX) / FX
-    y_normalized = (v - CY) / FY
+    camera = DEFAULT_CAMERA_MODEL if camera_model is None else camera_model
+    sine = math.sin(camera.pitch_down_rad)
+    cosine = math.cos(camera.pitch_down_rad)
+    x_normalized = (u - camera.cx) / camera.fx
+    y_normalized = (v - camera.cy) / camera.fy
 
     # 중심점마다 길이 3 NumPy 배열과 행렬곱을 만들지 않고, 고정된
     # 회전행렬 원소로 같은 광선을 직접 계산한다.
     ray_base_x = (
-        R_BASE_FROM_OPTICAL[0, 0] * x_normalized
-        + R_BASE_FROM_OPTICAL[0, 1] * y_normalized
-        + R_BASE_FROM_OPTICAL[0, 2]
+        -sine * y_normalized + cosine
     )
     ray_base_y = (
-        R_BASE_FROM_OPTICAL[1, 0] * x_normalized
-        + R_BASE_FROM_OPTICAL[1, 1] * y_normalized
-        + R_BASE_FROM_OPTICAL[1, 2]
+        -x_normalized
     )
     ray_base_z = (
-        R_BASE_FROM_OPTICAL[2, 0] * x_normalized
-        + R_BASE_FROM_OPTICAL[2, 1] * y_normalized
-        + R_BASE_FROM_OPTICAL[2, 2]
+        -cosine * y_normalized - sine
     )
 
     # Ground intersection requires a downward ray.
@@ -1929,15 +1950,15 @@ def pixel_to_ground(u, v):
         return None
 
     scale = (
-        -CAMERA_Z
+        -camera.z_m
         / ray_base_z
     )
 
     if scale <= 0:
         return None
 
-    x = float(CAMERA_X + scale * ray_base_x)
-    y = float(CAMERA_Y + scale * ray_base_y)
+    x = float(camera.x_m + scale * ray_base_x)
+    y = float(camera.y_m + scale * ray_base_y)
 
     if x <= 0:
         return None
@@ -1995,7 +2016,8 @@ def make_roi_color_mask(hsv_roi, lower, upper):
 
 def metric_x_range_to_image_rows(
     metric_x_min,
-    metric_x_max
+    metric_x_max,
+    camera_model=None,
 ):
     """Return the small image-row band covering one ground-distance range."""
 
@@ -2003,7 +2025,7 @@ def metric_x_range_to_image_rows(
 
     for x in (metric_x_min, metric_x_max):
         for y in (BEV_Y_MIN, BEV_Y_MAX):
-            pixel = ground_to_pixel(x, y)
+            pixel = ground_to_pixel(x, y, camera_model)
             if pixel is not None:
                 projected_rows.append(pixel[1])
 
@@ -2027,7 +2049,8 @@ def metric_x_range_to_image_rows(
 def extract_centroids_from_original(
     yellow_mask,
     metric_x_min=None,
-    metric_x_max=None
+    metric_x_max=None,
+    camera_model=None,
 ):
 
     row_start = ROI_Y_START
@@ -2040,7 +2063,8 @@ def extract_centroids_from_original(
         row_start, row_end = (
             metric_x_range_to_image_rows(
                 metric_x_min,
-                metric_x_max
+                metric_x_max,
+                camera_model,
             )
         )
 
@@ -2055,7 +2079,8 @@ def extract_centroids_from_original(
         mask_band,
         row_start,
         metric_x_min,
-        metric_x_max
+        metric_x_max,
+        camera_model,
     )
 
 
@@ -2064,13 +2089,15 @@ def extract_centroids_from_hsv_range(
     lower,
     upper,
     metric_x_min,
-    metric_x_max
+    metric_x_max,
+    camera_model=None,
 ):
     """Threshold and analyze only the image rows needed for line2."""
 
     row_start, row_end = metric_x_range_to_image_rows(
         metric_x_min,
-        metric_x_max
+        metric_x_max,
+        camera_model,
     )
     if row_start >= row_end:
         return []
@@ -2088,7 +2115,8 @@ def extract_centroids_from_hsv_range(
         mask_band,
         row_start,
         metric_x_min,
-        metric_x_max
+        metric_x_max,
+        camera_model,
     )
 
 
@@ -2096,7 +2124,8 @@ def extract_centroids_from_mask_band(
     mask_band,
     row_start,
     metric_x_min=None,
-    metric_x_max=None
+    metric_x_max=None,
+    camera_model=None,
 ):
     """Convert connected-component centroids in one image band to metres."""
 
@@ -2138,7 +2167,8 @@ def extract_centroids_from_mask_band(
 
         metric = pixel_to_ground(
             u,
-            v
+            v,
+            camera_model,
         )
 
         if metric is None:
@@ -3783,7 +3813,8 @@ def process_frame(
     corner_tracker=None,
     frame_sequence=0,
     hsv_roi=None,
-    yellow_mask=None
+    yellow_mask=None,
+    camera_model=None,
 ):
     """Run the yellow-centerline pipeline once for one camera frame."""
 
@@ -3813,9 +3844,7 @@ def process_frame(
         )
 
     metric_points = (
-        extract_centroids_from_original(
-            yellow_mask
-        )
+        extract_centroids_from_original(yellow_mask, camera_model=camera_model)
     )
 
     # --------------------------------------
@@ -3846,7 +3875,8 @@ def process_frame(
             DISTANT_YELLOW_LOW,
             DISTANT_YELLOW_HIGH,
             distant_x_min,
-            distant_x_max
+            distant_x_max,
+            camera_model,
         )
     else:
         distant_metric_points = []
@@ -4021,9 +4051,10 @@ def process_frame(
 class YellowCenterlineDetector:
     """Stateful import API for consecutive BGR camera frames."""
 
-    def __init__(self):
+    def __init__(self, camera_model=None):
         self.corner_tracker = CornerTracker()
         self.frame_sequence = 0
+        self.camera_model = camera_model
 
     def process(
         self,
@@ -4044,7 +4075,8 @@ class YellowCenterlineDetector:
             self.corner_tracker,
             self.frame_sequence,
             hsv_roi,
-            yellow_mask
+            yellow_mask,
+            self.camera_model,
         )
 
 

@@ -3,10 +3,25 @@ amet_road_sem:
     use_sim_time: false
     camera_topic: /camera/image_raw/compressed
     output_topic: /amet/perception/planning_lane_sem
+    corridor_topic: /amet/perception/road_corridor
+    publish_corridor_output: true
+    yellow_fallback_width_m: 0.55
+    road_width_m: 0.70
+    odom_topic: /odom
+    corridor_temporal_ema_enabled: true
+    corridor_temporal_ema_alpha: 0.7
+    boundary_source: white
     crop_top_px: 72
     input_height: 192
     input_width: 320
-    # Metric BEV is imported from opencv/bev.py so path and road use one map.
+    bev_fx: 201.38989331333283
+    bev_fy: 201.38989331333283
+    bev_cx: 240.0
+    bev_cy: 180.0
+    bev_pitch_down_deg: 21.0
+    bev_camera_x_m: 0.107583
+    bev_camera_y_m: 0.0
+    bev_camera_z_m: 0.138362
     min_road_width_m: 0.4
     max_road_width_m: 1.1
     cv_fallback_enabled: true

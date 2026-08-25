@@ -4,10 +4,36 @@ amet_road_sem:
     camera_topic: /camera/image_raw/compressed
     # Shadow topic until the model and full-stack Pi gates pass.
     output_topic: /amet/perception/planning_lane_sem
+    corridor_topic: /amet/perception/road_corridor
+    publish_corridor_output: true
+    # Degraded mode only: semantic corridor invalid + yellow path valid.
+    # 실차 트랙 전체 폭. 노란선 fallback도 중앙선 좌우 0.35 m를 복원한다.
+    road_width_m: 0.70
+    yellow_fallback_width_m: 0.70
+    odom_topic: /odom
+    # Enabled after 15-degree bag raw point-jump p95 exceeded 0.05 m.
+    corridor_temporal_ema_enabled: true
+    corridor_temporal_ema_alpha: 0.7
+    # A/B default stays on the established HSV boundary pipeline. Select
+    # semantic explicitly from road_sem.launch.py during isolated bag tests.
+    boundary_source: white
     crop_top_px: 72
     input_height: 192
     input_width: 320
-    # Metric BEV is imported from opencv/bev.py so path and road use one map.
+    # 2026-08-25 실차 전용 IPM. /camera/camera_info는 전부 0이라 쓰지 않는다.
+    # 유효 내참은 480x360 publish 영상 캘리브레이션 값이고, 마지막 4개 실차
+    # bag의 /joint_states에서 tilt=-0.261799 rad, pan=0이 전 프레임 확인됐다.
+    # 아래 15.6도/0.143m는 그 물리값을 시작점으로 실차 직선 5장의 0.7m 폭
+    # 분산을 최소화한 road-IPM 유효값이다(13.5~16.5도, 0.130~0.147m sweep).
+    # 시뮬 값(f=201.39, cx=240, pitch=21)을 섞으면 안 된다.
+    bev_fx: 261.559
+    bev_fy: 261.559
+    bev_cx: 231.820
+    bev_cy: 169.603
+    bev_pitch_down_deg: 15.6
+    bev_camera_x_m: 0.1076
+    bev_camera_y_m: 0.0
+    bev_camera_z_m: 0.1430
     min_road_width_m: 0.4
     max_road_width_m: 1.1
     cv_fallback_enabled: true
