@@ -217,6 +217,10 @@ def main(argv=None):
     ap.add_argument("--height", type=float, default=None, help="카메라 높이 [m]")
     ap.add_argument("--allow-any-tilt", action="store_true",
                     help="틸트가 15 deg 가 아닌 bag 도 강제로 본다")
+    ap.add_argument("--video", action="store_true",
+                    help="장면을 낱장 대신 MP4 한 편으로 저장한다")
+    ap.add_argument("--fps", type=float, default=15.0,
+                    help="영상 프레임률 (카메라와 같게 두면 실시간이다)")
     args = ap.parse_args(argv)
 
     if args.out is None:
@@ -273,11 +277,16 @@ def main(argv=None):
     review_map = build_review_bev_map(bev)
     model = YOLO(str(args.model), task="semantic")
     args.out.mkdir(parents=True, exist_ok=True)
+    # 영상은 **전 구간**을 본다 — 낱장은 골라 본 것이라 놓친 구간이 남는다.
+    stride = 1 if args.video else args.stride
+    limit = None if args.video else args.count
+    writer = None
+    valid_counts = {name: 0 for name in COLOURS}
     saved = 0
     with open_bag(str(args.bag)) as handle:
         for index, (_topic, message, _ns) in enumerate(
                 handle.messages(["/camera/image_raw/compressed"])):
-            if index % args.stride:
+            if index % stride:
                 continue
             frame = cv2.imdecode(np.frombuffer(message.data, np.uint8), cv2.IMREAD_COLOR)
             if frame is None:
@@ -288,11 +297,32 @@ def main(argv=None):
             mask = (mask > 0).astype(np.uint8) * 255
             result, detail = road_boundary.build_lane_result_from_corridor(mask)
             sheet = render(frame, mask, result, detail, road_boundary, bev, review_map)
-            cv2.imwrite(str(args.out / f"paths_{saved:03d}.jpg"), sheet)
+            for name in COLOURS:
+                valid_counts[name] += bool(getattr(result, name).valid)
+            if args.video:
+                if writer is None:
+                    height, width = sheet.shape[:2]
+                    path = args.out / f"{args.bag.parent.name}_paths.mp4"
+                    writer = cv2.VideoWriter(
+                        str(path), cv2.VideoWriter_fourcc(*"mp4v"), args.fps,
+                        (width, height))
+                    if not writer.isOpened():
+                        raise SystemExit(f"영상을 열지 못했다: {path}")
+                writer.write(sheet)
+            else:
+                cv2.imwrite(str(args.out / f"paths_{saved:03d}.jpg"), sheet)
             saved += 1
-            if saved >= args.count:
+            if limit is not None and saved >= limit:
                 break
-    print(f"{saved} 장 -> {args.out}")
+    if writer is not None:
+        writer.release()
+        print(f"{saved} 프레임 -> {args.out}/{args.bag.parent.name}_paths.mp4 "
+              f"({saved / args.fps:.0f} 초)")
+    else:
+        print(f"{saved} 장 -> {args.out}")
+    if saved:
+        print("  선별 검출률: " + "  ".join(
+            f"{name} {count / saved:.0%}" for name, count in valid_counts.items()))
     print("  왼쪽=원본+마스크  오른쪽=BEV (흰 외곽 / 노랑 center / 청록 line1 / 자홍 line2)")
     print("  세로 점선 = 판제 격자 범위 ±0.5 m")
     return 0
