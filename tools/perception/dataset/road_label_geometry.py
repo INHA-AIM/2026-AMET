@@ -76,6 +76,12 @@ SURFACE_FIT_MAX_SHIFT_PX = 30
 
 #: ``boundary_row_steps`` 가 무시할 구간. 마스크 첫 몇 행은 잘린 route 폴리곤의
 #: 꼭짓점이라 두세 행 만에 폭이 0 에서 최대로 열린다 — 결함이 아니라 라벨의 모양이다.
+#: 투영된 도로 폭의 이 비율 넘게 잔디면, 그 행은 **넘친 것이 아니라 빗나간 것**이다.
+#: 차가 트랙을 벗어나면 route 폴리곤이 통째로 잔디에 떨어지는데, 장애물로부터
+#: 차로를 지키는 상한 때문에 잔디가 road 로 남아 버린다(실측: 한 프레임의 road 중
+#: 9.4% 가 잔디였다). 그 행은 통째로 버린다.
+OFF_ROAD_ROW_REJECT_FRACTION = 0.6
+
 STEP_IGNORE_TOP_ROWS = 4
 STEP_MIN_WIDTH_PX = 30
 
@@ -391,6 +397,15 @@ def fit_road_to_surface(road_geometry: np.ndarray, off_road: np.ndarray) -> np.n
             SURFACE_FIT_MAX_SHIFT_PX,
         )))
         verge = off_road[row]
+        span = verge[left:right + 1] > 0
+        if span.mean() > OFF_ROAD_ROW_REJECT_FRACTION:
+            # The projection has landed on the verge, not merely overshot it --
+            # this happens when the car leaves the track and the route polygon
+            # falls on grass.  The cap that protects the lane from an obstacle
+            # would otherwise force most of a grass row to stay labelled road,
+            # which is how 9.4% of one frame's "road" ended up being grass.
+            output[row, :] = 0
+            continue
         new_left, new_right = left, right
         while new_left < min(left + limit, right) and verge[new_left]:
             new_left += 1

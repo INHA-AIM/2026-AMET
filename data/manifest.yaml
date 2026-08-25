@@ -482,9 +482,9 @@ datasets:
   scenario: 여러 세션 통합 학습 세트
   environment: '필터: cone 6m, traffic_light 2m'
 - id: road-labels-20260821_123251_brightness_0.2
-  created_at: '2026-08-24T13:02:10'
+  created_at: '2026-08-24T22:18:53'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: ba81b31fb4632446c6232007ae8345b645ee6178
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
   source: ego-local route projection + ignored remote route + geometry-constrained
     paint masks
   source_bag: data/sessions/20260821_123251_brightness_0.2/bag
@@ -502,24 +502,30 @@ datasets:
     frame_count: 984
     skipped_gap: 4
     skipped_decode: 0
+    skipped_settling: 0
     empty_road_frames: 0
+    unexpected_empty_road_frames: 0
     crop_violating_frames: 0
     layer_invariant_failures: 0
-    visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 1338
+    visible_boundary_error_p95_px: 23.0
+    visible_boundary_error_samples: 6717
+    visible_boundary_error_median_px: 8.0
+    boundary_row_step_p95_frac: 0.4418
+    boundary_row_step_max_frac: 0.8708
+    projection_row_offset_px: 0.0
     crop_top_candidate_px: 72
-    overlay_count: 50
+    overlay_count: 37
     nonzero_pixels:
-      road_full: 82659185
-      center_marking_yellow: 2471493
-      outer_boundary_white: 8611619
-      ignore: 8070222
+      road_full: 83031179
+      center_marking_yellow: 2329927
+      outer_boundary_white: 7169475
+      ignore: 6520406
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260821_123430_brightness_0.6
-  created_at: '2026-08-24T13:04:08'
+  created_at: '2026-08-24T22:19:18'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: ba81b31fb4632446c6232007ae8345b645ee6178
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
   source: ego-local route projection + ignored remote route + geometry-constrained
     paint masks
   source_bag: data/sessions/20260821_123430_brightness_0.6/bag
@@ -537,25 +543,30 @@ datasets:
     frame_count: 913
     skipped_gap: 2
     skipped_decode: 0
+    skipped_settling: 0
     empty_road_frames: 5
     unexpected_empty_road_frames: 0
     crop_violating_frames: 0
     layer_invariant_failures: 0
-    visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 1138
+    visible_boundary_error_p95_px: 22.0
+    visible_boundary_error_samples: 5632
+    visible_boundary_error_median_px: 7.0
+    boundary_row_step_p95_frac: 0.5174
+    boundary_row_step_max_frac: 1.0588
+    projection_row_offset_px: 0.0
     crop_top_candidate_px: 72
-    overlay_count: 50
+    overlay_count: 31
     nonzero_pixels:
-      road_full: 74776079
-      center_marking_yellow: 2181126
-      outer_boundary_white: 8321869
-      ignore: 6752947
+      road_full: 75177978
+      center_marking_yellow: 2056307
+      outer_boundary_white: 6970286
+      ignore: 5548498
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260821_123702_brightness_1.0
-  created_at: '2026-08-24T13:02:07'
+  created_at: '2026-08-24T22:19:41'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: ba81b31fb4632446c6232007ae8345b645ee6178
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
   source: ego-local route projection + ignored remote route + geometry-constrained
     paint masks
   source_bag: data/sessions/20260821_123702_brightness_1.0/bag
@@ -573,24 +584,30 @@ datasets:
     frame_count: 828
     skipped_gap: 2
     skipped_decode: 0
+    skipped_settling: 0
     empty_road_frames: 0
+    unexpected_empty_road_frames: 0
     crop_violating_frames: 0
     layer_invariant_failures: 0
-    visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 898
+    visible_boundary_error_p95_px: 22.0
+    visible_boundary_error_samples: 5340
+    visible_boundary_error_median_px: 7.0
+    boundary_row_step_p95_frac: 0.5882
+    boundary_row_step_max_frac: 1.6
+    projection_row_offset_px: 0.0
     crop_top_candidate_px: 72
-    overlay_count: 50
+    overlay_count: 30
     nonzero_pixels:
-      road_full: 71277646
-      center_marking_yellow: 2045886
-      outer_boundary_white: 7044956
-      ignore: 12297533
+      road_full: 71714778
+      center_marking_yellow: 1924972
+      outer_boundary_white: 5952543
+      ignore: 10613773
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260821_123828_brightness_1.5
-  created_at: '2026-08-24T13:02:07'
+  created_at: '2026-08-24T22:20:04'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: ba81b31fb4632446c6232007ae8345b645ee6178
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
   source: ego-local route projection + ignored remote route + geometry-constrained
     paint masks
   source_bag: data/sessions/20260821_123828_brightness_1.5/bag
@@ -608,24 +625,30 @@ datasets:
     frame_count: 830
     skipped_gap: 3
     skipped_decode: 0
+    skipped_settling: 0
     empty_road_frames: 0
+    unexpected_empty_road_frames: 0
     crop_violating_frames: 0
     layer_invariant_failures: 0
-    visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 1094
+    visible_boundary_error_p95_px: 22.0
+    visible_boundary_error_samples: 5579
+    visible_boundary_error_median_px: 7.0
+    boundary_row_step_p95_frac: 0.4683
+    boundary_row_step_max_frac: 0.885
+    projection_row_offset_px: 0.0
     crop_top_candidate_px: 72
-    overlay_count: 50
+    overlay_count: 31
     nonzero_pixels:
-      road_full: 70598573
-      center_marking_yellow: 2089012
-      outer_boundary_white: 7376851
-      ignore: 6174617
+      road_full: 71149058
+      center_marking_yellow: 1961500
+      outer_boundary_white: 6264828
+      ignore: 5289861
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260821_124002_brightness_2.0
-  created_at: '2026-08-24T13:00:22'
+  created_at: '2026-08-24T22:20:21'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: ba81b31fb4632446c6232007ae8345b645ee6178
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
   source: ego-local route projection + ignored remote route + geometry-constrained
     paint masks
   source_bag: data/sessions/20260821_124002_brightness_2.0/bag
@@ -643,29 +666,35 @@ datasets:
     frame_count: 626
     skipped_gap: 1
     skipped_decode: 0
+    skipped_settling: 0
     empty_road_frames: 0
+    unexpected_empty_road_frames: 0
     crop_violating_frames: 0
     layer_invariant_failures: 0
-    visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 758
+    visible_boundary_error_p95_px: 23.0
+    visible_boundary_error_samples: 3925
+    visible_boundary_error_median_px: 7.0
+    boundary_row_step_p95_frac: 0.4015
+    boundary_row_step_max_frac: 0.942
+    projection_row_offset_px: 0.0
     crop_top_candidate_px: 72
-    overlay_count: 50
+    overlay_count: 33
     nonzero_pixels:
-      road_full: 50165328
-      center_marking_yellow: 1540646
-      outer_boundary_white: 5245590
-      ignore: 3947674
+      road_full: 50544120
+      center_marking_yellow: 1443698
+      outer_boundary_white: 4377905
+      ignore: 3221118
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260822_193459_start_line_light
-  created_at: '2026-08-24T13:00:38'
+  created_at: '2026-08-24T22:21:02'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: ba81b31fb4632446c6232007ae8345b645ee6178
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
   source: ego-local route projection + ignored remote route + geometry-constrained
     paint masks
   source_bag: data/sessions/20260822_193459_start_line_light/bag
   artifact_path: data/sessions/20260822_193459_start_line_light/dataset/road_layers
-  frame_count: 1510
+  frame_count: 1505
   skipped_frame_count: 5
   scenario: 출발선 정지, 신호등 정면, 적/녹 토글
   environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 start_line_light, 정지 상태 + 전후진 소폭
@@ -675,27 +704,33 @@ datasets:
   - outer_boundary_white
   - ignore
   audit:
-    frame_count: 1510
+    frame_count: 1505
     skipped_gap: 5
     skipped_decode: 0
+    skipped_settling: 5
     empty_road_frames: 0
+    unexpected_empty_road_frames: 0
     crop_violating_frames: 0
     layer_invariant_failures: 0
-    visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 3430
+    visible_boundary_error_p95_px: 23.0
+    visible_boundary_error_samples: 12861
+    visible_boundary_error_median_px: 10.0
+    boundary_row_step_p95_frac: 0.5
+    boundary_row_step_max_frac: 0.6512
+    projection_row_offset_px: 0.0
     crop_top_candidate_px: 72
-    overlay_count: 50
+    overlay_count: 31
     nonzero_pixels:
-      road_full: 130435421
-      center_marking_yellow: 3990198
-      outer_boundary_white: 12581926
-      ignore: 7134844
+      road_full: 131560286
+      center_marking_yellow: 3780447
+      outer_boundary_white: 10261308
+      ignore: 5009206
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260822_193918_offset_left
-  created_at: '2026-08-24T13:00:48'
+  created_at: '2026-08-24T22:21:57'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: ba81b31fb4632446c6232007ae8345b645ee6178
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
   source: ego-local route projection + ignored remote route + geometry-constrained
     paint masks
   source_bag: data/sessions/20260822_193918_offset_left/bag
@@ -713,24 +748,30 @@ datasets:
     frame_count: 1992
     skipped_gap: 10
     skipped_decode: 0
+    skipped_settling: 0
     empty_road_frames: 0
+    unexpected_empty_road_frames: 0
     crop_violating_frames: 0
     layer_invariant_failures: 0
-    visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 2194
+    visible_boundary_error_p95_px: 22.0
+    visible_boundary_error_samples: 12588
+    visible_boundary_error_median_px: 6.0
+    boundary_row_step_p95_frac: 0.4903
+    boundary_row_step_max_frac: 1.3247
+    projection_row_offset_px: 0.0
     crop_top_candidate_px: 72
-    overlay_count: 50
+    overlay_count: 35
     nonzero_pixels:
-      road_full: 159988670
-      center_marking_yellow: 4197548
-      outer_boundary_white: 22227590
-      ignore: 16015755
+      road_full: 161018811
+      center_marking_yellow: 3923139
+      outer_boundary_white: 19767555
+      ignore: 12917097
     time_source: header
     pose_lag_ms: 0.0
 - id: road-labels-20260822_194257_offset_right
-  created_at: '2026-08-24T13:02:25'
+  created_at: '2026-08-24T22:22:45'
   collector: Seunghyun Ahn <ahnsh0623@gmail.com>
-  git_commit: ba81b31fb4632446c6232007ae8345b645ee6178
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
   source: ego-local route projection + ignored remote route + geometry-constrained
     paint masks
   source_bag: data/sessions/20260822_194257_offset_right/bag
@@ -748,18 +789,24 @@ datasets:
     frame_count: 1739
     skipped_gap: 5
     skipped_decode: 0
+    skipped_settling: 0
     empty_road_frames: 0
+    unexpected_empty_road_frames: 0
     crop_violating_frames: 0
     layer_invariant_failures: 0
-    visible_boundary_error_p95_px: 0.0
-    visible_boundary_error_samples: 1202
+    visible_boundary_error_p95_px: 22.0
+    visible_boundary_error_samples: 10642
+    visible_boundary_error_median_px: 5.0
+    boundary_row_step_p95_frac: 0.4167
+    boundary_row_step_max_frac: 1.2737
+    projection_row_offset_px: 0.0
     crop_top_candidate_px: 72
-    overlay_count: 50
+    overlay_count: 30
     nonzero_pixels:
-      road_full: 110216744
-      center_marking_yellow: 1662769
-      outer_boundary_white: 25567691
-      ignore: 11630984
+      road_full: 110659975
+      center_marking_yellow: 1514210
+      outer_boundary_white: 23740265
+      ignore: 9103555
     time_source: header
     pose_lag_ms: 0.0
 - id: road_binary_v1
@@ -922,3 +969,281 @@ datasets:
     traffic_light: 4591
   scenario: 여러 세션 통합 학습 세트
   environment: '필터: cone 6m, traffic_light 2m'
+- id: road_binary_v2
+  created_at: '2026-08-24T18:43:27'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: ebdac74056fc6dd1facb6c6d4e89082642d18d5a
+  source: canonical road layers compiled for YOLO26 semantic
+  artifact_path: data/training/road_binary_v2
+  frame_count: 4233
+  class_counts:
+    train:
+      0: 125730863
+      1: 206078302
+      255: 12961395
+    val:
+      0: 124421569
+      1: 108416160
+      255: 7561631
+  split:
+    train:
+    - 20260821_123251_brightness_0.2
+    - 20260821_123430_brightness_0.6
+    - 20260821_123702_brightness_1.0
+    - 20260821_123828_brightness_1.5
+    - 20260821_124002_brightness_2.0
+    - 20260822_193459_start_line_light
+    - 20260822_193918_offset_left
+    val:
+    - 20260822_194257_offset_right
+  crop_top_px: 72
+  network_input_hw:
+  - 192
+  - 320
+- id: road_binary_v3
+  created_at: '2026-08-25T03:27:48'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 084bae35996d55cefc5d79a204bf7eddf67aa3cc
+  source: canonical schema-6 road layers compiled for YOLO26 semantic; four-wheel
+    departures excluded while partial departures remain
+  artifact_path: data/training/road_binary_v3
+  frame_count: 7095
+  class_counts:
+    train:
+      0: 295489264
+      1: 423874659
+      255: 24505517
+    val:
+      0: 121240646
+      1: 108255217
+      255: 7447497
+  split:
+    train:
+    - 20260821_123251_brightness_0.2
+    - 20260821_123430_brightness_0.6
+    - 20260821_123702_brightness_1.0
+    - 20260821_123828_brightness_1.5
+    - 20260821_124002_brightness_2.0
+    - 20260822_193459_start_line_light
+    - 20260822_193918_offset_left
+    - 20260823_204456_detector_v12_red2green
+    - 20260823_210216_light_sweep
+    - 20260823_212102_weave_slalom
+    - 20260823_213506_cones_scattered
+    - 20260824_083924_v15_auto_lap
+    val:
+    - 20260822_194257_offset_right
+  crop_top_px: 72
+  network_input_hw:
+  - 192
+  - 320
+- id: road-labels-20260823_204456_detector_v12_red2green
+  created_at: '2026-08-24T22:23:25'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
+  source_bag: data/sessions/20260823_204456_detector_v12_red2green/bag
+  artifact_path: data/sessions/20260823_204456_detector_v12_red2green/dataset/road_layers
+  frame_count: 1469
+  skipped_frame_count: 8
+  scenario: 빨간불 정지 → 초록 출발, 콘 근거리·측면·먼 콘
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 detector_v12_red2green
+  classes:
+  - road_full
+  - center_marking_yellow
+  - outer_boundary_white
+  - ignore
+  audit:
+    frame_count: 1469
+    skipped_gap: 8
+    skipped_decode: 0
+    skipped_settling: 0
+    empty_road_frames: 0
+    unexpected_empty_road_frames: 0
+    crop_violating_frames: 0
+    layer_invariant_failures: 0
+    visible_boundary_error_p95_px: 23.0
+    visible_boundary_error_samples: 11309
+    visible_boundary_error_median_px: 7.0
+    boundary_row_step_p95_frac: 0.4245
+    boundary_row_step_max_frac: 1.043
+    projection_row_offset_px: 0.0
+    crop_top_candidate_px: 72
+    overlay_count: 30
+    nonzero_pixels:
+      road_full: 128827315
+      center_marking_yellow: 3650811
+      outer_boundary_white: 11363948
+      ignore: 7854147
+    time_source: header
+    pose_lag_ms: 0.0
+- id: road-labels-20260823_210216_light_sweep
+  created_at: '2026-08-24T22:24:13'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
+  source_bag: data/sessions/20260823_210216_light_sweep/bag
+  artifact_path: data/sessions/20260823_210216_light_sweep/dataset/road_layers
+  frame_count: 1719
+  skipped_frame_count: 12
+  scenario: 신호등 후진 스윕 0.4→4m 왕복2회 + 1.5m·3m 적녹 토글
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 light_sweep
+  classes:
+  - road_full
+  - center_marking_yellow
+  - outer_boundary_white
+  - ignore
+  audit:
+    frame_count: 1719
+    skipped_gap: 12
+    skipped_decode: 0
+    skipped_settling: 0
+    empty_road_frames: 0
+    unexpected_empty_road_frames: 0
+    crop_violating_frames: 0
+    layer_invariant_failures: 0
+    visible_boundary_error_p95_px: 23.0
+    visible_boundary_error_samples: 15044
+    visible_boundary_error_median_px: 8.0
+    boundary_row_step_p95_frac: 0.4616
+    boundary_row_step_max_frac: 0.6697
+    projection_row_offset_px: 0.0
+    crop_top_candidate_px: 72
+    overlay_count: 30
+    nonzero_pixels:
+      road_full: 151449095
+      center_marking_yellow: 4246011
+      outer_boundary_white: 11929936
+      ignore: 3917370
+    time_source: header
+    pose_lag_ms: 0.0
+- id: road-labels-20260823_212102_weave_slalom
+  created_at: '2026-08-24T22:24:57'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
+  source_bag: data/sessions/20260823_212102_weave_slalom/bag
+  artifact_path: data/sessions/20260823_212102_weave_slalom/dataset/road_layers
+  frame_count: 1720
+  skipped_frame_count: 14
+  scenario: 반시계 1랩 S자 위빙 + 긴 직선에 콘 6개 슬라럼 재배치(x 3.7~10.2, 횡 ±0.26m, 간격 1.3m) — 겹침·근접
+    측면·도로 큰 사각
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 weave_slalom
+  classes:
+  - road_full
+  - center_marking_yellow
+  - outer_boundary_white
+  - ignore
+  audit:
+    frame_count: 1720
+    skipped_gap: 14
+    skipped_decode: 0
+    skipped_settling: 30
+    empty_road_frames: 161
+    unexpected_empty_road_frames: 0
+    crop_violating_frames: 0
+    layer_invariant_failures: 0
+    visible_boundary_error_p95_px: 23.0
+    visible_boundary_error_samples: 8217
+    visible_boundary_error_median_px: 6.0
+    boundary_row_step_p95_frac: 0.5395
+    boundary_row_step_max_frac: 2.2441
+    projection_row_offset_px: 0.0
+    crop_top_candidate_px: 72
+    overlay_count: 30
+    nonzero_pixels:
+      road_full: 96750835
+      center_marking_yellow: 2185917
+      outer_boundary_white: 14184605
+      ignore: 7834651
+    time_source: header
+    pose_lag_ms: 0.0
+- id: road-labels-20260823_213506_cones_scattered
+  created_at: '2026-08-24T22:25:35'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
+  source_bag: data/sessions/20260823_213506_cones_scattered/bag
+  artifact_path: data/sessions/20260823_213506_cones_scattered/dataset/road_layers
+  frame_count: 1402
+  skipped_frame_count: 7
+  scenario: '반시계 1랩 — 콘 6개를 트랙 전반에 분산 재배치(기본 방식과 동일: 횡 ±0.180m, 좁은쪽 0.08m 통과불가). 좌표
+    cone1(1.684,1.069) cone2(6.792,1.407) cone3(11.055,2.285) cone4(10.309,5.772)
+    cone5(5.686,4.332) cone6(1.545,5.791), s=2.4/7.5/12.7/16.2/23.0/28.1m. 신호등 RED
+    유지, 틸트 15deg'
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 cones_scattered
+  classes:
+  - road_full
+  - center_marking_yellow
+  - outer_boundary_white
+  - ignore
+  audit:
+    frame_count: 1402
+    skipped_gap: 7
+    skipped_decode: 0
+    skipped_settling: 0
+    empty_road_frames: 28
+    unexpected_empty_road_frames: 0
+    crop_violating_frames: 0
+    layer_invariant_failures: 0
+    visible_boundary_error_p95_px: 23.0
+    visible_boundary_error_samples: 8427
+    visible_boundary_error_median_px: 7.0
+    boundary_row_step_p95_frac: 0.4514
+    boundary_row_step_max_frac: 0.8548
+    projection_row_offset_px: 0.0
+    crop_top_candidate_px: 72
+    overlay_count: 30
+    nonzero_pixels:
+      road_full: 109051774
+      center_marking_yellow: 2667865
+      outer_boundary_white: 12564403
+      ignore: 9097681
+    time_source: header
+    pose_lag_ms: 0.0
+- id: road-labels-20260824_083924_v15_auto_lap
+  created_at: '2026-08-24T22:30:43'
+  collector: Seunghyun Ahn <ahnsh0623@gmail.com>
+  git_commit: 17eb33406c828d64fa44f97ee26fa9033126bd02
+  source: ego-local route projection + ignored remote route + geometry-constrained
+    paint masks
+  source_bag: data/sessions/20260824_083924_v15_auto_lap/bag
+  artifact_path: data/sessions/20260824_083924_v15_auto_lap/dataset/road_layers
+  frame_count: 5443
+  skipped_frame_count: 6
+  scenario: 자율주행 1랩 (control_node + bev + lidar_obstacle), 콘 기본 배치, v15_refined, 신호등
+    초록 고정(시뮬 렌더 버그 §10). 제어 토픽 포함
+  environment: 시뮬 AMET 2026, 카메라 tilt 15deg 아래, 태그 v15_auto_lap
+  classes:
+  - road_full
+  - center_marking_yellow
+  - outer_boundary_white
+  - ignore
+  audit:
+    frame_count: 5443
+    skipped_gap: 6
+    skipped_decode: 0
+    skipped_settling: 0
+    empty_road_frames: 0
+    unexpected_empty_road_frames: 0
+    crop_violating_frames: 0
+    layer_invariant_failures: 0
+    visible_boundary_error_p95_px: 23.0
+    visible_boundary_error_samples: 37087
+    visible_boundary_error_median_px: 8.0
+    boundary_row_step_p95_frac: 0.449
+    boundary_row_step_max_frac: 0.8462
+    projection_row_offset_px: 0.0
+    crop_top_candidate_px: 72
+    overlay_count: 30
+    nonzero_pixels:
+      road_full: 502469044
+      center_marking_yellow: 15579604
+      outer_boundary_white: 23875521
+      ignore: 28653123
+    time_source: header
+    pose_lag_ms: 0.0

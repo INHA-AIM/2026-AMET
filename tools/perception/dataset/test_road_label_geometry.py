@@ -114,14 +114,35 @@ class DerivationTest(unittest.TestCase):
         np.testing.assert_array_equal(fit_road_to_surface(road, np.zeros_like(road)), road)
 
     def test_trim_is_capped_as_a_fraction_of_road_width(self):
-        """A bad segmentation must not eat the lane."""
+        """A partly wrong segmentation must not eat the lane.
+
+        A row that is *entirely* verge is a different case and is dropped
+        outright -- see ``test_a_row_that_is_mostly_grass_is_dropped_entirely``.
+        """
         road = np.zeros((2, 400), np.uint8)
         road[:, 100:141] = 255            # 41 px wide -> cap is 0.25 * 41 = 10 px
-        grass = np.full_like(road, 255)   # claims the whole row is verge
+        grass = np.zeros_like(road)
+        grass[:, :120] = 255              # half the span, below the reject fraction
         fitted = fit_road_to_surface(road, grass)
         columns = np.flatnonzero(fitted[0])
         self.assertEqual(int(columns.min()), 110)
-        self.assertEqual(int(columns.max()), 130)
+        self.assertEqual(int(columns.max()), 140)
+
+    def test_a_row_that_is_mostly_grass_is_dropped_entirely(self):
+        """Off-track frames put the whole projected polygon on the verge."""
+        road = np.zeros((2, 200), np.uint8)
+        road[:, 60:141] = 255
+        grass = np.zeros_like(road)
+        grass[:, 55:150] = 255            # the projection missed the road entirely
+        self.assertEqual(int(fit_road_to_surface(road, grass).sum()), 0)
+
+    def test_a_row_only_overshooting_is_trimmed_not_dropped(self):
+        road = np.zeros((2, 200), np.uint8)
+        road[:, 60:141] = 255
+        grass = np.zeros_like(road)
+        grass[:, :68] = 255               # 8 px of overshoot, the rest is road
+        fitted = fit_road_to_surface(road, grass)
+        self.assertEqual(np.flatnonzero(fitted[0]).tolist(), list(range(68, 141)))
 
     def test_interior_grass_cannot_split_the_lane(self):
         """Only the outermost columns move, so the centre is never touched."""
