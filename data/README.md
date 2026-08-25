@@ -224,3 +224,22 @@ for e in yaml.safe_load(open("data/manifest.yaml"))["datasets"]:
     print("O" if p.exists() else "X", e["id"], p)
 PY
 ```
+
+## `review/` — 검토용 렌더
+
+`review/<날짜>_<주제>/` 에 시각화 결과를 모은다. 예: `review/20260826_road_paths/`.
+
+렌더는 재생성 가능한 산출물이라 커밋하지 않는다(`data/**` 가 이미 gitignore 다).
+대신 **어떤 bag·모델·파라미터로 만들었는지**를 그 폴더의 `README.md` 에 적는다 —
+그게 없으면 몇 시간 뒤에 자기가 만든 그림도 해석하지 못한다.
+
+같은 대상을 여러 번 그릴 때는 **단계마다 폴더를 나누고 번호를 붙인다**
+(`1_no_calibration`, `2_intrinsics_only`, ...). 무엇이 무엇을 고쳤는지가 남는다.
+
+도구 기본 출력이 이 규칙을 따른다:
+
+```bash
+python3 tools/perception/dataset/render_road_paths_review.py --bag … --model …
+#  -> data/review/<오늘>_road_paths/
+```
+

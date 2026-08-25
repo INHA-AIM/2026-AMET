@@ -81,6 +81,52 @@ def measured_tilt_down_deg(bag_path):
     return abs(math.degrees(statistics.median(values)))
 
 
+def build_review_bev_map(bev):
+    """검토용 BEV 격자 -> 이미지 픽셀 역투영 맵.
+
+    격자 칸마다 지면 좌표를 만들고 ``bev.ground_to_pixel`` 로 이미지 위치를 찾는다.
+    그걸로 ``cv2.remap`` 하면 마스크가 **하늘에서 본 그림**으로 채워진다 — 점을
+    띄엄띄엄 찍는 것보다 기하를 훨씬 정확히 보여준다.
+
+    파라미터가 맞으면 **곧은 트랙은 곧고 폭이 일정한 세로 띠**로 보인다.
+    기울거나 위로 갈수록 벌어지면 내참·피치가 틀린 것이다.
+    """
+    height = int((VIEW_X[1] - VIEW_X[0]) / VIEW_RES)
+    width = int((VIEW_Y[1] - VIEW_Y[0]) / VIEW_RES)
+    map_x = np.full((height, width), -1.0, dtype=np.float32)
+    map_y = np.full((height, width), -1.0, dtype=np.float32)
+    for row in range(height):
+        x = VIEW_X[1] - (row + 0.5) * VIEW_RES
+        for col in range(width):
+            y = VIEW_Y[1] - (col + 0.5) * VIEW_RES
+            pixel = bev.ground_to_pixel(x, y)
+            if pixel is None:
+                continue
+            u, v = pixel
+            if 0 <= u < bev.IMAGE_WIDTH and 0 <= v < bev.IMAGE_HEIGHT:
+                map_x[row, col] = u
+                map_y[row, col] = v
+    return map_x, map_y
+
+
+def measure_band_width(mask_bev, distances=(0.5, 1.0, 1.5, 2.0)):
+    """BEV 에서 도로 띠의 폭을 거리별로 잰다 [m]. 규격은 0.70 m 다.
+
+    파라미터가 맞으면 거리와 무관하게 0.70 근처로 일정해야 한다. 멀수록 넓어지거나
+    좁아지면 피치가 틀린 것이다.
+    """
+    out = {}
+    height = mask_bev.shape[0]
+    for distance in distances:
+        row = int(round((VIEW_X[1] - distance) / VIEW_RES))
+        if not (0 <= row < height):
+            continue
+        columns = np.flatnonzero(mask_bev[row])
+        out[distance] = (round((columns[-1] - columns[0] + 1) * VIEW_RES, 3)
+                         if columns.size else None)
+    return out
+
+
 def to_view(point):
     """차량 미터 좌표 -> 검토용 BEV 픽셀."""
     col = int(round((VIEW_Y[1] - point.y) / VIEW_RES))
@@ -88,36 +134,33 @@ def to_view(point):
     return col, row
 
 
-def render(frame, mask, result, detail, road_boundary, bev):
+def render(frame, mask, result, detail, road_boundary, bev, review_map):
     height = int((VIEW_X[1] - VIEW_X[0]) / VIEW_RES)
     width = int((VIEW_Y[1] - VIEW_Y[0]) / VIEW_RES)
+    map_x, map_y = review_map
+
+    # 마스크를 BEV 로 **채워서** 편다. 하늘에서 본 그림이 되므로 기울기와 폭이 바로 보인다.
+    mask_bev = cv2.remap(mask, map_x, map_y, interpolation=cv2.INTER_NEAREST,
+                         borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     view = np.zeros((height, width, 3), np.uint8)
+    view[mask_bev > 0] = (40, 95, 45)
 
-    # 도로 마스크를 지면으로 투영해 옅게 깐다 — 경로가 마스크 위에 있는지 보려면 필요하다.
-    rows, cols = np.nonzero(mask)
-    for v, u in zip(rows[::7], cols[::7]):
-        ground = road_boundary.pixel_to_ground(float(u), float(v))
-        if ground is None:
-            continue
-        if not (VIEW_X[0] <= ground[0] <= VIEW_X[1]):
-            continue
-        col, row = to_view(bev.MetricPoint(*ground))
-        if 0 <= col < width and 0 <= row < height:
-            view[row, col] = (45, 70, 45)
+    # 시야 밖(역투영이 이미지 밖으로 나가는 곳)은 어둡게 구분한다 — 도로가 없는 것과
+    # 볼 수 없는 것은 다르다.
+    unseen = map_x < 0
+    view[unseen] = (18, 18, 18)
 
-    # 격자 — 0.5 m 마다
     for metre in np.arange(0.5, VIEW_X[1], 0.5):
         row = int(round((VIEW_X[1] - metre) / VIEW_RES))
-        cv2.line(view, (0, row), (width, row), (60, 60, 60), 1)
+        cv2.line(view, (0, row), (width, row), (70, 70, 70), 1)
         cv2.putText(view, f"{metre:.1f}m", (4, row - 4),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.35, (140, 140, 140), 1)
-    centre_col = int(round(VIEW_Y[1] / VIEW_RES))
-    cv2.line(view, (centre_col, 0), (centre_col, height), (60, 60, 60), 1)
-    # 판제 격자 범위(±0.5 m)를 점선처럼 표시해 어디까지가 계약인지 보이게 한다
-    for y in (-0.5, 0.5):
-        col = int(round((VIEW_Y[1] - y) / VIEW_RES))
-        for row in range(0, height, 12):
-            cv2.line(view, (col, row), (col, row + 6), (90, 90, 90), 1)
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.35, (150, 150, 150), 1)
+    for y_m in (-1.0, -0.5, 0.0, 0.5, 1.0):
+        col = int(round((VIEW_Y[1] - y_m) / VIEW_RES))
+        colour = (110, 110, 110) if y_m == 0.0 else (70, 70, 70)
+        cv2.line(view, (col, 0), (col, height), colour, 1)
+        cv2.putText(view, f"{y_m:+.1f}", (col - 12, height - 24),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.32, (150, 150, 150), 1)
 
     for name, colour in COLOURS.items():
         path_result = getattr(result, name)
@@ -129,6 +172,10 @@ def render(frame, mask, result, detail, road_boundary, bev):
         if points:
             cv2.circle(view, points[0], 4, colour, -1)
 
+    widths = measure_band_width(mask_bev)
+    width_text = "  ".join(f"{d:.1f}m:{('%.2f' % w) if w else '-'}" for d, w in widths.items())
+    cv2.putText(view, f"band(0.70) {width_text}", (6, 16),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.40, (200, 200, 255), 1)
     legend = [f"{n}:{'O' if getattr(result, n).valid else 'X'}" for n in COLOURS]
     cv2.putText(view, " ".join(legend), (6, height - 8),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.42, (220, 220, 220), 1)
@@ -138,8 +185,8 @@ def render(frame, mask, result, detail, road_boundary, bev):
     tint[mask > 0] = (30, 170, 40)
     active = np.any(tint != 0, axis=2)
     overlay[active] = cv2.addWeighted(frame, 0.55, tint, 0.45, 0)[active]
-    cv2.putText(overlay, f"L{detail.get('left_points', 0)} R{detail.get('right_points', 0)}"
-                         f" clipL{detail.get('left_clipped_ratio', 0):.2f}",
+    cv2.putText(overlay, f"src={','.join(detail.get('sources', []))} "
+                         f"ord={detail.get('order', '-')} rms={detail.get('rms_m', '-')}",
                 (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
 
     scale = height / overlay.shape[0]
@@ -152,7 +199,10 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bag", required=True, type=Path)
     ap.add_argument("--model", required=True, type=Path)
-    ap.add_argument("--out", required=True, type=Path)
+    # 검토용 렌더는 전부 data/review/<날짜>_<주제>/ 아래에 모은다.
+    # data/** 는 .gitignore 되어 있어 저장소가 무거워지지 않는다.
+    ap.add_argument("--out", type=Path, default=None,
+                    help="기본 data/review/<오늘>_road_paths")
     ap.add_argument("--stride", type=int, default=30)
     ap.add_argument("--count", type=int, default=12)
     ap.add_argument("--fx", type=float, default=None,
@@ -165,6 +215,11 @@ def main(argv=None):
     ap.add_argument("--allow-any-tilt", action="store_true",
                     help="틸트가 15 deg 가 아닌 bag 도 강제로 본다")
     args = ap.parse_args(argv)
+
+    if args.out is None:
+        import datetime
+        args.out = (Path("data/review")
+                    / f"{datetime.date.today():%Y%m%d}_road_paths")
 
     tilt = measured_tilt_down_deg(args.bag)
     if tilt is None:
@@ -212,6 +267,7 @@ def main(argv=None):
         print(f"자세 적용 pitch,height = "
               f"{(bev.CAMERA_PITCH_DOWN_DEG, float(bev.CAMERA_POSITION[2]))}")
 
+    review_map = build_review_bev_map(bev)
     model = YOLO(str(args.model), task="semantic")
     args.out.mkdir(parents=True, exist_ok=True)
     saved = 0
@@ -228,7 +284,7 @@ def main(argv=None):
             mask = (raw.cpu().numpy() if hasattr(raw, "cpu") else np.asarray(raw)).squeeze()
             mask = (mask > 0).astype(np.uint8) * 255
             result, detail = road_boundary.build_lane_result_from_corridor(mask)
-            sheet = render(frame, mask, result, detail, road_boundary, bev)
+            sheet = render(frame, mask, result, detail, road_boundary, bev, review_map)
             cv2.imwrite(str(args.out / f"paths_{saved:03d}.jpg"), sheet)
             saved += 1
             if saved >= args.count:
