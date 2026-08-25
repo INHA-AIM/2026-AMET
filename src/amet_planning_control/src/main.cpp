@@ -235,7 +235,8 @@ private:
     const ReferenceLaneSelection reference = SelectReferenceLane(
       snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
     if (!reference.valid()) return PublishStop("no usable perceived lane");
-    snapshot.reference_lane = reference.lane;
+    snapshot.reference_lane = SmoothReferenceLane(
+      reference.lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
     const PlanningResult plan = PlanLocalPath(
       snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
     PublishPlanningDebug(snapshot.reference_lane, plan);

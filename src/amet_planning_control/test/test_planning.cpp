@@ -93,6 +93,49 @@ TEST(Planning, CandidateCountMustBeOdd)
   EXPECT_THROW(ValidatePlanningParameters(p), std::invalid_argument);
 }
 
+TEST(ReferenceSmoothing, RoundsCornerAndPreservesEndpoints)
+{
+  PlanningLane corner;
+  corner.valid = true;
+  corner.heading_rad = 0.0;
+  corner.path = {{0.0, 0.0}, {0.4, 0.0}, {0.4, 0.4}, {0.8, 0.4}};
+  PerceivedLaneGeometry lanes;
+
+  PlanningParameters parameters;
+  parameters.planning_horizon_m = 2.0;
+  parameters.path_sample_spacing_m = 0.01;
+  const auto smoothed = SmoothReferenceLane(corner, lanes, {}, parameters);
+
+  ASSERT_GT(smoothed.path.size(), corner.path.size());
+  EXPECT_NEAR(smoothed.path.front().x, corner.path.front().x, 1e-9);
+  EXPECT_NEAR(smoothed.path.front().y, corner.path.front().y, 1e-9);
+  EXPECT_NEAR(smoothed.path.back().x, corner.path.back().x, 0.05);
+  EXPECT_NEAR(smoothed.path.back().y, corner.path.back().y, 0.05);
+  bool found_rounded_point = false;
+  for (const auto & point : smoothed.path) {
+    if (point.x > 0.30 && point.x < 0.40 && point.y > 0.0 && point.y < 0.10) {
+      found_rounded_point = true;
+    }
+  }
+  EXPECT_TRUE(found_rounded_point);
+}
+
+TEST(ReferenceSmoothing, FallsBackWhenRoundedPathCrossesWhiteBoundary)
+{
+  PlanningLane corner;
+  corner.valid = true;
+  corner.heading_rad = 0.0;
+  corner.path = {{0.0, 0.0}, {0.4, 0.0}, {0.4, 0.4}, {0.8, 0.4}};
+  PerceivedLaneGeometry lanes;
+  lanes.white_left = StraightLane(0.02);
+
+  const auto smoothed = SmoothReferenceLane(corner, lanes, {}, PlanningParameters{});
+
+  EXPECT_EQ(smoothed.path.size(), corner.path.size());
+  EXPECT_DOUBLE_EQ(smoothed.path[1].x, corner.path[1].x);
+  EXPECT_DOUBLE_EQ(smoothed.path[1].y, corner.path[1].y);
+}
+
 TEST(ReferenceSelection, PrefersYellowWhenAllLanesAreUsable)
 {
   const auto selected = SelectReferenceLane(LaneGeometry(), {}, PlanningParameters{});

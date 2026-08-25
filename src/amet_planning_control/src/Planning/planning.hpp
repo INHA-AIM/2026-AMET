@@ -11,6 +11,10 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
 [[nodiscard]] ReferenceLaneSelection SelectReferenceLane(
   const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters);  // Yellow 우선으로 안전한 기준 경로 하나를 선택한다.
+[[nodiscard]] PlanningLane SmoothReferenceLane(
+  const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
+  const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters);  // 경계와 주행가능영역 안에서 기준 경로의 꺾임을 완화한다.
 [[nodiscard]] std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path, const PlanningParameters & parameters);  // 중심선을 일정 간격으로 재샘플링한다.
 [[nodiscard]] std::vector<Point2D> CalculateCandidatePath(
