@@ -140,7 +140,10 @@ def main() -> None:
         180.0,
         0.107583,
         0.138362,
-        math.radians(15.0),
+        # Same frame as the labels and opencv/bev.py.  This was hard-coded to
+        # 15.0 while labels projected at 17.0, so the metric BEV disagreed with
+        # the very masks it was scoring.
+        math.radians(ROAD_EFFECTIVE_PITCH_DOWN_DEG),
         distortion_gain=0.0,
     )
     empty_stats = lambda: {

@@ -85,10 +85,28 @@ OFF_ROAD_ROW_REJECT_FRACTION = 0.6
 STEP_IGNORE_TOP_ROWS = 4
 STEP_MIN_WIDTH_PX = 30
 
-#: road 투영에 적용하는 주점 보정. 값과 근거는
-#: ``camera_projection.ROW_OFFSET_MEASURED_PX`` 에 있다 — 콘 접지선과 흰 실선의
-#: 거리 표류, 두 독립 측정이 같은 부호로 -4.4 / -6.5 px 를 가리켰다.
-ROAD_PROJECTION_ROW_OFFSET_PX = cp.ROW_OFFSET_MEASURED_PX
+#: road 투영에 쓰는 **유효 pitch**. 물리 joint 실측값(15.181deg)이 아니라, 남은
+#: 카메라 모델 오차를 흡수한 경험값이다.
+#:
+#: 왜 주점 보정(-6.5 px)이 아니라 이것인가 — 정합 품질로는 둘을 구분할 수 없다.
+#: 라벨 구간(0.3~4 m)에서 차이가 0.8 px 미만이고, 콘 접지선·흰 실선 표류 어느
+#: 쪽으로 재도 우열이 안 난다. 절대 폭으로 재려 해도 실선이 route.outer 에서
+#: 몇 cm 안쪽에 그려지는지를 몰라 판정이 안 된다.
+#:
+#: 구분되는 것은 **시스템 정합**이다. 판제가 실제로 읽는 BEV 는
+#: ``amet_perception/opencv/bev.py`` 의 ``CAMERA_PITCH_DOWN_DEG = 17`` 이고,
+#: 현재 학습셋 ``road_binary_v3`` 도 17deg 로 만들어졌다. 라벨과 BEV 가 어긋나면
+#: 모델이 배운 마스크와 판제가 받는 미터가 서로 다른 좌표를 가리킨다.
+#: ``opencv/bev.py`` 는 차로 인지 담당 영역이라 임의로 못 바꾸므로, 우리가 맞춘다.
+#:
+#: **한계**: 이 값에는 오늘의 틸트 15deg 가 녹아 있다. 틸트 명령을 바꾸면 같이
+#: 틀어진다 — 18deg 에서 10 px, 20deg 에서 18 px 다. 주점 보정 방식은 실측 각을
+#: 그대로 쓰므로 각도가 바뀌어도 유지된다. 대회 후 캘리브레이션을 다시 할 때는
+#: 그쪽이 옳고, ``opencv/bev.py`` 와 함께 옮겨야 한다.
+ROAD_EFFECTIVE_PITCH_DOWN_DEG = 17.0
+
+#: 유효각과 겹쳐 쓰면 같은 잔차를 두 번 보정한다. 하나만 살린다.
+ROAD_PROJECTION_ROW_OFFSET_PX = 0.0
 LOCAL_ROUTE_BEHIND_M = 0.75
 # Only the near, continuously visible road is a positive label.  Extending the
 # local polygon to 4 m made its closing cross-section land on a distant track

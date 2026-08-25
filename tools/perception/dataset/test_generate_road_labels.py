@@ -13,6 +13,7 @@ import is exactly the kind of thing a cheap smoke test is for.
 """
 
 import importlib
+import pathlib
 import unittest
 
 
@@ -32,6 +33,26 @@ class ModuleWiringTest(unittest.TestCase):
         # the wrong key was read, not merely a different setting.
         self.assertTrue(0.0 < pitch < 45.0, f"implausible commanded pitch: {pitch}")
 
+    def test_label_and_runtime_bev_share_one_angle(self):
+        """Labels and the BEV the planner reads must sit in the same frame.
+
+        ``opencv/bev.py`` owns the runtime number and belongs to the lane
+        detection area, so this asserts that the label side matches it rather
+        than the other way round.  Three different values were live at once:
+        labels at 17, evaluate_road_sem hard-coded to 15, road_label_geometry
+        carrying a row offset instead.
+        """
+        import re
+        geometry = importlib.import_module("road_label_geometry")
+        bev = (pathlib.Path(__file__).resolve().parents[3]
+               / "src/amet_perception/amet_perception/opencv/bev.py")
+        match = re.search(r"^CAMERA_PITCH_DOWN_DEG\s*=\s*([0-9.]+)", bev.read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(match, "runtime BEV pitch not found in opencv/bev.py")
+        self.assertAlmostEqual(
+            geometry.ROAD_EFFECTIVE_PITCH_DOWN_DEG, float(match.group(1)), places=3,
+            msg="label projection angle drifted from the runtime BEV angle",
+        )
+
     def test_projection_uses_one_alignment_convention(self):
         """A row offset and an effective-pitch fudge must not both be live.
 
@@ -41,11 +62,9 @@ class ModuleWiringTest(unittest.TestCase):
         """
         source = importlib.import_module("road_label_geometry")
         self.assertTrue(hasattr(source, "ROAD_PROJECTION_ROW_OFFSET_PX"))
-        self.assertFalse(
-            hasattr(source, "ROAD_EFFECTIVE_PITCH_DOWN_DEG")
-            and getattr(source, "ROAD_PROJECTION_ROW_OFFSET_PX", 0.0) != 0.0,
-            "row offset and effective pitch are both live; pick one",
-        )
+        both_live = (getattr(source, "ROAD_EFFECTIVE_PITCH_DOWN_DEG", 0.0) != 0.0
+                     and getattr(source, "ROAD_PROJECTION_ROW_OFFSET_PX", 0.0) != 0.0)
+        self.assertFalse(both_live, "row offset and effective pitch are both live; pick one")
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ from road_label_geometry import (  # noqa: E402
     LOCAL_ROUTE_BEHIND_M,
     LOCAL_ROUTE_TRUST_AHEAD_M,
     RouteGeometry,
+    ROAD_EFFECTIVE_PITCH_DOWN_DEG,
     ROAD_PROJECTION_ROW_OFFSET_PX,
     boundary_row_steps,
     build_source_layers,
@@ -245,11 +246,12 @@ def write_schema(
             "local_route_behind_m": LOCAL_ROUTE_BEHIND_M,
             "local_route_ahead_m": LOCAL_ROUTE_AHEAD_M,
             "local_route_trust_ahead_m": LOCAL_ROUTE_TRUST_AHEAD_M,
-            "projection_pitch_down_deg": "per-frame measured joint angle",
-            "projection_pitch_source": "/joint_states camera_tilt_joint (pitch_down = -joint)",
-            "projection_alignment": (
-                "residual alignment is a principal-point row offset applied inside "
-                "road_label_geometry, not a pitch fudge; see projection_row_offset_px"
+            "projection_pitch_down_deg": ROAD_EFFECTIVE_PITCH_DOWN_DEG,
+            "projection_pitch_source": "empirical effective angle, matched to opencv/bev.py CAMERA_PITCH_DOWN_DEG",
+            "projection_pitch_warning": (
+                "17 deg is not the physical joint angle; the commanded/observed camera "
+                "angle is about 15 deg. It absorbs unresolved camera-model error and "
+                "must be revisited together with opencv/bev.py if the tilt command changes."
             ),
             "commanded_pitch_down_deg": commanded_pitch_down_deg,
             "observed_pitch_down_deg": observed_pitch_down_deg,
@@ -359,10 +361,11 @@ def generate(
         image_path = images_dir / f"{stem}.{gl.guess_extension(getattr(camera_message, 'format', ''))}"
         # Always write: the bytes must come from the same message as the mask.
         image_path.write_bytes(bytes(camera_message.data))
-        # Project with the measured joint angle.  The residual alignment is a
-        # principal-point row offset applied inside ``_world_polygon_to_pixels``;
-        # adding an effective-pitch fudge on top would correct twice.
-        projection_pitch_down_rad = pitch_down_rad
+        # Keep the measured joint angle for settling/audit, but project with the
+        # empirical effective angle so labels share a frame with the runtime BEV
+        # (opencv/bev.py CAMERA_PITCH_DOWN_DEG).  Never combine it with a row
+        # offset -- they correct the same residual.
+        projection_pitch_down_rad = math.radians(ROAD_EFFECTIVE_PITCH_DOWN_DEG)
         projected = project_route_bands(
             route, vehicle_pose, projection_pitch_down_rad, image_shape
         )
