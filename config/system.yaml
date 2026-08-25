@@ -90,6 +90,10 @@ amet_planning_control:
     obstacle_path_influence_m: 0.25
     obstacle_preparation_distance_m: 0.15
     minimum_lateral_shift_length_m: 0.40
+    long_preview_horizon_m: 1.80
+    preview_cost_spread_candidates: 2
+    preview_cost_spread_decay: 0.65
+    avoidance_direction_hold_sec: 0.80
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18

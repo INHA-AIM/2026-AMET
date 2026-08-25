@@ -172,6 +172,10 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
     !IsFinite(parameters.obstacle_preparation_distance_m) || parameters.obstacle_preparation_distance_m < 0.0 ||
     !IsFinite(parameters.minimum_lateral_shift_length_m) || parameters.minimum_lateral_shift_length_m <= 0.0 ||
     parameters.minimum_lateral_shift_length_m > parameters.planning_horizon_m ||
+    !IsFinite(parameters.long_preview_horizon_m) ||
+    parameters.long_preview_horizon_m < parameters.planning_horizon_m ||
+    !IsFinite(parameters.preview_cost_spread_decay) ||
+    parameters.preview_cost_spread_decay < 0.0 || parameters.preview_cost_spread_decay > 1.0 ||
     !IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
     !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
     !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
@@ -667,9 +671,10 @@ float64 CalculatePathCost(
 }
 
 // 장애물의 경로 기준 좌우와 흰 경계 허용 범위를 반영해 최소비용 후보를 선택한다.
-PlanningResult PlanLocalPath(
+PlanningResult PlanLocalPathWithPreviewCosts(
   const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
-  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters)
+  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters,
+  const std::vector<float64> & preview_collision_costs, int preferred_avoidance_direction)
 {
   PlanningResult result;
   result.candidate_count = parameters.candidate_path_count;
@@ -717,6 +722,9 @@ PlanningResult PlanLocalPath(
       result.preferred_avoidance_direction = left_space > right_space ? 1 : -1;
     }
   }
+  if (preferred_avoidance_direction == -1 || preferred_avoidance_direction == 1) {
+    result.preferred_avoidance_direction = preferred_avoidance_direction;
+  }
 
   float64 shift_length = parameters.planning_horizon_m;
   if (result.blocking_obstacle.valid) {
@@ -748,6 +756,18 @@ PlanningResult PlanLocalPath(
     candidate_debug.cost = CalculatePathCost(
       candidate, offset, candidate_debug.drivable_area_cost,
       candidate_debug.obstacle_collision_cost, parameters);
+    const std::size_t candidate_index = static_cast<std::size_t>(sample + half);
+    float64 spread_preview_cost = 0.0;
+    for (std::size_t preview_index = 0U; preview_index < preview_collision_costs.size(); ++preview_index) {
+      const float64 preview_cost = preview_collision_costs[preview_index];
+      if (!IsFinite(preview_cost) || preview_cost <= 0.0) continue;
+      const std::size_t index_distance = candidate_index > preview_index ?
+        candidate_index - preview_index : preview_index - candidate_index;
+      if (index_distance > parameters.preview_cost_spread_candidates) continue;
+      spread_preview_cost = std::max(spread_preview_cost, preview_cost * std::pow(
+        parameters.preview_cost_spread_decay, static_cast<float64>(index_distance)));
+    }
+    candidate_debug.cost += spread_preview_cost;
     if (result.preferred_avoidance_direction != 0 &&
       sample * result.preferred_avoidance_direction <= 0)
     {
@@ -767,6 +787,13 @@ PlanningResult PlanLocalPath(
   }
   if (!result.valid()) result.status = PlanningStatus::kNoSafePath;
   return result;
+}
+
+PlanningResult PlanLocalPath(
+  const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
+  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters)
+{
+  return PlanLocalPathWithPreviewCosts(reference_lane, lanes, obstacles, parameters, {}, 0);
 }
 
 PlanningResult PlanLocalPath(

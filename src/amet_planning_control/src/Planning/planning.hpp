@@ -58,6 +58,11 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
   const PlanningParameters & parameters);
 [[nodiscard]] PlanningResult PlanLocalPath(
   const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
-  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters);  // 후보를 생성·평가해 최종 경로를 선택한다.
+  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters);
+[[nodiscard]] PlanningResult PlanLocalPathWithPreviewCosts(
+  const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
+  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters,
+  const std::vector<float64> & preview_collision_costs,
+  int preferred_avoidance_direction);
 
 #endif  // AMET_PLANNING_CONTROL__PLANNING__PLANNING_HPP_
