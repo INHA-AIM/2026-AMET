@@ -82,8 +82,8 @@ amet_planning_control:
 
     # 후보 경로 생성 및 비용
     local_planner:
-      speed_mps: 0.10
-      lookahead_m: 0.12
+      speed_mps: 0.30
+      lookahead_m: 0.2
       candidate_path_count: 11
       lateral_sample_spacing_m: 0.06
       planning_horizon_m: 0.80
@@ -113,8 +113,8 @@ amet_planning_control:
     stanley_softening_mps: 0.3
 
     # 속도 및 차량 한계
-    cruise_speed_mps: 0.50
-    corner_speed_mps: 0.25
+    cruise_speed_mps: 1.0
+    corner_speed_mps: 0.5
     corner_slow_distance_m: 0.65
     minimum_confidence: 0.0
     maximum_speed_mps: 0.50
