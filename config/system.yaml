@@ -92,6 +92,9 @@ amet_planning_control:
       smoothness_weight: 0.15
       drivable_area_weight: 0.0
       obstacle_collision_weight: 100.0
+      activation_roi_forward_m: 1.20
+      activation_roi_rear_m: 0.17
+      activation_roi_half_width_m: 0.65
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18

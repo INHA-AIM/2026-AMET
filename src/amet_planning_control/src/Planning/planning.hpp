@@ -5,11 +5,14 @@
 
 void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플래닝 YAML 파라미터를 검증한다.
 [[nodiscard]] bool ShouldRunLocalPlanner(
-  const std::vector<Obstacle2D> & obstacles) noexcept;  // 라이다 장애물이 하나라도 있으면 로컬 플래너를 켠다.
+  const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters) noexcept;  // 전방·측면 ROI 장애물만 로컬 플래너를 활성화한다.
 [[nodiscard]] std::vector<Point2D> SampleReferencePath(
-  const std::vector<Point2D> & reference_path, const PlanningParameters & parameters);  // 중심선을 일정 간격으로 재샘플링한다.
+  const std::vector<Point2D> & reference_path,
+  const PlanningParameters & parameters);  // 중심선을 일정 간격으로 재샘플링한다.
 [[nodiscard]] std::vector<Point2D> CalculateCandidatePath(
-  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m);  // 중심선에서 횡오프셋 후보 하나를 생성한다.
+  const std::vector<Point2D> & sampled_reference,
+  float64 lateral_offset_m);  // 중심선에서 횡오프셋 후보 하나를 생성한다.
 [[nodiscard]] bool IsPathCollision(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters);  // 후보 경로와 장애물의 충돌 여부를 검사한다.
@@ -22,18 +25,18 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
 [[nodiscard]] bool IsDrivableGridValid(const DrivableGrid & grid);  // 주행가능영역 격자 메타데이터를 검사한다.
 [[nodiscard]] bool WorldToDrivableGrid(
   const Point2D & point, const DrivableGrid & grid,
-  std::size_t & x_index, std::size_t & y_index);  // base_link 좌표를 주행가능영역 격자 좌표로 변환한다.
+  std::size_t & x_index, std::size_t & y_index);  // base_link 좌표를 격자 좌표로 변환한다.
 [[nodiscard]] std::size_t CountNonDrivablePathPoints(
-  const std::vector<Point2D> & path, const DrivableGrid & grid);  // 주행불가능 격자에 놓인 경로점 수를 센다.
+  const std::vector<Point2D> & path, const DrivableGrid & grid);  // 주행 불가능 격자의 경로점 수를 센다.
 [[nodiscard]] float64 CalculateDrivableAreaCost(
   const std::vector<Point2D> & path, const DrivableGrid & grid,
-  const PlanningParameters & parameters);  // 주행불가능 경로점 비율을 비용으로 변환한다.
+  const PlanningParameters & parameters);  // 주행 불가능 경로점 비율을 비용으로 변환한다.
 [[nodiscard]] float64 CalculatePathCost(
   const std::vector<Point2D> & path, float64 lateral_offset_m, float64 drivable_area_cost,
   float64 obstacle_collision_cost,
   const PlanningParameters & parameters);  // 경로의 전체 비용을 계산한다.
 [[nodiscard]] PlanningResult PlanLocalPath(
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters);  // 후보를 생성·평가해 최종 경로를 선택한다.
+  const PlanningParameters & parameters);  // 후보를 생성·평가하고 최종 경로를 선택한다.
 
 #endif  // AMET_PLANNING_CONTROL__PLANNING__PLANNING_HPP_

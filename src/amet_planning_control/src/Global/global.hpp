@@ -94,6 +94,9 @@ struct PlanningParameters
   float64 smoothness_weight{0.15};
   float64 drivable_area_weight{5.0};
   float64 obstacle_collision_weight{100.0};
+  float64 activation_roi_forward_m{1.20};
+  float64 activation_roi_rear_m{0.17};
+  float64 activation_roi_half_width_m{0.65};
 };
 
 // ==================== 제어 구조체 ====================

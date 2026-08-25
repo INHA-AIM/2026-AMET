@@ -64,6 +64,12 @@ public:
       "local_planner.drivable_area_weight", 0.0);
     planning_parameters_.obstacle_collision_weight = declare_parameter<float64>(
       "local_planner.obstacle_collision_weight", 100.0);
+    planning_parameters_.activation_roi_forward_m = declare_parameter<float64>(
+      "local_planner.activation_roi_forward_m", 1.20);
+    planning_parameters_.activation_roi_rear_m = declare_parameter<float64>(
+      "local_planner.activation_roi_rear_m", 0.17);
+    planning_parameters_.activation_roi_half_width_m = declare_parameter<float64>(
+      "local_planner.activation_roi_half_width_m", 0.65);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
@@ -325,7 +331,8 @@ private:
       return PublishStop("global route projection invalid or too far");
     }
 
-    const bool local_planner_active = ShouldRunLocalPlanner(snapshot.obstacles);
+    const bool local_planner_active = ShouldRunLocalPlanner(
+      snapshot.obstacles, planning_parameters_);
     PlanningResult plan;
     if (local_planner_active) {
       plan = PlanLocalPath(snapshot.reference_lane, snapshot.obstacles, planning_parameters_);

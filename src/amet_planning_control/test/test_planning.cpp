@@ -14,8 +14,19 @@ TEST(Planning, ChoosesCenterPathWhenItIsSafe)
 }
 TEST(Planning, RunsLocalPlannerOnlyWhenLidarReportsObstacle)
 {
-  EXPECT_FALSE(ShouldRunLocalPlanner({}));
-  EXPECT_TRUE(ShouldRunLocalPlanner({Obstacle2D{0U, 0.5, 0.0, 0.1}}));
+  const PlanningParameters parameters;
+  EXPECT_FALSE(ShouldRunLocalPlanner({}, parameters));
+  EXPECT_TRUE(ShouldRunLocalPlanner({Obstacle2D{0U, 0.5, 0.0, 0.1}}, parameters));
+}
+TEST(Planning, RearObstacleDoesNotActivateLocalPlanner)
+{
+  const PlanningParameters parameters;
+  EXPECT_FALSE(ShouldRunLocalPlanner({Obstacle2D{0U, -0.5, 0.0, 0.17}}, parameters));
+}
+TEST(Planning, SideObstacleInsideRoiActivatesLocalPlanner)
+{
+  const PlanningParameters parameters;
+  EXPECT_TRUE(ShouldRunLocalPlanner({Obstacle2D{0U, 0.0, 0.5, 0.17}}, parameters));
 }
 TEST(Planning, SamplesFromClosestGlobalRouteProjection)
 {
