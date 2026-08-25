@@ -15,14 +15,14 @@ TEST(CollisionCheck, DetectsObstacleAtVehicleCenter)
 
 TEST(CollisionCheck, IncludesCombinedRadiusBoundary)
 {
-  // EgoRadius 0.17 + obstacle radius 0.22 = 0.39m
-  const Obstacle2D obstacle{0U, 0.39, 0.0, kLidarObstacleRadius};
+  // EgoRadius 0.10 + obstacle radius 0.22 = 0.32m
+  const Obstacle2D obstacle{0U, 0.32, 0.0, kLidarObstacleRadius};
   EXPECT_TRUE(IsCollision(obstacle));
 }
 
 TEST(CollisionCheck, RejectsObstacleOutsideCombinedRadius)
 {
-  const Obstacle2D obstacle{0U, 0.391, 0.0, kLidarObstacleRadius};
+  const Obstacle2D obstacle{0U, 0.321, 0.0, kLidarObstacleRadius};
   EXPECT_FALSE(IsCollision(obstacle));
 }
 
