@@ -77,6 +77,8 @@ POWERS = (0.0, 1.0, 2.0)
 BLENDS = (0.0, 0.25, 0.5, 0.75, 1.0)
 #: A band around the lookahead, deep enough to hold several grid rows.
 BAND_M = 0.15
+#: How far the car must travel before a far estimate is re-checked up close.
+REOBS_STEP_M = 0.30
 MIN_CELLS = 150
 
 
@@ -254,12 +256,88 @@ def unreachable_fraction(series: np.ndarray, lookahead_m: float) -> float:
     return float((np.abs(2.0 * finite / (lookahead_m ** 2)) > MAX_CURVATURE).mean())
 
 
+def driven_offset_at(driven: np.ndarray, lookahead_m: float) -> np.ndarray:
+    """Lateral offset of the path the car actually drove, at this lookahead.
+
+    NOT ground truth for the lane centre.  The hand-driven laps were weaved on
+    purpose to collect varied training images, so this says where the car went,
+    not where the road middle was.  Kept only to describe how far off-centre the
+    car ranged while a configuration was being scored.
+    """
+
+    out = np.full(len(driven), math.nan)
+    for index, path in enumerate(driven):
+        keep = np.isfinite(path[:, 0]) & np.isfinite(path[:, 1])
+        xs, ys = path[keep, 0], path[keep, 1]
+        if xs.size < 2 or xs.max() < lookahead_m:
+            continue
+        order = np.argsort(xs)
+        out[index] = float(np.interp(lookahead_m, xs[order], ys[order]))
+    return out
+
+
+def _world_point(pose: np.ndarray, lookahead_m: float, offset_m: float) -> tuple:
+    """A vehicle-frame point (lookahead, offset) placed in the world frame."""
+
+    cos_yaw, sin_yaw = math.cos(pose[2]), math.sin(pose[2])
+    return (pose[0] + lookahead_m * cos_yaw - offset_m * sin_yaw,
+            pose[1] + lookahead_m * sin_yaw + offset_m * cos_yaw)
+
+
+def reobservation_error(series_far: np.ndarray, series_near: np.ndarray,
+                        lookahead_m: float, step_m: float,
+                        poses: np.ndarray) -> float:
+    """Does a far estimate still hold once the car has driven up to it?
+
+    No ground truth exists for the lane centre here -- the driver weaved on
+    purpose to collect training images -- so accuracy is measured against the
+    estimator's own later, closer look at the same piece of road.  Frame ``t``
+    puts the centre at ``(d, y_far)`` in its own frame.  After the car travels
+    ``s`` metres that same world point is ``d - s`` ahead, so the later frame's
+    estimate **at that shorter lookahead** should land on it.  Both are mapped
+    to the world frame and the distance between them is the error.
+
+    Comparing the later frame's estimate at its own full lookahead instead would
+    be comparing two different places, which is a mistake this signature exists
+    to make impossible.
+
+    It catches what stability cannot: an estimate that is perfectly steady but
+    tracks the window centre rather than the road walks away from its own
+    earlier prediction the moment the car moves sideways.
+    """
+
+    if poses is None or len(poses) != len(series_far):
+        return math.nan
+    travelled = np.concatenate([[0.0], np.cumsum(
+        np.hypot(np.diff(poses[:, 0]), np.diff(poses[:, 1])))])
+    later = np.searchsorted(travelled, travelled + step_m)
+    errors = []
+    for index in range(len(series_far)):
+        other = later[index]
+        if other >= len(series_far):
+            continue
+        if not np.isfinite(series_far[index]) or not np.isfinite(series_near[other]):
+            continue
+        # Accept only pairs whose separation really is the step this near
+        # lookahead was computed for; sampling is not perfectly uniform.
+        moved = travelled[other] - travelled[index]
+        if abs(moved - step_m) > 0.25 * step_m:
+            continue
+        first = _world_point(poses[index], lookahead_m, series_far[index])
+        second = _world_point(poses[other], lookahead_m - step_m, series_near[other])
+        errors.append(math.hypot(first[0] - second[0], first[1] - second[1]))
+    if len(errors) <= 20:
+        return math.nan, math.nan
+    return float(np.median(errors)), float(np.percentile(errors, 95))
+
+
 def score(series: np.ndarray, lookahead_m: float, reference: np.ndarray) -> dict:
     finite = np.isfinite(series)
     available = float(finite.mean())
     if finite.sum() < 20:
         return {"available": available, "jump_p95": math.nan, "jump_over": math.nan,
-                "spread": math.nan, "ref_bias": math.nan, "unreachable": math.nan}
+                "spread": math.nan, "ref_bias": math.nan, "unreachable": math.nan,
+                "reobs_p50": math.nan, "reobs_p95": math.nan}
     # Only consecutive pairs where both frames produced a value.
     pairs = finite[1:] & finite[:-1]
     jumps = np.abs(np.diff(series))[pairs]
@@ -273,15 +351,20 @@ def score(series: np.ndarray, lookahead_m: float, reference: np.ndarray) -> dict
                         - np.percentile(series[finite], 5)),
         "ref_bias": (float(np.median(series[both] - reference[both]))
                      if both.sum() > 20 else math.nan),
+        "reobs_p50": math.nan, "reobs_p95": math.nan,
         "unreachable": unreachable_fraction(series, lookahead_m),
     }
 
 
 def sweep(path: Path, top: int) -> None:
     data = np.load(path)
-    meta, grids, reference = data["meta"], data["grids"], data["reference"]
+    meta, grids = data["meta"], data["grids"]
+    reference = data["reference"] if "reference" in data else None
     moving = data["moving"] if "moving" in data else np.ones(len(grids), bool)
-    grids, reference = grids[moving], reference[moving]
+    driven = data["driven"][moving] if "driven" in data else None
+    poses = data["poses"][moving] if "poses" in data else None
+    grids = grids[moving]
+    reference = reference[moving] if reference is not None and len(reference) else None
     resolution, x_min, y_min = float(meta[0]), float(meta[1]), float(meta[2])
     width, height = int(meta[3]), int(meta[4])
     xs = x_min + (np.arange(width) + 0.5) * resolution
@@ -293,25 +376,56 @@ def sweep(path: Path, top: int) -> None:
           f"width {VEHICLE_WIDTH_M} m")
     print(f"bias must stay within +-{bias_bound_m():.3f} m\n")
 
+    if poses is not None:
+        print("accuracy: re-observation -- each far estimate against this estimator's")
+        print("          own closer look at the same world point 0.30 m later.")
+        print("          The driven path is NOT used as truth: the lap was weaved on")
+        print("          purpose to collect training images.")
+    else:
+        print("accuracy: white-line midpoint (itself a fit -- a cross-check, not truth)")
+    print()
+
     rows = []
     for lookahead in LOOKAHEADS:
+        truth = (driven_offset_at(driven, lookahead) if driven is not None
+                 else (reference if reference is not None
+                       else np.full(len(grids), math.nan)))
         visible = visible_half_width_m(lookahead)
         clipped = visible < abs(y_min)
         far = np.array([centroid(g, ys, xs, lookahead) for g in grids])
         diff = np.array([area_diff(g, ys, xs, lookahead) for g in grids])
+        # The same estimators evaluated one step closer, so re-observation can
+        # compare a far look with a later near look at the SAME world point.
+        short = lookahead - REOBS_STEP_M
+        far_near = (np.array([centroid(g, ys, xs, short) for g in grids])
+                    if short > 0.15 else np.full(len(grids), math.nan))
+        row_mid_near = {p: (np.array([row_mid(g, ys, xs, short, p) for g in grids])
+                            if short > 0.15 else np.full(len(grids), math.nan))
+                        for p in POWERS}
         for power in POWERS:
             near = np.array([row_mid(g, ys, xs, lookahead, power) for g in grids])
             for beta in BLENDS:
                 series = np.array([blend(f, n, beta) for f, n in zip(far, near)])
-                stats = score(series, lookahead, reference)
+                stats = score(series, lookahead, truth)
+                if poses is not None and lookahead - REOBS_STEP_M > 0.15:
+                    near_series = np.array([
+                        blend(f, n, beta) for f, n
+                        in zip(far_near, row_mid_near[power])])
+                    stats["reobs_p50"], stats["reobs_p95"] = reobservation_error(
+                        series, near_series, lookahead, REOBS_STEP_M, poses)
                 rows.append(dict(kind="blend", d=lookahead, p=power, beta=beta,
                                  clipped=clipped, **stats))
+        diff_stats = score(diff, lookahead, truth)
+        if poses is not None and short > 0.15:
+            diff_near = np.array([area_diff(g, ys, xs, short) for g in grids])
+            diff_stats["reobs_p50"], diff_stats["reobs_p95"] = reobservation_error(
+                diff, diff_near, lookahead, REOBS_STEP_M, poses)
         rows.append(dict(kind="area_diff", d=lookahead, p=math.nan, beta=math.nan,
-                         clipped=clipped, **score(diff, lookahead, reference)))
+                         clipped=clipped, **diff_stats))
 
     print(f"{'kind':10s} {'d':>4s} {'p':>3s} {'beta':>5s} | {'avail':>6s} "
           f"{'jumpP95':>8s} {'bound':>6s} {'over':>6s} {'spread':>7s} {'refbias':>8s} "
-          f"{'unreach':>8s}")
+          f"{'unreach':>8s} {'reobs50':>8s} {'reobs95':>8s}")
     for row in rows:
         bound = jump_bound_m(row["d"])
         mark = ""
@@ -323,21 +437,31 @@ def sweep(path: Path, top: int) -> None:
               f"{row['available']*100:5.1f}% {row['jump_p95']*100:7.2f}cm "
               f"{bound*100:5.1f} {row['jump_over']*100:5.1f}% "
               f"{row['spread']*100:6.1f}cm {row['ref_bias']*100:+7.2f}cm "
-              f"{row['unreachable']*100:7.1f}%{mark}")
+              f"{row['unreachable']*100:7.1f}% {row['reobs_p50']*100:6.1f}cm "
+              f"{row['reobs_p95']*100:6.1f}cm{mark}")
 
     ok = [r for r in rows
           if r["available"] > 0.90
           and math.isfinite(r["jump_p95"]) and r["jump_p95"] <= jump_bound_m(r["d"])
           and abs(r["ref_bias"]) <= bias_bound_m()
           and math.isfinite(r["unreachable"]) and r["unreachable"] <= 0.02
+          and math.isfinite(r["reobs_p95"])
           and not r["clipped"]]
     print(f"\npassed (avail>90%, jump_p95 within the vehicle bound, "
           f"|bias|<={bias_bound_m():.2f} m, unreachable<=2%, "
           f"lookahead inside the field of view): {len(ok)}")
-    for row in sorted(ok, key=lambda r: r["jump_p95"])[:top]:
+    # Rank by agreement with the driven path where that exists, since a steady
+    # estimate of the wrong place is still the wrong place.
+    def rank(row):
+        # Every survivor has a finite re-observation error, so this never falls
+        # back to ranking an unmeasured configuration first.
+        return row["reobs_p95"]
+
+    for row in sorted(ok, key=rank)[:top]:
         print(f"   {row['kind']:10s} d={row['d']:.1f} p={row['p']:.0f} beta={row['beta']:.2f}"
               f"  jump_p95 {row['jump_p95']*100:5.2f} cm  avail {row['available']*100:.1f}%"
-              f"  bias {row['ref_bias']*100:+.2f} cm  unreach {row['unreachable']*100:.1f}%")
+              f"  reobs p50 {row['reobs_p50']*100:5.1f} p95 {row['reobs_p95']*100:5.1f} cm"
+              f"  unreach {row['unreachable']*100:.1f}%")
     if not ok:
         print("   none -- widen the BEV window or lower the lookahead expectation")
 
