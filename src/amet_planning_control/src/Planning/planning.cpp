@@ -6,6 +6,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 using namespace std;
 
@@ -47,6 +48,32 @@ float64 MeanAbsoluteLateralOffset(const std::vector<Point2D> & path)
   float64 total = 0.0;
   for (const auto & point : path) total += std::abs(point.y);
   return total / static_cast<float64>(path.size());
+}
+
+// Chaikin corner cutting을 반복해 입력 polyline의 급격한 방향 변화를 완화한다.
+// 첫점과 끝점은 유지해 차량 앞의 경로 시작점과 planning horizon이 움직이지 않게 한다.
+std::vector<Point2D> ChaikinSmooth(const std::vector<Point2D> & path, std::size_t iterations)
+{
+  if (path.size() < 3U) return path;
+  std::vector<Point2D> smoothed = path;
+  for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
+    std::vector<Point2D> next;
+    next.reserve(smoothed.size() * 2U);
+    next.push_back(smoothed.front());
+    for (std::size_t index = 0; index + 1U < smoothed.size(); ++index) {
+      const auto & first = smoothed[index];
+      const auto & second = smoothed[index + 1U];
+      next.push_back(Point2D{
+        0.75 * first.x + 0.25 * second.x,
+        0.75 * first.y + 0.25 * second.y});
+      next.push_back(Point2D{
+        0.25 * first.x + 0.75 * second.x,
+        0.25 * first.y + 0.75 * second.y});
+    }
+    next.push_back(smoothed.back());
+    smoothed = std::move(next);
+  }
+  return smoothed;
 }
 }  // namespace
 
@@ -171,6 +198,37 @@ ReferenceLaneSelection SelectReferenceLane(
   if (left_safe) return select(LaneSource::kWhiteLeft, lanes.white_left);
   if (right_safe) return select(LaneSource::kWhiteRight, lanes.white_right);
   return {};
+}
+
+PlanningLane SmoothReferenceLane(
+  const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
+  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters)
+{
+  if (!IsUsableReferenceLane(reference_lane) || reference_lane.path.size() < 3U) {
+    return reference_lane;
+  }
+
+  PlanningLane result = reference_lane;
+  result.path = ChaikinSmooth(reference_lane.path, 2U);
+  result.path = SampleReferencePath(result.path, parameters);
+  if (result.path.size() < 2U ||
+    !IsReferenceInsideWhiteBoundaries(result, lanes.white_left, lanes.white_right) ||
+    IsPathCollision(result.path, obstacles, parameters))
+  {
+    return reference_lane;
+  }
+
+  // 격자가 유효하면 smoothing이 원본보다 주행불가능 셀을 더 침범하지 못하게 한다.
+  if (IsDrivableGridValid(lanes.drivable_grid)) {
+    const auto original = SampleReferencePath(reference_lane.path, parameters);
+    if (CountNonDrivablePathPoints(result.path, lanes.drivable_grid) >
+      CountNonDrivablePathPoints(original, lanes.drivable_grid))
+    {
+      return reference_lane;
+    }
+  }
+  result.drivable_grid = lanes.drivable_grid;
+  return result;
 }
 
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
