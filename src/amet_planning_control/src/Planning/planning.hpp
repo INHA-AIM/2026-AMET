@@ -4,6 +4,8 @@
 #include "Global/global.hpp"
 
 void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플래닝 YAML 파라미터를 검증한다.
+[[nodiscard]] bool ShouldRunLocalPlanner(
+  const std::vector<Obstacle2D> & obstacles) noexcept;  // 라이다 장애물이 하나라도 있으면 로컬 플래너를 켠다.
 [[nodiscard]] std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path, const PlanningParameters & parameters);  // 중심선을 일정 간격으로 재샘플링한다.
 [[nodiscard]] std::vector<Point2D> CalculateCandidatePath(

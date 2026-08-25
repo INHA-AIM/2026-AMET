@@ -12,6 +12,11 @@ TEST(Planning, ChoosesCenterPathWhenItIsSafe)
   const auto r = PlanLocalPath(StraightReference(), {}, PlanningParameters{});
   ASSERT_TRUE(r.valid()); EXPECT_DOUBLE_EQ(r.selected_lateral_offset_m, 0.0);
 }
+TEST(Planning, RunsLocalPlannerOnlyWhenLidarReportsObstacle)
+{
+  EXPECT_FALSE(ShouldRunLocalPlanner({}));
+  EXPECT_TRUE(ShouldRunLocalPlanner({Obstacle2D{0U, 0.5, 0.0, 0.1}}));
+}
 TEST(Planning, SamplesFromClosestGlobalRouteProjection)
 {
   const std::vector<Point2D> map_route{

@@ -26,10 +26,6 @@ _amet_run() (
     echo "ROS 2 Jazzy setup not found: /opt/ros/jazzy/setup.bash" >&2
     return 1
   fi
-  if [[ ! -f "${workspace_root}/install/setup.bash" ]]; then
-    echo "AMET workspace setup not found: ${workspace_root}/install/setup.bash" >&2
-    return 1
-  fi
   if [[ ! -f "${system_config}" || ! -f "${control_config}" ]]; then
     echo "AMET configuration not found under: ${repository_root}/config" >&2
     return 1
@@ -38,11 +34,26 @@ _amet_run() (
   set +u
   # shellcheck disable=SC1091
   source /opt/ros/jazzy/setup.bash
-  # shellcheck disable=SC1091
-  source "${workspace_root}/install/setup.bash"
   set -u
 
   cd "${repository_root}"
+  if ! command -v colcon >/dev/null 2>&1; then
+    echo "colcon not found after sourcing ROS 2 Jazzy" >&2
+    return 1
+  fi
+
+  echo "Building AMET runtime packages"
+  colcon build --symlink-install --packages-up-to \
+    amet_perception amet_lidar_perception amet_planning_control
+
+  if [[ ! -f "${workspace_root}/install/setup.bash" ]]; then
+    echo "AMET workspace setup not found after build: ${workspace_root}/install/setup.bash" >&2
+    return 1
+  fi
+  set +u
+  # shellcheck disable=SC1091
+  source "${workspace_root}/install/setup.bash"
+  set -u
 
   echo "Starting AMET competition pipeline: lidar + simulator pose + global-route control"
   echo "Motion control: ENABLED"

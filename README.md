@@ -7,14 +7,14 @@ AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크�
 ## 아키텍처
 
 ```text
-카메라 -> amet_perception -> /amet/perception/planning_lane
-                                      |
-/odom --------------------------------+
-                                      v
-                                amet_control -> /cmd_vel
+route.json + /sim_truth_publisher/vehicle_pose
+                    |
+/odom + /obstacles -+
+                    v
+        amet_planning_control -> /cmd_vel
 ```
 
-주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_control`만 발행합니다. 시뮬레이터와
+주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_planning_control`만 발행합니다. 시뮬레이터와
 실차 프로필을 포함한 모든 환경에서 차량 동작은 기본적으로 비활성화되어 있습니다.
 
 ## Docker로 빠르게 시작하기
@@ -200,8 +200,10 @@ ros2 run amet_perception sim_truth_publisher \
 
 다른 터미널에서 `amet_planning_control`을 실행합니다. 제어기는
 `route.json`의 월드 중심선을 최신 pose 기준 `base_link` 경로로 바꿔
-기존 로컬 플래너와 제어기에 전달합니다. 이 모드에서는 카메라 planning
-result 토픽을 구독하지 않습니다.
+평상시에는 전역 경로를 직접 추종합니다. LiDAR의 `/obstacles`에 장애물이
+하나 이상 들어올 때만 로컬 후보 경로를 생성하며, 이때의 속도와 LD는
+`config/control.yaml`의 `local_planner` 섹션을 사용합니다. 카메라 planning
+result 토픽은 구독하지 않습니다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash

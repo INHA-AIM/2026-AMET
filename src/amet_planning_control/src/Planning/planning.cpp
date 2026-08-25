@@ -44,6 +44,11 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   }
 }
 
+bool ShouldRunLocalPlanner(const std::vector<Obstacle2D> & obstacles) noexcept
+{
+  return !obstacles.empty();
+}
+
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
 // ==================== 주행가능영역 비용 ====================
 bool IsDrivableGridValid(const DrivableGrid & grid)

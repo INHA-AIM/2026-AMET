@@ -47,16 +47,23 @@ public:
       "corner_min_heading_change_rad", 0.10);
     const auto route_file = declare_parameter<std::string>("route_file", "");
 
-    const int candidate_count = declare_parameter<int>("candidate_path_count", 11);
+    const int candidate_count = declare_parameter<int>("local_planner.candidate_path_count", 11);
     if (candidate_count < 1) throw std::invalid_argument("candidate_path_count must be positive");
     planning_parameters_.candidate_path_count = static_cast<std::size_t>(candidate_count);
-    planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>("lateral_sample_spacing_m", 0.06);
-    planning_parameters_.planning_horizon_m = declare_parameter<float64>("planning_horizon_m", 0.80);
-    planning_parameters_.path_sample_spacing_m = declare_parameter<float64>("path_sample_spacing_m", 0.04);
-    planning_parameters_.center_offset_weight = declare_parameter<float64>("center_offset_weight", 1.0);
-    planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
-    planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight", 0.0);
-    planning_parameters_.obstacle_collision_weight = declare_parameter<float64>("obstacle_collision_weight", 100.0);
+    planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>(
+      "local_planner.lateral_sample_spacing_m", 0.06);
+    planning_parameters_.planning_horizon_m = declare_parameter<float64>(
+      "local_planner.planning_horizon_m", 0.80);
+    planning_parameters_.path_sample_spacing_m = declare_parameter<float64>(
+      "local_planner.path_sample_spacing_m", 0.04);
+    planning_parameters_.center_offset_weight = declare_parameter<float64>(
+      "local_planner.center_offset_weight", 1.0);
+    planning_parameters_.smoothness_weight = declare_parameter<float64>(
+      "local_planner.smoothness_weight", 0.15);
+    planning_parameters_.drivable_area_weight = declare_parameter<float64>(
+      "local_planner.drivable_area_weight", 0.0);
+    planning_parameters_.obstacle_collision_weight = declare_parameter<float64>(
+      "local_planner.obstacle_collision_weight", 100.0);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
@@ -80,6 +87,15 @@ public:
     control_parameters_.maximum_lateral_acceleration_mps2 = declare_parameter<float64>("maximum_lateral_acceleration_mps2", 0.40);
     control_parameters_.maximum_acceleration_mps2 = declare_parameter<float64>("maximum_acceleration_mps2", 0.25);
     control_parameters_.maximum_deceleration_mps2 = declare_parameter<float64>("maximum_deceleration_mps2", 0.50);
+    local_control_parameters_ = control_parameters_;
+    local_control_parameters_.cruise_speed_mps = declare_parameter<float64>(
+      "local_planner.speed_mps", 0.10);
+    const float64 local_lookahead_m = declare_parameter<float64>(
+      "local_planner.lookahead_m", 0.12);
+    local_control_parameters_.lookahead_min_m = local_lookahead_m;
+    local_control_parameters_.lookahead_max_m = local_lookahead_m;
+    local_control_parameters_.lookahead_speed_gain_sec = 0.0;
+    local_control_parameters_.corner_lookahead_m = local_lookahead_m;
 
     if (!IsFinite(rate) || rate <= 0.0 || obstacle_timeout_sec_ <= 0.0 ||
       odom_timeout_sec_ <= 0.0 ||
@@ -89,6 +105,7 @@ public:
     }
     ValidatePlanningParameters(planning_parameters_);
     ValidateControlParameters(control_parameters_);
+    ValidateControlParameters(local_control_parameters_);
     if (!IsFinite(global_path_horizon_m_) ||
       global_path_horizon_m_ < planning_parameters_.planning_horizon_m)
     {
@@ -308,30 +325,55 @@ private:
       return PublishStop("global route projection invalid or too far");
     }
 
-    const PlanningResult plan = PlanLocalPath(snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
+    const bool local_planner_active = ShouldRunLocalPlanner(snapshot.obstacles);
+    PlanningResult plan;
+    if (local_planner_active) {
+      plan = PlanLocalPath(snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
+    } else {
+      plan.status = PlanningStatus::kPlanned;
+      plan.selected_lane = snapshot.reference_lane;
+      plan.selected_lateral_offset_m = 0.0;
+    }
     PublishPlanningDebug(snapshot.reference_lane, plan);
     if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     snapshot.selected_lane = plan.selected_lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
     // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
     if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
-    const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
-      previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_);
+    const ControlParameters & active_control_parameters =
+      local_planner_active ? local_control_parameters_ : control_parameters_;
+    const ControlCommand command = AdvancedStanleyControl(
+      snapshot.selected_lane, snapshot.measured_speed_mps,
+      previous_speed_command_mps_, previous_steering_angle_rad_, dt,
+      active_control_parameters);
     if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
-    if (last_reported_state_ != "tracking") {
-      RCLCPP_INFO(
-        get_logger(),
-        "Tracking global route: segment=%zu route_error=%.3fm offset=%.3fm safe=%zu/%zu",
-        route_segment_index, route_distance_m, plan.selected_lateral_offset_m,
-        plan.collision_free_count, plan.candidate_count);
-      last_reported_state_ = "tracking";
+    const std::string tracking_state = local_planner_active ?
+      "tracking local planner" : "tracking global route";
+    if (last_reported_state_ != tracking_state) {
+      if (local_planner_active) {
+        RCLCPP_INFO(
+          get_logger(),
+          "LiDAR obstacle detected; local planner active: speed=%.3fm/s LD=%.3fm offset=%.3fm safe=%zu/%zu",
+          local_control_parameters_.cruise_speed_mps,
+          local_control_parameters_.lookahead_min_m,
+          plan.selected_lateral_offset_m, plan.collision_free_count, plan.candidate_count);
+      } else {
+        RCLCPP_INFO(
+          get_logger(),
+          "Tracking global route directly: segment=%zu route_error=%.3fm speed=%.3fm/s LD=%.3fm",
+          route_segment_index, route_distance_m, control_parameters_.cruise_speed_mps,
+          command.lookahead_distance_m);
+      }
+      last_reported_state_ = tracking_state;
     }
   }
 
-  PlanningParameters planning_parameters_; ControlParameters control_parameters_;
+  PlanningParameters planning_parameters_;
+  ControlParameters control_parameters_;
+  ControlParameters local_control_parameters_;
   bool enable_motion_{false}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 pose_timeout_sec_{0.5};
   float64 global_path_horizon_m_{2.0};
