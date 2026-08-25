@@ -40,4 +40,9 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters);  // 후보를 생성·평가하고 최종 경로를 선택한다.
 
+[[nodiscard]] PlanningResult PlanLocalPathWithPreviewCosts(
+  const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters,
+  const std::vector<float64> & preview_collision_costs);  // 긴 1단 후보의 방향별 충돌 비용을 짧은 2단 후보에 반영한다.
+
 #endif  // AMET_PLANNING_CONTROL__PLANNING__PLANNING_HPP_

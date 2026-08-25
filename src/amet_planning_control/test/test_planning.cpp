@@ -12,6 +12,16 @@ TEST(Planning, ChoosesCenterPathWhenItIsSafe)
   const auto r = PlanLocalPath(StraightReference(), {}, PlanningParameters{});
   ASSERT_TRUE(r.valid()); EXPECT_DOUBLE_EQ(r.selected_lateral_offset_m, 0.0);
 }
+TEST(Planning, LongPreviewCostMovesSelectionAwayFromFutureCollisionDirection)
+{
+  PlanningParameters parameters;
+  parameters.candidate_path_count = 3U;
+  const auto result = PlanLocalPathWithPreviewCosts(
+    StraightReference(), {}, parameters, {0.0, 100.0, 0.0});
+
+  ASSERT_TRUE(result.valid());
+  EXPECT_NE(result.selected_lateral_offset_m, 0.0);
+}
 TEST(Planning, RunsLocalPlannerOnlyWhenLidarReportsObstacle)
 {
   const PlanningParameters parameters;

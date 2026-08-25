@@ -71,6 +71,11 @@ public:
       "local_planner.obstacle_collision_weight", 100.0);
     planning_parameters_.obstacle_preview_horizon_m = declare_parameter<float64>(
       "local_planner.obstacle_preview_horizon_m", 1.50);
+    planning_parameters_.corner_candidate_horizon_m = declare_parameter<float64>(
+      "local_planner.corner_candidate_horizon_m", 1.80);
+    const float64 corner_candidate_min_angle_deg = declare_parameter<float64>(
+      "local_planner.corner_candidate_min_angle_deg", 60.0);
+    corner_candidate_min_heading_change_rad_ = corner_candidate_min_angle_deg * c_PI / 180.0;
     local_planner_hold_sec_ = declare_parameter<float64>("local_planner.hold_sec", 0.50);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
@@ -129,6 +134,7 @@ public:
       obstacle_control_parameters_.lookahead_max_m});
     if (!IsFinite(global_path_horizon_m_) ||
       global_path_horizon_m_ < planning_parameters_.planning_horizon_m ||
+      global_path_horizon_m_ < planning_parameters_.corner_candidate_horizon_m ||
       global_path_horizon_m_ < maximum_mode_lookahead_m ||
       global_path_horizon_m_ < driving_mode_preview_distance_m_)
     {
@@ -148,7 +154,10 @@ public:
       !IsFinite(s_curve_min_heading_change_rad_) || s_curve_min_heading_change_rad_ < 0.0 ||
       !IsFinite(corner_min_heading_change_rad_) ||
       corner_min_heading_change_rad_ <= s_curve_min_heading_change_rad_ ||
-      corner_min_heading_change_rad_ > c_PI)
+      corner_min_heading_change_rad_ > c_PI ||
+      !IsFinite(corner_candidate_min_heading_change_rad_) ||
+      corner_candidate_min_heading_change_rad_ <= 0.0 ||
+      corner_candidate_min_heading_change_rad_ > c_PI)
     {
       throw std::invalid_argument("invalid driving mode angle thresholds or preview distance");
     }
@@ -277,7 +286,8 @@ private:
   // 기준·후보·선택 경로와 실제 LD waypoint를 base_link 디버그 마커로 발행한다.
   void PublishPlanningDebug(
     const PlanningLane & reference, const PlanningResult & plan,
-    const ControlCommand * command, DrivingMode driving_mode)
+    const PlanningResult * long_preview, const ControlCommand * command,
+    DrivingMode driving_mode)
   {
     if (!planning_debug_publisher_) return;
     visualization_msgs::msg::MarkerArray message;
@@ -305,6 +315,12 @@ private:
       };
 
     add_path(reference.path, "01_reference_global", 0, 0.0F, 0.65F, 1.0F, 0.018F, 0.02F);
+    if (long_preview != nullptr) {
+      for (size_t index = 0; index < long_preview->candidates.size(); ++index) {
+        add_path(long_preview->candidates[index].path, "02_long_preview_orange",
+          static_cast<int>(index), 1.0F, 0.55F, 0.0F, 0.010F, 0.025F);
+      }
+    }
     for (size_t index = 0; index < plan.candidates.size(); ++index) {
       const auto & candidate = plan.candidates[index];
       if (candidate.collision) {
@@ -414,10 +430,32 @@ private:
       return PublishStop("global route projection invalid or too far");
     }
 
+    const DrivingModeSelection geometric_mode = SelectDrivingMode(
+      snapshot.reference_lane.path, false,
+      driving_mode_preview_distance_m_, s_curve_min_heading_change_rad_,
+      corner_min_heading_change_rad_);
+    const bool extended_corner_preview =
+      geometric_mode.maximum_heading_change_rad >= corner_candidate_min_heading_change_rad_;
+    PlanningResult long_preview_plan;
+    std::vector<float64> preview_collision_costs;
+    bool obstacle_on_long_candidate = false;
+    if (extended_corner_preview) {
+      PlanningParameters long_parameters = planning_parameters_;
+      long_parameters.planning_horizon_m = planning_parameters_.corner_candidate_horizon_m;
+      long_preview_plan = PlanLocalPath(
+        snapshot.reference_lane, snapshot.obstacles, long_parameters);
+      preview_collision_costs.reserve(long_preview_plan.candidates.size());
+      for (const auto & candidate : long_preview_plan.candidates) {
+        preview_collision_costs.push_back(candidate.obstacle_collision_cost);
+        obstacle_on_long_candidate = obstacle_on_long_candidate || candidate.collision;
+      }
+    }
     const bool obstacle_on_preview_path = ShouldRunLocalPlanner(
       snapshot.reference_lane.path, snapshot.obstacles, planning_parameters_);
-    if (obstacle_on_preview_path) last_local_planner_activation_time_ = now;
-    const bool local_planner_active = obstacle_on_preview_path ||
+    if (obstacle_on_preview_path || obstacle_on_long_candidate) {
+      last_local_planner_activation_time_ = now;
+    }
+    const bool local_planner_active = obstacle_on_preview_path || obstacle_on_long_candidate ||
       (last_local_planner_activation_time_.nanoseconds() > 0 &&
       (now - last_local_planner_activation_time_).seconds() <= local_planner_hold_sec_);
     const DrivingModeSelection driving_mode = SelectDrivingMode(
@@ -426,14 +464,19 @@ private:
       corner_min_heading_change_rad_);
     PlanningResult plan;
     if (local_planner_active) {
-      plan = PlanLocalPath(snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
+      plan = PlanLocalPathWithPreviewCosts(
+        snapshot.reference_lane, snapshot.obstacles, planning_parameters_,
+        preview_collision_costs);
     } else {
       plan.status = PlanningStatus::kPlanned;
       plan.selected_lane = snapshot.reference_lane;
       plan.selected_lateral_offset_m = 0.0;
     }
     if (!plan.valid()) {
-      PublishPlanningDebug(snapshot.reference_lane, plan, nullptr, driving_mode.mode);
+      PublishPlanningDebug(
+        snapshot.reference_lane, plan,
+        extended_corner_preview ? &long_preview_plan : nullptr,
+        nullptr, driving_mode.mode);
       return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     }
     snapshot.selected_lane = plan.selected_lane;
@@ -445,7 +488,9 @@ private:
       previous_speed_command_mps_, previous_steering_angle_rad_, dt,
       active_control_parameters);
     PublishPlanningDebug(
-      snapshot.reference_lane, plan, command.valid() ? &command : nullptr,
+      snapshot.reference_lane, plan,
+      extended_corner_preview ? &long_preview_plan : nullptr,
+      command.valid() ? &command : nullptr,
       driving_mode.mode);
     if (!command.valid()) {
       return PublishStop(std::string(ControlStatusMessage(command.status)));
@@ -486,6 +531,7 @@ private:
   float64 driving_mode_preview_distance_m_{2.0};
   float64 s_curve_min_heading_change_rad_{10.0 * c_PI / 180.0};
   float64 corner_min_heading_change_rad_{80.0 * c_PI / 180.0};
+  float64 corner_candidate_min_heading_change_rad_{60.0 * c_PI / 180.0};
   std::string global_frame_id_{"map"};
   std::vector<Point2D> map_route_;
   bool publish_planning_debug_{true};

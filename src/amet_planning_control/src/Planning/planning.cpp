@@ -40,7 +40,9 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
     !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
     !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0 ||
     !IsFinite(parameters.obstacle_preview_horizon_m) ||
-    parameters.obstacle_preview_horizon_m <= 0.0)
+    parameters.obstacle_preview_horizon_m <= 0.0 ||
+    !IsFinite(parameters.corner_candidate_horizon_m) ||
+    parameters.corner_candidate_horizon_m < parameters.planning_horizon_m)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
@@ -275,9 +277,10 @@ float64 CalculatePathCost(
 }
 
 // 횡방향 후보마다 비용을 계산하고 충돌 후보도 폐기하지 않은 채 최소비용 경로를 선택한다.
-PlanningResult PlanLocalPath(
+PlanningResult PlanLocalPathWithPreviewCosts(
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters)
+  const PlanningParameters & parameters,
+  const std::vector<float64> & preview_collision_costs)
 {
   PlanningResult result;
   result.candidate_count = parameters.candidate_path_count;
@@ -312,6 +315,12 @@ PlanningResult PlanLocalPath(
     candidate_debug.cost = CalculatePathCost(
       candidate, offset, candidate_debug.drivable_area_cost,
       candidate_debug.obstacle_collision_cost, parameters);
+    const std::size_t candidate_index = static_cast<std::size_t>(sample + half);
+    if (candidate_index < preview_collision_costs.size() &&
+      IsFinite(preview_collision_costs[candidate_index]))
+    {
+      candidate_debug.cost += preview_collision_costs[candidate_index];
+    }
     result.candidates.push_back(candidate_debug);
     if (!candidate_debug.collision) ++result.collision_free_count;
     const float64 cost = candidate_debug.cost;
@@ -328,4 +337,11 @@ PlanningResult PlanLocalPath(
     result.status = PlanningStatus::kNoSafePath;
   }
   return result;
+}
+
+PlanningResult PlanLocalPath(
+  const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters)
+{
+  return PlanLocalPathWithPreviewCosts(reference_lane, obstacles, parameters, {});
 }
