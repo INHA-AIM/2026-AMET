@@ -84,6 +84,15 @@ struct SharedDrivingState
 };
 
 // ==================== 플래닝 구조체 ====================
+struct ObstaclePathRelation
+{
+  bool valid{false};
+  std::size_t obstacle_id{0};
+  float64 longitudinal_m{0.0};
+  float64 lateral_m{0.0};
+  Point2D projection;
+};
+
 struct PlanningParameters
 {
   std::size_t candidate_path_count{11};
@@ -94,6 +103,11 @@ struct PlanningParameters
   float64 smoothness_weight{0.15};
   float64 drivable_area_weight{5.0};
   float64 obstacle_collision_weight{100.0};
+  float64 boundary_overrun_m{0.04};
+  float64 avoidance_direction_weight{2.0};
+  float64 obstacle_path_influence_m{0.25};
+  float64 obstacle_preparation_distance_m{0.15};
+  float64 minimum_lateral_shift_length_m{0.25};
 };
 
 // ==================== 제어 구조체 ====================
@@ -134,6 +148,7 @@ struct CandidatePath
   float64 obstacle_collision_cost{0.0};
   float64 cost{0.0};
   bool collision{true};
+  bool boundary_violation{false};
 };
 
 struct PlanningResult
@@ -144,6 +159,8 @@ struct PlanningResult
   std::size_t candidate_count{0};
   std::size_t collision_free_count{0};
   std::vector<CandidatePath> candidates;
+  ObstaclePathRelation blocking_obstacle;
+  int preferred_avoidance_direction{0};  // +1=left, -1=right
   [[nodiscard]] bool valid() const noexcept {return status == PlanningStatus::kPlanned;}
 };
 

@@ -38,15 +38,15 @@ TEST(Planning, SelectsMinimumCostPathWhenObstacleCoversLattice)
   EXPECT_EQ(r.collision_free_count, 0U);
   EXPECT_EQ(r.status, PlanningStatus::kNoSafePath);
 }
-TEST(Planning, SelectsLeastOverlappingLateralPathWhenEveryCandidateCollides)
+TEST(Planning, EarlierShiftCanFindPathAroundCloseObstacle)
 {
-  const Obstacle2D o{0U, 0.7, 0.0, 0.10};
-  const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
+  const Obstacle2D obstacle{0U, 0.7, 0.10, 0.0};
+  const auto result = PlanLocalPath(
+    StraightReference(), LaneGeometry(), {obstacle}, PlanningParameters{});
 
-  ASSERT_FALSE(r.valid());
-  EXPECT_EQ(r.collision_free_count, 0U);
-  EXPECT_LT(r.candidates.front().obstacle_collision_ratio,
-    r.candidates[5].obstacle_collision_ratio);
+  ASSERT_TRUE(result.valid());
+  EXPECT_EQ(result.preferred_avoidance_direction, -1);
+  EXPECT_LT(result.selected_lateral_offset_m, 0.0);
 }
 TEST(Planning, PenalizesBlockedCenterAndSelectsLateralPath)
 {
@@ -91,6 +91,40 @@ TEST(Planning, CandidateCountMustBeOdd)
 {
   PlanningParameters p; p.candidate_path_count = 8;
   EXPECT_THROW(ValidatePlanningParameters(p), std::invalid_argument);
+}
+
+TEST(ObstacleProjection, UsesPathNormalForLeftAndRight)
+{
+  const std::vector<Point2D> path{{0.0, 0.0}, {1.0, 0.0}};
+  const auto left = ProjectObstacleToPath({1U, 0.4, 0.12, 0.0}, path);
+  const auto right = ProjectObstacleToPath({2U, 0.6, -0.08, 0.0}, path);
+
+  ASSERT_TRUE(left.valid);
+  ASSERT_TRUE(right.valid);
+  EXPECT_NEAR(left.longitudinal_m, 0.4, 1e-9);
+  EXPECT_NEAR(left.lateral_m, 0.12, 1e-9);
+  EXPECT_NEAR(right.lateral_m, -0.08, 1e-9);
+  EXPECT_FALSE(ProjectObstacleToPath({3U, -0.1, 0.0, 0.0}, path).valid);
+}
+
+TEST(BoundaryAllowance, AllowsSmallOverrunButRejectsLargerDeparture)
+{
+  const auto lanes = LaneGeometry();
+  EXPECT_TRUE(IsCandidateWithinWhiteBoundaries(
+    {{0.2, 0.38}, {0.6, 0.38}}, lanes.white_left, lanes.white_right, 0.04));
+  EXPECT_FALSE(IsCandidateWithinWhiteBoundaries(
+    {{0.2, 0.42}, {0.6, 0.42}}, lanes.white_left, lanes.white_right, 0.04));
+}
+
+TEST(Planning, AvoidsRightObstacleToLeft)
+{
+  const Obstacle2D obstacle{0U, 0.7, -0.10, 0.0};
+  const auto result = PlanLocalPath(
+    StraightReference(), LaneGeometry(), {obstacle}, PlanningParameters{});
+
+  ASSERT_TRUE(result.valid());
+  EXPECT_EQ(result.preferred_avoidance_direction, 1);
+  EXPECT_GT(result.selected_lateral_offset_m, 0.0);
 }
 
 TEST(ReferenceSmoothing, RoundsCornerAndPreservesEndpoints)
@@ -143,7 +177,7 @@ TEST(ReferenceSelection, PrefersYellowWhenAllLanesAreUsable)
   EXPECT_EQ(selected.source, LaneSource::kYellow);
 }
 
-TEST(ReferenceSelection, SkipsBlockedYellowAndSelectsSafeDerivedWhiteLine)
+TEST(ReferenceSelection, KeepsYellowAsGeometryWhenObstacleBlocksIt)
 {
   const Obstacle2D obstacle{0U, 0.6, 0.0, 0.0};
 
@@ -151,7 +185,7 @@ TEST(ReferenceSelection, SkipsBlockedYellowAndSelectsSafeDerivedWhiteLine)
     LaneGeometry(), {obstacle}, PlanningParameters{});
 
   ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kWhiteLine1);
+  EXPECT_EQ(selected.source, LaneSource::kYellow);
 }
 
 TEST(ReferenceSelection, IgnoresObstacleBeyondPlanningHorizon)
@@ -167,15 +201,15 @@ TEST(ReferenceSelection, IgnoresObstacleBeyondPlanningHorizon)
   EXPECT_EQ(selected.source, LaneSource::kYellow);
 }
 
-TEST(ReferenceSelection, ReturnsInvalidWhenObstacleBlocksAllSixReferences)
+TEST(ReferenceSelection, IgnoresObstaclesAndKeepsGeometricReference)
 {
   const Obstacle2D obstacle{0U, 0.6, 0.0, 0.40};
 
   const auto selected = SelectReferenceLane(
     LaneGeometry(), {obstacle}, PlanningParameters{});
 
-  EXPECT_FALSE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kNone);
+  ASSERT_TRUE(selected.valid());
+  EXPECT_EQ(selected.source, LaneSource::kYellow);
 }
 
 TEST(ReferenceSelection, DoesNotRejectLaneBecauseDrivableGridMarksEveryPointNonDrivable)

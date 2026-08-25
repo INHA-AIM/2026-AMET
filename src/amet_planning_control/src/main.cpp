@@ -47,6 +47,11 @@ public:
     planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
     planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight", 5.0);
     planning_parameters_.obstacle_collision_weight = declare_parameter<float64>("obstacle_collision_weight", 100.0);
+    planning_parameters_.boundary_overrun_m = declare_parameter<float64>("boundary_overrun_m", 0.04);
+    planning_parameters_.avoidance_direction_weight = declare_parameter<float64>("avoidance_direction_weight", 2.0);
+    planning_parameters_.obstacle_path_influence_m = declare_parameter<float64>("obstacle_path_influence_m", 0.25);
+    planning_parameters_.obstacle_preparation_distance_m = declare_parameter<float64>("obstacle_preparation_distance_m", 0.15);
+    planning_parameters_.minimum_lateral_shift_length_m = declare_parameter<float64>("minimum_lateral_shift_length_m", 0.25);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
@@ -203,7 +208,7 @@ private:
     add_path(reference.path, "01_reference_lane", 0, 1.0F, 0.85F, 0.0F, 0.018F, 0.02F);
     for (size_t index = 0; index < plan.candidates.size(); ++index) {
       const auto & candidate = plan.candidates[index];
-      if (candidate.collision) {
+      if (candidate.collision || candidate.boundary_violation) {
         add_path(candidate.path, "02_rejected_gray", static_cast<int>(index),
           0.55F, 0.55F, 0.55F, 0.012F, 0.03F);
       } else {
@@ -238,7 +243,7 @@ private:
     snapshot.reference_lane = SmoothReferenceLane(
       reference.lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
     const PlanningResult plan = PlanLocalPath(
-      snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
+      snapshot.reference_lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
     PublishPlanningDebug(snapshot.reference_lane, plan);
     if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     snapshot.selected_lane = plan.selected_lane;

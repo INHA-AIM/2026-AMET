@@ -68,6 +68,11 @@ amet_planning_control:
     smoothness_weight: 0.15
     drivable_area_weight: 5.0
     obstacle_collision_weight: 100.0
+    boundary_overrun_m: 0.04
+    avoidance_direction_weight: 2.0
+    obstacle_path_influence_m: 0.25
+    obstacle_preparation_distance_m: 0.15
+    minimum_lateral_shift_length_m: 0.25
 
     # Vehicle geometry
     wheelbase_m: 0.18
