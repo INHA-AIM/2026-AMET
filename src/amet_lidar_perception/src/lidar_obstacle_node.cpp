@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -6,6 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "amet_lidar_perception/clustering.hpp"
@@ -38,13 +40,17 @@ public:
     range_threshold_ = declare_parameter<double>("range_threshold", 0.10);
     min_valid_range_ = declare_parameter<double>("min_valid_range", 0.10);
     max_valid_range_ = declare_parameter<double>("max_valid_range", 5.00);
-    max_obstacle_center_range_ = declare_parameter<double>(
-      "max_obstacle_center_range", 1.00);
+    roi_x_min_ = declare_parameter<double>("roi_x_min", -0.20);
+    roi_x_max_ = declare_parameter<double>("roi_x_max", 2.00);
+    roi_y_half_width_ = declare_parameter<double>("roi_y_half_width", 0.60);
     obstacle_diameter_min_ = declare_parameter<double>("cone_diameter_min", 0.10);
     obstacle_diameter_max_ = declare_parameter<double>("cone_diameter_max", 0.40);
     min_cluster_points_ = declare_parameter<int>("min_cluster_points", 3);
+    max_cluster_points_ = declare_parameter<int>("max_cluster_points", 100);
+    wall_fragment_gap_max_ = declare_parameter<double>("wall_fragment_gap_max", 0.12);
+    wall_fragment_min_count_ = declare_parameter<int>("wall_fragment_min_count", 2);
     physical_obstacle_radius_ = declare_parameter<double>("physical_cone_radius", 0.12);
-    safety_radius_ = declare_parameter<double>("obstacle_radius", 0.1);
+    safety_radius_ = declare_parameter<double>("obstacle_radius", 0.17);
     lidar_x_offset_ = declare_parameter<double>("lidar_x_offset", 0.0);
     lidar_y_offset_ = declare_parameter<double>("lidar_y_offset", 0.0);
     lidar_yaw_offset_ = declare_parameter<double>("lidar_yaw_offset", 0.0);
@@ -63,7 +69,7 @@ public:
 
     RCLCPP_INFO(
       get_logger(), "lidar obstacle detector ready: scan=%s output=%s debug=%s "
-      "(hold_frames=%d, no id, no re-identification)",
+      "(hold_frames=%d, lidar-only, no id, no re-identification)",
       scan_topic.c_str(), output_topic.c_str(),
       publish_debug_markers_ ? debug_topic.c_str() : "disabled", hold_frames_);
   }
@@ -73,15 +79,20 @@ private:
   {
     const bool finite = std::isfinite(range_threshold_) && std::isfinite(min_valid_range_) &&
       std::isfinite(max_valid_range_) && std::isfinite(obstacle_diameter_min_) &&
-      std::isfinite(max_obstacle_center_range_) &&
+      std::isfinite(roi_x_min_) && std::isfinite(roi_x_max_) &&
+      std::isfinite(roi_y_half_width_) &&
       std::isfinite(obstacle_diameter_max_) && std::isfinite(physical_obstacle_radius_) &&
       std::isfinite(safety_radius_) && std::isfinite(lidar_x_offset_) &&
       std::isfinite(lidar_y_offset_) && std::isfinite(lidar_yaw_offset_) &&
-      std::isfinite(debug_marker_lifetime_sec_) && std::isfinite(hold_match_distance_);
+      std::isfinite(debug_marker_lifetime_sec_) && std::isfinite(hold_match_distance_) &&
+      std::isfinite(wall_fragment_gap_max_);
     if (!finite || range_threshold_ <= 0.0 || min_valid_range_ < 0.0 ||
-      max_valid_range_ <= min_valid_range_ || max_obstacle_center_range_ <= 0.0 ||
+      max_valid_range_ <= min_valid_range_ || roi_x_max_ <= roi_x_min_ ||
+      roi_y_half_width_ <= 0.0 ||
       obstacle_diameter_min_ < 0.0 ||
       obstacle_diameter_max_ < obstacle_diameter_min_ || min_cluster_points_ < 1 ||
+      max_cluster_points_ < min_cluster_points_ ||
+      wall_fragment_gap_max_ < 0.0 || wall_fragment_min_count_ < 2 ||
       physical_obstacle_radius_ <= 0.0 || safety_radius_ < physical_obstacle_radius_ ||
       debug_marker_lifetime_sec_ <= 0.0 || hold_match_distance_ <= 0.0 || hold_frames_ < 0)
     {
@@ -99,8 +110,12 @@ private:
       return;
     }
 
+    const auto roi_ranges = FilterRangesByRectangle(
+      scan->ranges, scan->angle_min, scan->angle_increment,
+      lidar_x_offset_, lidar_y_offset_, lidar_yaw_offset_,
+      roi_x_min_, roi_x_max_, roi_y_half_width_);
     const auto cluster_indices = BreakpointClustering(
-      scan->ranges, scan->angle_min, scan->angle_increment, range_threshold_,
+      roi_ranges, scan->angle_min, scan->angle_increment, range_threshold_,
       std::max(min_valid_range_, static_cast<double>(scan->range_min)),
       std::min(max_valid_range_, static_cast<double>(scan->range_max)));
     std::vector<std::vector<Point2D>> clusters;
@@ -111,22 +126,23 @@ private:
       for (const std::size_t index : indices) {
         const double angle = scan->angle_min + static_cast<double>(index) * scan->angle_increment;
         points.push_back(PolarToCartesian(
-          angle, scan->ranges[index], lidar_x_offset_, lidar_y_offset_, lidar_yaw_offset_));
+          angle, roi_ranges[index], lidar_x_offset_, lidar_y_offset_, lidar_yaw_offset_));
       }
       clusters.push_back(std::move(points));
     }
 
-    const auto width_candidates = FilterObstacleCandidates(
+    const auto candidates = FilterObstacleCandidates(
       clusters, obstacle_diameter_min_, obstacle_diameter_max_,
-      static_cast<std::size_t>(min_cluster_points_));
+      static_cast<std::size_t>(min_cluster_points_),
+      static_cast<std::size_t>(max_cluster_points_), wall_fragment_gap_max_,
+      static_cast<std::size_t>(wall_fragment_min_count_));
     const Point2D lidar_origin{lidar_x_offset_, lidar_y_offset_};
-    const auto candidates = FilterCandidatesByCenterRange(
-      width_candidates, lidar_origin, physical_obstacle_radius_,
-      max_obstacle_center_range_);
-    const auto obstacles = DetectObstacles(
+    auto obstacles = DetectObstacles(
       clusters, lidar_origin, physical_obstacle_radius_, safety_radius_,
       obstacle_diameter_min_, obstacle_diameter_max_,
-      static_cast<std::size_t>(min_cluster_points_), max_obstacle_center_range_);
+      static_cast<std::size_t>(min_cluster_points_),
+      static_cast<std::size_t>(max_cluster_points_), wall_fragment_gap_max_,
+      static_cast<std::size_t>(wall_fragment_min_count_));
 
     recent_obstacles_ = UpdateHold(recent_obstacles_, obstacles, hold_match_distance_, hold_frames_);
     const auto held_obstacles = HoldResultToTuples(recent_obstacles_);
@@ -184,13 +200,16 @@ private:
     range_boundary.color.g = 1.0F;
     range_boundary.color.b = 1.0F;
     range_boundary.color.a = 0.9F;
-    constexpr int kBoundarySegments = 72;
-    constexpr double kTwoPi = 6.28318530717958647692;
-    for (int index = 0; index <= kBoundarySegments; ++index) {
-      const double angle = kTwoPi * static_cast<double>(index) / kBoundarySegments;
+    const std::array<std::pair<double, double>, 5> corners{{
+      {roi_x_min_, -roi_y_half_width_},
+      {roi_x_min_, roi_y_half_width_},
+      {roi_x_max_, roi_y_half_width_},
+      {roi_x_max_, -roi_y_half_width_},
+      {roi_x_min_, -roi_y_half_width_}}};
+    for (const auto & [x, y] : corners) {
       geometry_msgs::msg::Point point;
-      point.x = lidar_x_offset_ + max_obstacle_center_range_ * std::cos(angle);
-      point.y = lidar_y_offset_ + max_obstacle_center_range_ * std::sin(angle);
+      point.x = x;
+      point.y = y;
       point.z = 0.01;
       range_boundary.points.push_back(point);
     }
@@ -292,12 +311,17 @@ private:
   double range_threshold_{0.10};
   double min_valid_range_{0.10};
   double max_valid_range_{5.00};
-  double max_obstacle_center_range_{1.00};
+  double roi_x_min_{-0.20};
+  double roi_x_max_{2.00};
+  double roi_y_half_width_{0.60};
   double obstacle_diameter_min_{0.10};
   double obstacle_diameter_max_{0.40};
   int min_cluster_points_{3};
+  int max_cluster_points_{100};
+  double wall_fragment_gap_max_{0.12};
+  int wall_fragment_min_count_{2};
   double physical_obstacle_radius_{0.12};
-  double safety_radius_{0.1};
+  double safety_radius_{0.17};
   double lidar_x_offset_{0.0};
   double lidar_y_offset_{0.0};
   double lidar_yaw_offset_{0.0};

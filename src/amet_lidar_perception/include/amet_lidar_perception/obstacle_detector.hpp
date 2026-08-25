@@ -11,18 +11,16 @@ namespace amet_lidar_perception
 
 std::vector<std::vector<Point2D>> FilterObstacleCandidates(
   const std::vector<std::vector<Point2D>> & clusters,
-  double diameter_min, double diameter_max, std::size_t min_cluster_points);
-
-std::vector<std::vector<Point2D>> FilterCandidatesByCenterRange(
-  const std::vector<std::vector<Point2D>> & candidates,
-  const Point2D & lidar_origin, double physical_radius,
-  double max_center_range);
+  double diameter_min, double diameter_max, std::size_t min_cluster_points,
+  std::size_t max_cluster_points, double wall_fragment_gap_max = 0.0,
+  std::size_t wall_fragment_min_count = 2U);
 
 std::vector<DetectedObstacle> DetectObstacles(
   const std::vector<std::vector<Point2D>> & clusters,
   const Point2D & lidar_origin, double physical_radius, double safety_radius,
   double diameter_min, double diameter_max, std::size_t min_cluster_points,
-  double max_center_range);
+  std::size_t max_cluster_points, double wall_fragment_gap_max = 0.0,
+  std::size_t wall_fragment_min_count = 2U);
 
 struct HeldObstacle
 {
