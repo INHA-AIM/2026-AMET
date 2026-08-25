@@ -6,14 +6,11 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
 using namespace std;
 
 namespace
 {
-constexpr float64 kBoundaryClearanceM = 0.08;
-
 void RequirePositive(float64 value, const char * name)
 {
   if (!IsFinite(value) || value <= 0.0) {
@@ -25,55 +22,6 @@ float64 SmoothStep(float64 ratio)
 {
   const float64 t = ClampValue(ratio, 0.0, 1.0);
   return t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
-}
-
-bool PathYAtX(const std::vector<Point2D> & path, float64 x, float64 & y)
-{
-  for (std::size_t index = 0; index + 1U < path.size(); ++index) {
-    const auto & first = path[index];
-    const auto & second = path[index + 1U];
-    const float64 minimum_x = std::min(first.x, second.x);
-    const float64 maximum_x = std::max(first.x, second.x);
-    if (x < minimum_x || x > maximum_x || maximum_x - minimum_x <= 1.0e-8) continue;
-    const float64 ratio = (x - first.x) / (second.x - first.x);
-    y = first.y + ratio * (second.y - first.y);
-    return IsFinite(y);
-  }
-  return false;
-}
-
-float64 MeanAbsoluteLateralOffset(const std::vector<Point2D> & path)
-{
-  if (path.empty()) return std::numeric_limits<float64>::infinity();
-  float64 total = 0.0;
-  for (const auto & point : path) total += std::abs(point.y);
-  return total / static_cast<float64>(path.size());
-}
-
-// Chaikin corner cutting을 반복해 입력 polyline의 급격한 방향 변화를 완화한다.
-// 첫점과 끝점은 유지해 차량 앞의 경로 시작점과 planning horizon이 움직이지 않게 한다.
-std::vector<Point2D> ChaikinSmooth(const std::vector<Point2D> & path, std::size_t iterations)
-{
-  if (path.size() < 3U) return path;
-  std::vector<Point2D> smoothed = path;
-  for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
-    std::vector<Point2D> next;
-    next.reserve(smoothed.size() * 2U);
-    next.push_back(smoothed.front());
-    for (std::size_t index = 0; index + 1U < smoothed.size(); ++index) {
-      const auto & first = smoothed[index];
-      const auto & second = smoothed[index + 1U];
-      next.push_back(Point2D{
-        0.75 * first.x + 0.25 * second.x,
-        0.75 * first.y + 0.25 * second.y});
-      next.push_back(Point2D{
-        0.25 * first.x + 0.75 * second.x,
-        0.25 * first.y + 0.75 * second.y});
-    }
-    next.push_back(smoothed.back());
-    smoothed = std::move(next);
-  }
-  return smoothed;
 }
 }  // namespace
 
@@ -90,145 +38,72 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   if (!IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
     !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
     !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
-    !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0)
+    !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0 ||
+    !IsFinite(parameters.obstacle_preview_horizon_m) ||
+    parameters.obstacle_preview_horizon_m <= 0.0 ||
+    !IsFinite(parameters.corner_candidate_horizon_m) ||
+    parameters.corner_candidate_horizon_m < parameters.planning_horizon_m ||
+    !IsFinite(parameters.preview_cost_spread_decay) ||
+    parameters.preview_cost_spread_decay < 0.0 || parameters.preview_cost_spread_decay > 1.0)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
 }
 
-bool IsUsableReferenceLane(const PlanningLane & lane)
-{
-  if (!lane.valid || lane.path.size() < 2U || !IsFinite(lane.heading_rad)) return false;
-  for (const auto & point : lane.path) {
-    if (!IsFinite(point.x) || !IsFinite(point.y)) return false;
-  }
-  return true;
-}
-
-bool IsReferenceInsideWhiteBoundaries(
-  const PlanningLane & lane, const PlanningLane & left_boundary,
-  const PlanningLane & right_boundary)
-{
-  if (!IsUsableReferenceLane(lane)) return false;
-  const bool use_left = IsUsableReferenceLane(left_boundary);
-  const bool use_right = IsUsableReferenceLane(right_boundary);
-  if (!use_left && !use_right) return true;
-
-  std::size_t compared = 0U;
-  std::size_t outside = 0U;
-  for (const auto & point : lane.path) {
-    float64 left_y = 0.0;
-    float64 right_y = 0.0;
-    const bool has_left = use_left && PathYAtX(left_boundary.path, point.x, left_y);
-    const bool has_right = use_right && PathYAtX(right_boundary.path, point.x, right_y);
-    if (!has_left && !has_right) continue;
-    ++compared;
-    if ((has_left && point.y > left_y - kBoundaryClearanceM) ||
-      (has_right && point.y < right_y + kBoundaryClearanceM))
-    {
-      ++outside;
-    }
-  }
-  return compared == 0U || outside * 4U <= compared;
-}
-
-ReferenceLaneSelection SelectReferenceLane(
-  const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
+bool ShouldRunLocalPlanner(
+  const std::vector<Point2D> & reference_path,
+  const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
-  const auto is_safe = [&](const PlanningLane & lane, bool require_inside_boundaries = true) {
-      if (!IsUsableReferenceLane(lane)) return false;
-      PlanningLane evaluated = lane;
-      evaluated.path = SampleReferencePath(lane.path, parameters);
-      if (evaluated.path.size() < 2U) return false;
-      if (require_inside_boundaries &&
-        !IsReferenceInsideWhiteBoundaries(evaluated, lanes.white_left, lanes.white_right))
-      {
-        return false;
-      }
-      if (IsPathCollision(evaluated.path, obstacles, parameters)) return false;
-      return true;
-    };
-
-  const auto select = [&](LaneSource source, const PlanningLane & input) {
-      ReferenceLaneSelection result;
-      result.source = source;
-      result.lane = input;
-      result.lane.drivable_grid = lanes.drivable_grid;
-      if (source != LaneSource::kYellow) {
-        result.lane.confidence = 1.0;
-        result.lane.has_corner = false;
-        result.lane.distance_to_corner_m = 0.0;
-      }
-      return result;
-    };
-
-  if (is_safe(lanes.yellow)) return select(LaneSource::kYellow, lanes.yellow);
-  if (is_safe(lanes.white_center)) {
-    return select(LaneSource::kWhiteCenter, lanes.white_center);
-  }
-
-  const bool line1_safe = is_safe(lanes.white_line1);
-  const bool line2_safe = is_safe(lanes.white_line2);
-  if (line1_safe && line2_safe) {
-    if (MeanAbsoluteLateralOffset(lanes.white_line1.path) <=
-      MeanAbsoluteLateralOffset(lanes.white_line2.path))
-    {
-      return select(LaneSource::kWhiteLine1, lanes.white_line1);
-    }
-    return select(LaneSource::kWhiteLine2, lanes.white_line2);
-  }
-  if (line1_safe) return select(LaneSource::kWhiteLine1, lanes.white_line1);
-  if (line2_safe) return select(LaneSource::kWhiteLine2, lanes.white_line2);
-
-  // Derived driving paths can disappear in tight corners even while an outer white
-  // boundary remains visible. In that case, track the boundary itself. Boundary
-  // references intentionally skip the inside-boundary clearance check, but retain
-  // path validity and planning-horizon obstacle checks.
-  const bool left_safe = is_safe(lanes.white_left, false);
-  const bool right_safe = is_safe(lanes.white_right, false);
-  if (left_safe && right_safe) {
-    if (MeanAbsoluteLateralOffset(lanes.white_left.path) <=
-      MeanAbsoluteLateralOffset(lanes.white_right.path))
-    {
-      return select(LaneSource::kWhiteLeft, lanes.white_left);
-    }
-    return select(LaneSource::kWhiteRight, lanes.white_right);
-  }
-  if (left_safe) return select(LaneSource::kWhiteLeft, lanes.white_left);
-  if (right_safe) return select(LaneSource::kWhiteRight, lanes.white_right);
-  return {};
+  if (reference_path.size() < 2U || obstacles.empty()) return false;
+  PlanningParameters preview_parameters = parameters;
+  preview_parameters.planning_horizon_m = parameters.obstacle_preview_horizon_m;
+  const std::vector<Point2D> preview_path = SampleReferencePath(
+    reference_path, preview_parameters);
+  return CountCollidingPathPoints(preview_path, obstacles) > 0U;
 }
 
-PlanningLane SmoothReferenceLane(
-  const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
-  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters)
+bool HasCenteredObstacle(
+  const std::vector<Point2D> & reference_path,
+  const std::vector<Obstacle2D> & obstacles,
+  float64 horizon_m,
+  float64 lateral_threshold_m)
 {
-  if (!IsUsableReferenceLane(reference_lane) || reference_lane.path.size() < 3U) {
-    return reference_lane;
-  }
-
-  PlanningLane result = reference_lane;
-  result.path = ChaikinSmooth(reference_lane.path, 2U);
-  result.path = SampleReferencePath(result.path, parameters);
-  if (result.path.size() < 2U ||
-    !IsReferenceInsideWhiteBoundaries(result, lanes.white_left, lanes.white_right) ||
-    IsPathCollision(result.path, obstacles, parameters))
+  if (reference_path.size() < 2U || !IsFinite(horizon_m) || horizon_m <= 0.0 ||
+    !IsFinite(lateral_threshold_m) || lateral_threshold_m < 0.0)
   {
-    return reference_lane;
+    return false;
   }
 
-  // 격자가 유효하면 smoothing이 원본보다 주행불가능 셀을 더 침범하지 못하게 한다.
-  if (IsDrivableGridValid(lanes.drivable_grid)) {
-    const auto original = SampleReferencePath(reference_lane.path, parameters);
-    if (CountNonDrivablePathPoints(result.path, lanes.drivable_grid) >
-      CountNonDrivablePathPoints(original, lanes.drivable_grid))
-    {
-      return reference_lane;
+  float64 traversed = 0.0;
+  for (std::size_t index = 0U; index + 1U < reference_path.size(); ++index) {
+    const Point2D & start = reference_path[index];
+    const Point2D & end = reference_path[index + 1U];
+    const float64 segment_x = end.x - start.x;
+    const float64 segment_y = end.y - start.y;
+    const float64 segment_length_squared = segment_x * segment_x + segment_y * segment_y;
+    if (segment_length_squared <= c_MIN_SEGMENT_LENGTH_SQUARED) continue;
+    const float64 segment_length = std::sqrt(segment_length_squared);
+
+    for (const auto & obstacle : obstacles) {
+      if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y) || obstacle.x <= 0.0) continue;
+      const float64 projection = std::clamp(
+        ((obstacle.x - start.x) * segment_x + (obstacle.y - start.y) * segment_y) /
+        segment_length_squared, 0.0, 1.0);
+      const float64 station = traversed + projection * segment_length;
+      if (station > horizon_m) continue;
+      const float64 projected_x = start.x + projection * segment_x;
+      const float64 projected_y = start.y + projection * segment_y;
+      const float64 signed_lateral_distance =
+        (segment_x * (obstacle.y - projected_y) -
+        segment_y * (obstacle.x - projected_x)) / segment_length;
+      if (std::abs(signed_lateral_distance) <= lateral_threshold_m) return true;
     }
+
+    traversed += segment_length;
+    if (traversed >= horizon_m) break;
   }
-  result.drivable_grid = lanes.drivable_grid;
-  return result;
+  return false;
 }
 
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
@@ -287,7 +162,7 @@ float64 CalculateDrivableAreaCost(
          static_cast<float64>(path.size());
 }
 
-// 인지 기준 경로를 계획 거리 안에서 일정한 호 길이 간격의 점으로 다시 샘플링한다.
+// 차량 최근접 투영점부터 시작하는 전역 기준 경로를 일정한 호 길이 간격으로 샘플링한다.
 // ==================== 후보 경로 생성 ====================
 std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path, const PlanningParameters & parameters)
@@ -447,9 +322,12 @@ float64 CalculatePathCost(
 }
 
 // 횡방향 후보마다 비용을 계산하고 충돌 후보도 폐기하지 않은 채 최소비용 경로를 선택한다.
-PlanningResult PlanLocalPath(
+PlanningResult PlanLocalPathWithPreviewCosts(
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters)
+  const PlanningParameters & parameters,
+  const std::vector<float64> & preview_collision_costs,
+  int preferred_side,
+  float64 side_switch_penalty)
 {
   PlanningResult result;
   result.candidate_count = parameters.candidate_path_count;
@@ -484,10 +362,31 @@ PlanningResult PlanLocalPath(
     candidate_debug.cost = CalculatePathCost(
       candidate, offset, candidate_debug.drivable_area_cost,
       candidate_debug.obstacle_collision_cost, parameters);
+    const std::size_t candidate_index = static_cast<std::size_t>(sample + half);
+    float64 spread_preview_cost = 0.0;
+    for (std::size_t preview_index = 0U;
+      preview_index < preview_collision_costs.size(); ++preview_index)
+    {
+      if (!IsFinite(preview_collision_costs[preview_index]) ||
+        preview_collision_costs[preview_index] <= 0.0)
+      {
+        continue;
+      }
+      const std::size_t index_distance = candidate_index > preview_index ?
+        candidate_index - preview_index : preview_index - candidate_index;
+      if (index_distance > parameters.preview_cost_spread_candidates) continue;
+      const float64 propagated_cost = preview_collision_costs[preview_index] *
+        std::pow(parameters.preview_cost_spread_decay, static_cast<float64>(index_distance));
+      spread_preview_cost = std::max(spread_preview_cost, propagated_cost);
+    }
+    candidate_debug.cost += spread_preview_cost;
+    if ((preferred_side > 0 && offset <= 0.0) || (preferred_side < 0 && offset >= 0.0)) {
+      candidate_debug.cost += side_switch_penalty;
+    }
     result.candidates.push_back(candidate_debug);
     if (!candidate_debug.collision) ++result.collision_free_count;
     const float64 cost = candidate_debug.cost;
-    if (!candidate_debug.collision && cost < best_cost) {
+    if (cost < best_cost) {
       best_cost = cost;
       result.status = PlanningStatus::kPlanned;
       result.selected_lateral_offset_m = offset;
@@ -500,4 +399,28 @@ PlanningResult PlanLocalPath(
     result.status = PlanningStatus::kNoSafePath;
   }
   return result;
+}
+
+int SelectLowerCostAvoidanceSide(const PlanningResult & long_preview_plan)
+{
+  float64 left_cost = std::numeric_limits<float64>::infinity();
+  float64 right_cost = std::numeric_limits<float64>::infinity();
+  for (const auto & candidate : long_preview_plan.candidates) {
+    if (candidate.lateral_offset_m > 0.0) {
+      left_cost = std::min(left_cost, candidate.cost);
+    } else if (candidate.lateral_offset_m < 0.0) {
+      right_cost = std::min(right_cost, candidate.cost);
+    }
+  }
+  if (!IsFinite(left_cost) && !IsFinite(right_cost)) return 0;
+  if (!IsFinite(left_cost)) return -1;
+  if (!IsFinite(right_cost)) return 1;
+  return left_cost < right_cost ? 1 : -1;
+}
+
+PlanningResult PlanLocalPath(
+  const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters)
+{
+  return PlanLocalPathWithPreviewCosts(reference_lane, obstacles, parameters, {});
 }

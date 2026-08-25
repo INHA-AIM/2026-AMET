@@ -11,7 +11,7 @@ amet_road_sem:
     min_road_width_m: 0.4
     max_road_width_m: 1.1
     cv_fallback_enabled: true
-    publish_debug_image: false
+    publish_debug_image: true
     latency_log_period_sec: 5.0
     # 실측(2026-08-25, 4코어 Pi급 보드, road_sem_thread_sweep.sh): threads=1이
     # total_ms_median 40~46ms(예산 66.7ms), keep_ratio 1.0, 15fps 유지로 유일하게

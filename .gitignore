@@ -27,6 +27,8 @@ models/**
 !models/road_segmentation/
 !models/road_segmentation/**
 *.mp4
+/bags/
+/core.*
 
 # 재생성 가능한 학습 실행과, ultralytics 가 루트에 자동 다운로드하는 base weight.
 # base weight 는 models/pretrained/ 에 둔다 — 루트에 떨어진 것은 산출물이다.

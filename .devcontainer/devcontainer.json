@@ -1,10 +1,14 @@
 {
   "name": "AMET ROS 2 Jazzy",
-  "dockerComposeFile": "../compose.yaml",
+  "dockerComposeFile": [
+    "../compose.yaml",
+    "compose.devcontainer.yaml"
+  ],
   "service": "dev",
   "workspaceFolder": "/workspace",
-  "overrideCommand": true,
+  "overrideCommand": false,
   "remoteUser": "ros",
+  "shutdownAction": "stopCompose",
   "customizations": {
     "vscode": {
       "extensions": [

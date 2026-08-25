@@ -57,7 +57,10 @@ ControlCommand AdvancedStanleyControl(
   const auto projection = FindClosestPathProjection(lane.path, p.control_point_offset_m);
   if (!projection.valid) return StopCommand(ControlStatus::kInvalidPath);
   float64 lookahead = DynamicLookaheadDistance(actual_speed, p.lookahead_min_m, p.lookahead_max_m, p.lookahead_speed_gain_sec);
-  if (lane.has_corner && lane.distance_to_corner_m <= p.corner_slow_distance_m) lookahead = min(lookahead, p.corner_lookahead_m);
+  // 코너에서는 LD를 줄이지 않고 탈출 방향까지 보도록 최소 preview를 보장한다.
+  if (lane.has_corner && lane.distance_to_corner_m <= p.corner_slow_distance_m) {
+    lookahead = max(lookahead, p.corner_lookahead_m);
+  }
   const auto target = FindLookaheadPathTarget(lane.path, projection, lookahead);
   if (!target.valid) return StopCommand(ControlStatus::kInvalidPath);
 

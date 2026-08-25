@@ -20,6 +20,28 @@ def _launch_nodes(context):
         / "config"
         / "system.yaml"
     )
+    road_sem_config = (
+        Path(get_package_share_directory("amet_bringup"))
+        / "config"
+        / "vehicle"
+        / "road_sem.yaml"
+    )
+    detector_config = (
+        Path(get_package_share_directory("amet_bringup"))
+        / "config"
+        / "vehicle"
+        / "detector.yaml"
+    )
+    competition_root = Path("/home/physicar/physicar_ws/2026-AMET")
+    repository_root = Path("/workspace") if Path("/workspace/models").is_dir() else competition_root
+    road_sem_model = (
+        repository_root
+        / "models/road_segmentation/v4_real_mix/best_ncnn_model"
+    )
+    detector_model = (
+        repository_root
+        / "models/object_detection/v15_refined/best_ncnn_model"
+    )
     if not config.is_file():
         raise RuntimeError(f"integrated configuration not found: {config}")
 
@@ -39,6 +61,34 @@ def _launch_nodes(context):
             parameters=[str(config)],
         )
     ]
+    if profile == "vehicle":
+        required_paths = (
+            road_sem_config,
+            detector_config,
+            road_sem_model,
+            detector_model,
+        )
+        missing_paths = [str(path) for path in required_paths if not path.exists()]
+        if missing_paths:
+            raise RuntimeError(
+                "vehicle perception resource not found: " + ", ".join(missing_paths)
+            )
+        camera_nodes = [
+            Node(
+                package="amet_perception",
+                executable="road_sem_node",
+                name="amet_road_sem",
+                output="screen",
+                parameters=[str(road_sem_config), {"model_path": str(road_sem_model)}],
+            ),
+            Node(
+                package="amet_perception",
+                executable="detector_node",
+                name="amet_detector",
+                output="screen",
+                parameters=[str(detector_config), {"model_path": str(detector_model)}],
+            ),
+        ]
     if profile == "mock":
         # mock 은 센서를 흉내 내는 것이지 인지를 대신하는 게 아니다. 두 노드를 **함께**
         # 띄운다 — mock_sensors 가 카메라/스캔/odom/lane 을 내고, perception_node 가

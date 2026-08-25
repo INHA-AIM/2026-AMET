@@ -23,7 +23,7 @@ _amet_run() (
 
   echo "Starting AMET competition pipeline: camera BEV + lidar + planning/control"
   echo "Motion control: ENABLED"
-  ros2 launch amet_bringup amet.launch.py enable_motion:=true
+  ros2 launch amet_bringup amet.launch.py profile:=vehicle enable_motion:=true
 )
 
 _amet_run "$@"

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -18,6 +19,29 @@ struct Point2D
 {
   float64 x{0.0};
   float64 y{0.0};
+};
+
+struct VehiclePose2D
+{
+  float64 x{0.0};
+  float64 y{0.0};
+  float64 yaw_rad{0.0};
+};
+
+struct GlobalPathResult
+{
+  bool valid{false};
+  std::size_t route_segment_index{0U};
+  float64 distance_to_route_m{0.0};
+  float64 heading_rad{0.0};
+  std::vector<Point2D> path;
+};
+
+struct PathCorner
+{
+  bool detected{false};
+  float64 distance_m{0.0};
+  float64 curvature_per_m{0.0};
 };
 
 struct Obstacle2D
@@ -51,32 +75,8 @@ struct PlanningLane
   DrivableGrid drivable_grid;
 };
 
-enum class LaneSource
-{
-  kNone, kYellow, kWhiteCenter, kWhiteLine1, kWhiteLine2, kWhiteLeft, kWhiteRight
-};
-
-struct PerceivedLaneGeometry
-{
-  PlanningLane yellow;
-  PlanningLane white_left;
-  PlanningLane white_center;
-  PlanningLane white_line1;
-  PlanningLane white_line2;
-  PlanningLane white_right;
-  DrivableGrid drivable_grid;
-};
-
-struct ReferenceLaneSelection
-{
-  LaneSource source{LaneSource::kNone};
-  PlanningLane lane;
-  [[nodiscard]] bool valid() const noexcept {return source != LaneSource::kNone && lane.valid;}
-};
-
 struct SharedDrivingState
 {
-  PerceivedLaneGeometry perceived_lanes;
   PlanningLane reference_lane;
   PlanningLane selected_lane;
   std::vector<Obstacle2D> obstacles;
@@ -88,12 +88,16 @@ struct PlanningParameters
 {
   std::size_t candidate_path_count{11};
   float64 lateral_sample_spacing_m{0.06};
-  float64 planning_horizon_m{0.80};
+  float64 planning_horizon_m{1.20};
   float64 path_sample_spacing_m{0.04};
   float64 center_offset_weight{1.0};
   float64 smoothness_weight{0.15};
   float64 drivable_area_weight{5.0};
   float64 obstacle_collision_weight{100.0};
+  float64 obstacle_preview_horizon_m{1.50};
+  float64 corner_candidate_horizon_m{1.80};
+  std::size_t preview_cost_spread_candidates{2U};
+  float64 preview_cost_spread_decay{0.65};
 };
 
 // ==================== 제어 구조체 ====================
@@ -101,26 +105,43 @@ struct ControlParameters
 {
   float64 wheelbase_m{0.18};
   float64 control_point_offset_m{0.0};
-  float64 cruise_speed_mps{0.10};
-  float64 corner_speed_mps{0.06};
+  float64 cruise_speed_mps{0.50};
+  float64 corner_speed_mps{0.25};
   float64 corner_slow_distance_m{0.65};
   float64 lookahead_min_m{0.12};
-  float64 lookahead_max_m{0.40};
+  float64 lookahead_max_m{1.00};
   float64 lookahead_speed_gain_sec{1.0};
-  float64 corner_lookahead_m{0.06};
+  float64 corner_lookahead_m{0.80};
   float64 minimum_confidence{0.50};
   float64 stanley_gain_low_speed{1.4};
   float64 stanley_gain_high_speed{0.1};
   float64 gain_speed_min_mps{0.0};
   float64 gain_speed_max_mps{1.0};
   float64 stanley_softening_mps{0.3};
-  float64 maximum_speed_mps{0.30};
+  float64 maximum_speed_mps{0.50};
   float64 maximum_steering_angle_rad{0.3490658504};
   float64 maximum_steering_rate_rps{10.471975512};
   float64 maximum_yaw_rate_rps{0.80};
   float64 maximum_lateral_acceleration_mps2{0.40};
   float64 maximum_acceleration_mps2{0.25};
   float64 maximum_deceleration_mps2{0.50};
+};
+
+// 곡선 각도 기반 주행 모드 index. 장애물 모드는 경로 형상보다 우선한다.
+enum class DrivingMode : std::uint8_t
+{
+  kStraight = 0,
+  kSCurve = 1,
+  kCorner = 2,
+  kObstacle = 3,
+  kRightCorner = 4
+};
+
+struct DrivingModeSelection
+{
+  DrivingMode mode{DrivingMode::kStraight};
+  float64 maximum_heading_change_rad{0.0};
+  float64 signed_maximum_heading_change_rad{0.0};
 };
 
 enum class PlanningStatus {kPlanned, kInvalidReference, kNoSafePath};
@@ -182,6 +203,21 @@ struct PathTarget
 [[nodiscard]] float64 ClampValue(float64 value, float64 minimum, float64 maximum);
 [[nodiscard]] float64 NormalizeAngle(float64 angle) noexcept;
 [[nodiscard]] float64 Normalize2D(float64 x, float64 y) noexcept;
+[[nodiscard]] std::vector<Point2D> LoadRouteWaypoints(const std::string & route_file);
+[[nodiscard]] GlobalPathResult BuildVehicleFrameGlobalPath(
+  const std::vector<Point2D> & map_route,
+  const VehiclePose2D & vehicle_pose,
+  float64 horizon_m);
+[[nodiscard]] PathCorner DetectUpcomingCorner(
+  const std::vector<Point2D> & path,
+  float64 curvature_threshold_per_m,
+  float64 minimum_heading_change_rad);
+[[nodiscard]] DrivingModeSelection SelectDrivingMode(
+  const std::vector<Point2D> & path,
+  bool obstacle_detected,
+  float64 preview_distance_m,
+  float64 s_curve_min_heading_change_rad,
+  float64 corner_min_heading_change_rad);
 [[nodiscard]] PathProjection FindClosestPathProjection(
   const std::vector<Point2D> & path, float64 control_point_x);
 [[nodiscard]] PathTarget FindLookaheadPathTarget(
@@ -196,7 +232,7 @@ struct PathTarget
 [[nodiscard]] float64 BicycleYawRate(
   float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
 [[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
-[[nodiscard]] std::string_view LaneSourceName(LaneSource source) noexcept;
 [[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;
+[[nodiscard]] std::string_view DrivingModeName(DrivingMode mode) noexcept;
 
 #endif  // AMET_PLANNING_CONTROL__GLOBAL__GLOBAL_HPP_

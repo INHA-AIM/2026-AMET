@@ -1,0 +1,9 @@
+services:
+  dev:
+    command: sleep infinity
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl
+    environment:
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
