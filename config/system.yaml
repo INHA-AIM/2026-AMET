@@ -123,9 +123,9 @@ amet_planning_control:
       preview_cost_spread_decay: 0.9
       hold_sec: 0.50
       # 새 후보의 비용이 현재 후보보다 이 값 이상 낮아야 전환 검사를 시작한다.
-      path_switch_cost_margin: 2.0
+      path_switch_cost_margin: 0.0
       # 같은 새 후보가 연속으로 우세해야 실제 선택 경로를 변경한다.
-      path_switch_confirmation_frames: 3
+      path_switch_confirmation_frames: 1
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18
