@@ -16,7 +16,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-jazzy-launch-ros \
       ros-jazzy-nav-msgs \
       ros-jazzy-rosidl-default-generators \
+      ros-jazzy-rviz2 \
       ros-jazzy-sensor-msgs \
+      ros-jazzy-web-video-server \
       shellcheck \
       sudo \
     && rm -rf /var/lib/apt/lists/*
