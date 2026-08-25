@@ -163,6 +163,25 @@ def build_metric_bev_map(
     )
 
 
+def bev_visibility(map_x: np.ndarray) -> np.ndarray:
+    """Cells the camera can actually see, as opposed to cells that are not road.
+
+    ``build_metric_bev_map`` writes -1 into the map wherever a cell falls outside
+    the image, and ``mask_to_bev`` then fills those cells with ``borderValue``
+    0 -- indistinguishable from "the model said this is not road".  At the
+    deployed +-0.50 m half width that hardly matters, because the lens sees
+    +-0.57 m already at 0.6 m ahead.  Widening the window to +-0.85 m makes it
+    matter a lot: at 0.8 m the lens reaches only +-0.76 m, so the outer 9 cm on
+    each side is unseen and would otherwise read as a wall exactly where the
+    road is meant to continue.
+
+    Anything reading the grid should treat ``~visible`` as unknown: never as an
+    obstacle, and never as a road edge.
+    """
+
+    return map_x >= 0.0
+
+
 def mask_to_bev(mask: np.ndarray, map_x: np.ndarray, map_y: np.ndarray) -> np.ndarray:
     return cv2.remap(
         mask,
