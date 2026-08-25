@@ -1,5 +1,28 @@
 # 제어팀용 — road Sem 이 내는 경로 토픽 (2026-08-25)
 
+## 띄우는 법
+
+```bash
+ros2 launch amet_bringup road_sem.launch.py profile:=sim
+```
+
+**모델 인자가 필요 없다.** 기본이 `real_mix_v1`(실차 40% + 시뮬 60% 혼합 학습)이고,
+`models/road_segmentation/` 이 패키지 share 로 설치되므로 실행 위치와 빌드 방식에
+상관없이 풀린다. 다른 모델을 쓰려면:
+
+```bash
+ros2 launch amet_bringup road_sem.launch.py profile:=sim \
+    model_path:=$PWD/models/road_segmentation/v3_binary/best_ncnn_model
+```
+
+| 모델 | 시뮬 holdout mIoU | 실차 holdout mIoU | 추론 |
+|---|---|---|---|
+| **real_mix_v1** (기본) | 0.99258 | **0.97109** | 4.76 ms |
+| v3_binary | 0.99328 | — (시뮬 전용 학습) | 5.14 ms |
+
+두 모델은 같은 `yolo26n-sem` 구조를 이어받아 fine-tune 한 것이라 **연산량이 같다**
+(export `imgsz [192, 320]`, `model.ncnn.bin` 둘 다 6.0 MB).
+
 ## 무엇이 바뀌었나
 
 `road_sem_node` 가 `PlanningLaneResult` 의 **다섯 경로를 채우기 시작했다.**
