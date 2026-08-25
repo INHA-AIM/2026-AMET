@@ -333,8 +333,7 @@ DrivingModeSelection SelectDrivingMode(
   bool obstacle_detected,
   float64 preview_distance_m,
   float64 s_curve_min_heading_change_rad,
-  float64 corner_min_heading_change_rad,
-  float64 s_curve_reentry_heading_change_rad)
+  float64 corner_min_heading_change_rad)
 {
   DrivingModeSelection result;
   if (obstacle_detected) {
@@ -345,9 +344,7 @@ DrivingModeSelection SelectDrivingMode(
     !IsFinite(s_curve_min_heading_change_rad) || s_curve_min_heading_change_rad < 0.0 ||
     !IsFinite(corner_min_heading_change_rad) ||
     corner_min_heading_change_rad <= s_curve_min_heading_change_rad ||
-    !IsFinite(s_curve_reentry_heading_change_rad) ||
-    s_curve_reentry_heading_change_rad <= corner_min_heading_change_rad ||
-    s_curve_reentry_heading_change_rad > c_PI)
+    corner_min_heading_change_rad > c_PI)
   {
     return result;
   }
@@ -378,9 +375,7 @@ DrivingModeSelection SelectDrivingMode(
     segment_start = segment_end;
   }
 
-  if (result.maximum_heading_change_rad >= s_curve_reentry_heading_change_rad) {
-    result.mode = DrivingMode::kSCurve;
-  } else if (result.maximum_heading_change_rad >= corner_min_heading_change_rad) {
+  if (result.maximum_heading_change_rad >= corner_min_heading_change_rad) {
     // base_link에서 음의 헤딩 변화는 우회전이므로 S-curve 파라미터를 사용한다.
     result.mode = result.signed_maximum_heading_change_rad < 0.0 ?
       DrivingMode::kSCurve : DrivingMode::kCorner;
