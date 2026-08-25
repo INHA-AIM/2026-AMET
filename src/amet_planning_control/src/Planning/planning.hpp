@@ -17,8 +17,20 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
   const PlanningParameters & parameters);  // 경계와 주행가능영역 안에서 기준 경로의 꺾임을 완화한다.
 [[nodiscard]] std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path, const PlanningParameters & parameters);  // 중심선을 일정 간격으로 재샘플링한다.
+[[nodiscard]] ObstaclePathRelation ProjectObstacleToPath(
+  const Obstacle2D & obstacle, const std::vector<Point2D> & reference_path);
+[[nodiscard]] bool IsCandidateWithinWhiteBoundaries(
+  const std::vector<Point2D> & path, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary, float64 allowed_overrun_m);
 [[nodiscard]] std::vector<Point2D> CalculateCandidatePath(
-  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m);  // 중심선에서 횡오프셋 후보 하나를 생성한다.
+  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m);
+[[nodiscard]] std::vector<Point2D> CalculateCandidatePath(
+  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m,
+  float64 lateral_shift_length_m);  // 중심선에서 횡오프셋 후보 하나를 생성한다.
+[[nodiscard]] std::vector<Point2D> CalculateEgoAnchoredCandidatePath(
+  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m,
+  float64 transition_length_m, float64 planning_horizon_m,
+  float64 sample_spacing_m);  // 차량 pose에서 시작해 횡오프셋 경로로 연속 연결한다.
 [[nodiscard]] bool IsPathCollision(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters);  // 후보 경로와 장애물의 충돌 여부를 검사한다.
@@ -43,6 +55,9 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
   const PlanningParameters & parameters);  // 경로의 전체 비용을 계산한다.
 [[nodiscard]] PlanningResult PlanLocalPath(
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters);  // 후보를 생성·평가해 최종 경로를 선택한다.
+  const PlanningParameters & parameters);
+[[nodiscard]] PlanningResult PlanLocalPath(
+  const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
+  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters);  // 후보를 생성·평가해 최종 경로를 선택한다.
 
 #endif  // AMET_PLANNING_CONTROL__PLANNING__PLANNING_HPP_

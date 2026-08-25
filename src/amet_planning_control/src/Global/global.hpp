@@ -84,16 +84,42 @@ struct SharedDrivingState
 };
 
 // ==================== 플래닝 구조체 ====================
+struct ObstaclePathRelation
+{
+  bool valid{false};
+  std::size_t obstacle_id{0};
+  float64 longitudinal_m{0.0};
+  float64 lateral_m{0.0};
+  Point2D projection;
+};
+
 struct PlanningParameters
 {
   std::size_t candidate_path_count{11};
   float64 lateral_sample_spacing_m{0.06};
-  float64 planning_horizon_m{0.80};
+  float64 planning_horizon_m{1.20};
   float64 path_sample_spacing_m{0.04};
   float64 center_offset_weight{1.0};
   float64 smoothness_weight{0.15};
   float64 drivable_area_weight{5.0};
   float64 obstacle_collision_weight{100.0};
+  float64 boundary_overrun_m{0.04};
+  float64 avoidance_direction_weight{2.0};
+  float64 obstacle_path_influence_m{0.25};
+  float64 obstacle_preparation_distance_m{0.15};
+  float64 minimum_lateral_shift_length_m{0.40};
+};
+
+// ==================== 출발 신호 게이트 ====================
+class StartGate
+{
+public:
+  explicit StartGate(bool require_green = true) noexcept : released_(!require_green) {}
+  void Update(bool green) noexcept {released_ = released_ || green;}
+  [[nodiscard]] bool released() const noexcept {return released_;}
+
+private:
+  bool released_{false};
 };
 
 // ==================== 제어 구조체 ====================
@@ -134,6 +160,7 @@ struct CandidatePath
   float64 obstacle_collision_cost{0.0};
   float64 cost{0.0};
   bool collision{true};
+  bool boundary_violation{false};
 };
 
 struct PlanningResult
@@ -144,6 +171,8 @@ struct PlanningResult
   std::size_t candidate_count{0};
   std::size_t collision_free_count{0};
   std::vector<CandidatePath> candidates;
+  ObstaclePathRelation blocking_obstacle;
+  int preferred_avoidance_direction{0};  // +1=left, -1=right
   [[nodiscard]] bool valid() const noexcept {return status == PlanningStatus::kPlanned;}
 };
 

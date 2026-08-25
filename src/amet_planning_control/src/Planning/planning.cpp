@@ -14,6 +14,13 @@ namespace
 {
 constexpr float64 kBoundaryClearanceM = 0.08;
 
+struct PathPose
+{
+  Point2D position;
+  float64 tangent_x{1.0};
+  float64 tangent_y{0.0};
+};
+
 void RequirePositive(float64 value, const char * name)
 {
   if (!IsFinite(value) || value <= 0.0) {
@@ -25,6 +32,78 @@ float64 SmoothStep(float64 ratio)
 {
   const float64 t = ClampValue(ratio, 0.0, 1.0);
   return t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
+}
+
+bool PathPoseAtDistance(
+  const std::vector<Point2D> & path, float64 distance_m, PathPose & pose)
+{
+  if (path.size() < 2U || !IsFinite(distance_m) || distance_m < 0.0) return false;
+  float64 traversed = 0.0;
+  for (std::size_t index = 0; index + 1U < path.size(); ++index) {
+    const float64 dx = path[index + 1U].x - path[index].x;
+    const float64 dy = path[index + 1U].y - path[index].y;
+    const float64 length = Normalize2D(dx, dy);
+    if (length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) continue;
+    if (distance_m <= traversed + length || index + 2U == path.size()) {
+      const float64 ratio = ClampValue((distance_m - traversed) / length, 0.0, 1.0);
+      pose.position = Point2D{
+        path[index].x + ratio * dx,
+        path[index].y + ratio * dy};
+      pose.tangent_x = dx / length;
+      pose.tangent_y = dy / length;
+      return true;
+    }
+    traversed += length;
+  }
+  return false;
+}
+
+Point2D OffsetPosePosition(const PathPose & pose, float64 lateral_offset_m)
+{
+  return Point2D{
+    pose.position.x - pose.tangent_y * lateral_offset_m,
+    pose.position.y + pose.tangent_x * lateral_offset_m};
+}
+
+Point2D QuinticHermitePoint(
+  const Point2D & end, float64 end_tangent_x, float64 end_tangent_y,
+  float64 tangent_scale, float64 ratio)
+{
+  const float64 t = ClampValue(ratio, 0.0, 1.0);
+  const float64 t2 = t * t;
+  const float64 t3 = t2 * t;
+  const float64 t4 = t3 * t;
+  const float64 t5 = t4 * t;
+  const float64 h10 = t - 6.0 * t3 + 8.0 * t4 - 3.0 * t5;
+  const float64 h01 = 10.0 * t3 - 15.0 * t4 + 6.0 * t5;
+  const float64 h11 = -4.0 * t3 + 7.0 * t4 - 3.0 * t5;
+  return Point2D{
+    h10 * tangent_scale + h01 * end.x + h11 * tangent_scale * end_tangent_x,
+    h01 * end.y + h11 * tangent_scale * end_tangent_y};
+}
+
+std::vector<Point2D> TrimPathToLength(
+  const std::vector<Point2D> & path, float64 maximum_length_m)
+{
+  if (path.empty() || !IsFinite(maximum_length_m) || maximum_length_m <= 0.0) return {};
+  std::vector<Point2D> trimmed{path.front()};
+  float64 traversed = 0.0;
+  for (std::size_t index = 0; index + 1U < path.size(); ++index) {
+    const float64 dx = path[index + 1U].x - path[index].x;
+    const float64 dy = path[index + 1U].y - path[index].y;
+    const float64 length = Normalize2D(dx, dy);
+    if (length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) continue;
+    if (traversed + length >= maximum_length_m) {
+      const float64 ratio = (maximum_length_m - traversed) / length;
+      trimmed.push_back(Point2D{
+        path[index].x + ratio * dx,
+        path[index].y + ratio * dy});
+      break;
+    }
+    trimmed.push_back(path[index + 1U]);
+    traversed += length;
+  }
+  return trimmed;
 }
 
 bool PathYAtX(const std::vector<Point2D> & path, float64 x, float64 & y)
@@ -87,7 +166,13 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   RequirePositive(parameters.lateral_sample_spacing_m, "lateral_sample_spacing_m");
   RequirePositive(parameters.planning_horizon_m, "planning_horizon_m");
   RequirePositive(parameters.path_sample_spacing_m, "path_sample_spacing_m");
-  if (!IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
+  if (!IsFinite(parameters.boundary_overrun_m) || parameters.boundary_overrun_m < 0.0 ||
+    !IsFinite(parameters.avoidance_direction_weight) || parameters.avoidance_direction_weight < 0.0 ||
+    !IsFinite(parameters.obstacle_path_influence_m) || parameters.obstacle_path_influence_m < 0.0 ||
+    !IsFinite(parameters.obstacle_preparation_distance_m) || parameters.obstacle_preparation_distance_m < 0.0 ||
+    !IsFinite(parameters.minimum_lateral_shift_length_m) || parameters.minimum_lateral_shift_length_m <= 0.0 ||
+    parameters.minimum_lateral_shift_length_m > parameters.planning_horizon_m ||
+    !IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
     !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
     !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
     !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0)
@@ -136,6 +221,7 @@ ReferenceLaneSelection SelectReferenceLane(
   const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
+  (void)obstacles;
   const auto is_safe = [&](const PlanningLane & lane, bool require_inside_boundaries = true) {
       if (!IsUsableReferenceLane(lane)) return false;
       PlanningLane evaluated = lane;
@@ -146,7 +232,6 @@ ReferenceLaneSelection SelectReferenceLane(
       {
         return false;
       }
-      if (IsPathCollision(evaluated.path, obstacles, parameters)) return false;
       return true;
     };
 
@@ -183,8 +268,8 @@ ReferenceLaneSelection SelectReferenceLane(
 
   // Derived driving paths can disappear in tight corners even while an outer white
   // boundary remains visible. In that case, track the boundary itself. Boundary
-  // references intentionally skip the inside-boundary clearance check, but retain
-  // path validity and planning-horizon obstacle checks.
+  // references intentionally skip the inside-boundary clearance check, while retaining
+  // path validity. Obstacle feasibility is evaluated by the local planner.
   const bool left_safe = is_safe(lanes.white_left, false);
   const bool right_safe = is_safe(lanes.white_right, false);
   if (left_safe && right_safe) {
@@ -324,12 +409,84 @@ std::vector<Point2D> SampleReferencePath(
   return sampled;
 }
 
+ObstaclePathRelation ProjectObstacleToPath(
+  const Obstacle2D & obstacle, const std::vector<Point2D> & reference_path)
+{
+  ObstaclePathRelation closest;
+  if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y) ||
+    !IsFinite(obstacle.radius) || obstacle.radius < 0.0 || obstacle.x <= 0.0 ||
+    reference_path.size() < 2U)
+  {
+    return closest;
+  }
+
+  float64 best_distance_squared = std::numeric_limits<float64>::infinity();
+  float64 traversed = 0.0;
+  for (std::size_t index = 0; index + 1U < reference_path.size(); ++index) {
+    const auto & first = reference_path[index];
+    const auto & second = reference_path[index + 1U];
+    const float64 dx = second.x - first.x;
+    const float64 dy = second.y - first.y;
+    const float64 length_squared = dx * dx + dy * dy;
+    if (length_squared <= c_MIN_SEGMENT_LENGTH_SQUARED) continue;
+    const float64 length = std::sqrt(length_squared);
+    const float64 ratio = ClampValue(
+      ((obstacle.x - first.x) * dx + (obstacle.y - first.y) * dy) / length_squared,
+      0.0, 1.0);
+    const Point2D projection{first.x + ratio * dx, first.y + ratio * dy};
+    const float64 error_x = obstacle.x - projection.x;
+    const float64 error_y = obstacle.y - projection.y;
+    const float64 distance_squared = error_x * error_x + error_y * error_y;
+    if (distance_squared < best_distance_squared) {
+      best_distance_squared = distance_squared;
+      closest.valid = true;
+      closest.obstacle_id = obstacle.id;
+      closest.longitudinal_m = traversed + ratio * length;
+      closest.lateral_m = (-dy * error_x + dx * error_y) / length;
+      closest.projection = projection;
+    }
+    traversed += length;
+  }
+  return closest;
+}
+
+bool IsCandidateWithinWhiteBoundaries(
+  const std::vector<Point2D> & path, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary, float64 allowed_overrun_m)
+{
+  if (path.size() < 2U || !IsFinite(allowed_overrun_m) || allowed_overrun_m < 0.0) {
+    return false;
+  }
+  const bool use_left = IsUsableReferenceLane(left_boundary);
+  const bool use_right = IsUsableReferenceLane(right_boundary);
+  if (!use_left && !use_right) return true;
+
+  std::size_t compared = 0U;
+  std::size_t violations = 0U;
+  for (const auto & point : path) {
+    float64 left_y = 0.0;
+    float64 right_y = 0.0;
+    const bool has_left = use_left && PathYAtX(left_boundary.path, point.x, left_y);
+    const bool has_right = use_right && PathYAtX(right_boundary.path, point.x, right_y);
+    if (!has_left && !has_right) continue;
+    ++compared;
+    if ((has_left && point.y > left_y + allowed_overrun_m) ||
+      (has_right && point.y < right_y - allowed_overrun_m))
+    {
+      ++violations;
+    }
+  }
+  return compared == 0U || violations * 4U <= compared;
+}
+
 // 기준 경로의 법선 방향으로 5차 smooth-step 횡이동을 적용해 후보 경로 하나를 만든다.
 std::vector<Point2D> CalculateCandidatePath(
-  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m)
+  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m,
+  float64 lateral_shift_length_m)
 {
   std::vector<Point2D> candidate;
-  if (sampled_reference.size() < 2U || !IsFinite(lateral_offset_m)) {
+  if (sampled_reference.size() < 2U || !IsFinite(lateral_offset_m) ||
+    !IsFinite(lateral_shift_length_m) || lateral_shift_length_m <= 0.0) {
     return candidate;
   }
   std::vector<float64> accumulated(sampled_reference.size(), 0.0);
@@ -342,6 +499,7 @@ std::vector<Point2D> CalculateCandidatePath(
   if (total_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
     return candidate;
   }
+  const float64 effective_shift_length = std::min(total_length, lateral_shift_length_m);
   candidate.reserve(sampled_reference.size());
   for (std::size_t index = 0; index < sampled_reference.size(); ++index) {
     const std::size_t previous = index == 0U ? 0U : index - 1U;
@@ -352,12 +510,74 @@ std::vector<Point2D> CalculateCandidatePath(
     if (tangent_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
       return {};
     }
-    const float64 applied_offset = lateral_offset_m * SmoothStep(accumulated[index] / total_length);
+    const float64 applied_offset = lateral_offset_m * SmoothStep(accumulated[index] / effective_shift_length);
     candidate.push_back(Point2D{
       sampled_reference[index].x - tangent_y / tangent_length * applied_offset,
       sampled_reference[index].y + tangent_x / tangent_length * applied_offset});
   }
   return candidate;
+}
+
+std::vector<Point2D> CalculateCandidatePath(
+  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m)
+{
+  return CalculateCandidatePath(
+    sampled_reference, lateral_offset_m, std::numeric_limits<float64>::max());
+}
+
+std::vector<Point2D> CalculateEgoAnchoredCandidatePath(
+  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m,
+  float64 transition_length_m, float64 planning_horizon_m,
+  float64 sample_spacing_m)
+{
+  if (sampled_reference.size() < 2U || !IsFinite(lateral_offset_m) ||
+    !IsFinite(transition_length_m) || transition_length_m <= 0.0 ||
+    !IsFinite(planning_horizon_m) || planning_horizon_m <= 0.0 ||
+    !IsFinite(sample_spacing_m) || sample_spacing_m <= 0.0)
+  {
+    return {};
+  }
+
+  float64 reference_length = 0.0;
+  std::vector<float64> accumulated(sampled_reference.size(), 0.0);
+  for (std::size_t index = 1U; index < sampled_reference.size(); ++index) {
+    reference_length += Normalize2D(
+      sampled_reference[index].x - sampled_reference[index - 1U].x,
+      sampled_reference[index].y - sampled_reference[index - 1U].y);
+    accumulated[index] = reference_length;
+  }
+  if (reference_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) return {};
+
+  const float64 effective_transition = std::min(transition_length_m, reference_length);
+  PathPose target_reference_pose;
+  if (!PathPoseAtDistance(sampled_reference, effective_transition, target_reference_pose)) return {};
+  const Point2D target = OffsetPosePosition(target_reference_pose, lateral_offset_m);
+  const float64 chord_length = Normalize2D(target.x, target.y);
+  if (chord_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) return {};
+
+  const std::size_t transition_segments = std::max<std::size_t>(
+    2U, static_cast<std::size_t>(std::ceil(chord_length / sample_spacing_m)));
+  std::vector<Point2D> candidate;
+  candidate.reserve(transition_segments + sampled_reference.size() + 1U);
+  for (std::size_t index = 0U; index <= transition_segments; ++index) {
+    candidate.push_back(QuinticHermitePoint(
+      target, target_reference_pose.tangent_x, target_reference_pose.tangent_y,
+      chord_length, static_cast<float64>(index) / static_cast<float64>(transition_segments)));
+  }
+
+  for (std::size_t index = 1U; index < sampled_reference.size(); ++index) {
+    if (accumulated[index] <= effective_transition + 1.0e-8) continue;
+    const std::size_t previous = index - 1U;
+    const std::size_t next = index + 1U < sampled_reference.size() ? index + 1U : index;
+    const float64 tangent_x = sampled_reference[next].x - sampled_reference[previous].x;
+    const float64 tangent_y = sampled_reference[next].y - sampled_reference[previous].y;
+    const float64 tangent_length = Normalize2D(tangent_x, tangent_y);
+    if (tangent_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) continue;
+    candidate.push_back(Point2D{
+      sampled_reference[index].x - tangent_y / tangent_length * lateral_offset_m,
+      sampled_reference[index].y + tangent_x / tangent_length * lateral_offset_m});
+  }
+  return TrimPathToLength(candidate, planning_horizon_m);
 }
 
 // 윤태 팀원의 IsCollision 함수를 각 후보 경로점에 호출해 충돌 후보를 폐기한다.
@@ -446,33 +666,77 @@ float64 CalculatePathCost(
          obstacle_collision_cost;
 }
 
-// 횡방향 후보마다 비용을 계산하고 충돌 후보도 폐기하지 않은 채 최소비용 경로를 선택한다.
+// 장애물의 경로 기준 좌우와 흰 경계 허용 범위를 반영해 최소비용 후보를 선택한다.
 PlanningResult PlanLocalPath(
-  const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters)
+  const PlanningLane & reference_lane, const PerceivedLaneGeometry & lanes,
+  const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters)
 {
   PlanningResult result;
   result.candidate_count = parameters.candidate_path_count;
-  if (!reference_lane.valid || reference_lane.path.size() < 2U) {
-    return result;
-  }
+  if (!reference_lane.valid || reference_lane.path.size() < 2U) return result;
   for (const auto & point : reference_lane.path) {
-    if (!IsFinite(point.x) || !IsFinite(point.y)) {
-      return result;
+    if (!IsFinite(point.x) || !IsFinite(point.y)) return result;
+  }
+
+  const auto sampled = SampleReferencePath(reference_lane.path, parameters);
+  if (sampled.size() < 2U) return result;
+
+  float64 closest_longitudinal = std::numeric_limits<float64>::infinity();
+  for (const auto & obstacle : obstacles) {
+    auto relation = ProjectObstacleToPath(obstacle, sampled);
+    relation.longitudinal_m += Normalize2D(
+      sampled.front().x, sampled.front().y);
+    if (!relation.valid || relation.longitudinal_m > parameters.planning_horizon_m ||
+      std::abs(relation.lateral_m) > parameters.obstacle_path_influence_m + obstacle.radius)
+    {
+      continue;
+    }
+    if (relation.longitudinal_m < closest_longitudinal) {
+      closest_longitudinal = relation.longitudinal_m;
+      result.blocking_obstacle = relation;
     }
   }
-  const auto sampled = SampleReferencePath(reference_lane.path, parameters);
-  if (sampled.size() < 2U) {
-    return result;
+
+  if (result.blocking_obstacle.valid) {
+    constexpr float64 kSideEpsilonM = 1.0e-3;
+    if (result.blocking_obstacle.lateral_m > kSideEpsilonM) {
+      result.preferred_avoidance_direction = -1;
+    } else if (result.blocking_obstacle.lateral_m < -kSideEpsilonM) {
+      result.preferred_avoidance_direction = 1;
+    } else {
+      float64 left_y = 0.0;
+      float64 right_y = 0.0;
+      const bool has_left = IsUsableReferenceLane(lanes.white_left) &&
+        PathYAtX(lanes.white_left.path, result.blocking_obstacle.projection.x, left_y);
+      const bool has_right = IsUsableReferenceLane(lanes.white_right) &&
+        PathYAtX(lanes.white_right.path, result.blocking_obstacle.projection.x, right_y);
+      const float64 left_space = has_left ?
+        left_y - result.blocking_obstacle.projection.y : 0.0;
+      const float64 right_space = has_right ?
+        result.blocking_obstacle.projection.y - right_y : 0.0;
+      result.preferred_avoidance_direction = left_space > right_space ? 1 : -1;
+    }
   }
+
+  float64 shift_length = parameters.planning_horizon_m;
+  if (result.blocking_obstacle.valid) {
+    shift_length = ClampValue(
+      result.blocking_obstacle.longitudinal_m - parameters.obstacle_preparation_distance_m,
+      parameters.minimum_lateral_shift_length_m, parameters.planning_horizon_m);
+  }
+
   const int half = static_cast<int>(parameters.candidate_path_count / 2U);
   float64 best_cost = std::numeric_limits<float64>::infinity();
   for (int sample = -half; sample <= half; ++sample) {
     const float64 offset = static_cast<float64>(sample) * parameters.lateral_sample_spacing_m;
-    const auto candidate = CalculateCandidatePath(sampled, offset);
+    const auto candidate = CalculateEgoAnchoredCandidatePath(
+      sampled, offset, shift_length, parameters.planning_horizon_m,
+      parameters.path_sample_spacing_m);
     CandidatePath candidate_debug;
     candidate_debug.path = candidate;
     candidate_debug.lateral_offset_m = offset;
+    candidate_debug.boundary_violation = !IsCandidateWithinWhiteBoundaries(
+      candidate, lanes.white_left, lanes.white_right, parameters.boundary_overrun_m);
     const std::size_t collision_count = CountCollidingPathPoints(candidate, obstacles);
     candidate_debug.obstacle_collision_ratio = candidate.empty() ? 1.0 :
       static_cast<float64>(collision_count) / static_cast<float64>(candidate.size());
@@ -484,11 +748,16 @@ PlanningResult PlanLocalPath(
     candidate_debug.cost = CalculatePathCost(
       candidate, offset, candidate_debug.drivable_area_cost,
       candidate_debug.obstacle_collision_cost, parameters);
+    if (result.preferred_avoidance_direction != 0 &&
+      sample * result.preferred_avoidance_direction <= 0)
+    {
+      candidate_debug.cost += parameters.avoidance_direction_weight;
+    }
     result.candidates.push_back(candidate_debug);
-    if (!candidate_debug.collision) ++result.collision_free_count;
-    const float64 cost = candidate_debug.cost;
-    if (!candidate_debug.collision && cost < best_cost) {
-      best_cost = cost;
+    const bool safe = !candidate_debug.collision && !candidate_debug.boundary_violation;
+    if (safe) ++result.collision_free_count;
+    if (safe && candidate_debug.cost < best_cost) {
+      best_cost = candidate_debug.cost;
       result.status = PlanningStatus::kPlanned;
       result.selected_lateral_offset_m = offset;
       result.selected_lane = reference_lane;
@@ -496,8 +765,13 @@ PlanningResult PlanLocalPath(
       result.selected_lane.valid = true;
     }
   }
-  if (!result.valid()) {
-    result.status = PlanningStatus::kNoSafePath;
-  }
+  if (!result.valid()) result.status = PlanningStatus::kNoSafePath;
   return result;
+}
+
+PlanningResult PlanLocalPath(
+  const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters)
+{
+  return PlanLocalPath(reference_lane, PerceivedLaneGeometry{}, obstacles, parameters);
 }

@@ -14,6 +14,7 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "std_msgs/msg/bool.hpp"
 #include "visualization_msgs/msg/marker.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
@@ -36,17 +37,26 @@ public:
     obstacle_timeout_sec_ = declare_parameter<float64>("obstacle_timeout_sec", 0.5);
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
+    require_green_start_ = declare_parameter<bool>("require_green_start", true);
+    const auto start_signal_topic = declare_parameter<std::string>(
+      "start_signal_topic", "/traffic_light/green_flag");
+    start_gate_ = StartGate(require_green_start_);
 
     const int candidate_count = declare_parameter<int>("candidate_path_count", 11);
     if (candidate_count < 1) throw std::invalid_argument("candidate_path_count must be positive");
     planning_parameters_.candidate_path_count = static_cast<std::size_t>(candidate_count);
     planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>("lateral_sample_spacing_m", 0.06);
-    planning_parameters_.planning_horizon_m = declare_parameter<float64>("planning_horizon_m", 0.80);
+    planning_parameters_.planning_horizon_m = declare_parameter<float64>("planning_horizon_m", 1.20);
     planning_parameters_.path_sample_spacing_m = declare_parameter<float64>("path_sample_spacing_m", 0.04);
     planning_parameters_.center_offset_weight = declare_parameter<float64>("center_offset_weight", 1.0);
     planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
     planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight", 5.0);
     planning_parameters_.obstacle_collision_weight = declare_parameter<float64>("obstacle_collision_weight", 100.0);
+    planning_parameters_.boundary_overrun_m = declare_parameter<float64>("boundary_overrun_m", 0.04);
+    planning_parameters_.avoidance_direction_weight = declare_parameter<float64>("avoidance_direction_weight", 2.0);
+    planning_parameters_.obstacle_path_influence_m = declare_parameter<float64>("obstacle_path_influence_m", 0.25);
+    planning_parameters_.obstacle_preparation_distance_m = declare_parameter<float64>("obstacle_preparation_distance_m", 0.15);
+    planning_parameters_.minimum_lateral_shift_length_m = declare_parameter<float64>("minimum_lateral_shift_length_m", 0.40);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
@@ -87,11 +97,17 @@ public:
       obstacle_topic, rclcpp::QoS(10).reliable(), std::bind(&ControlNode::OnObstacles, this, std::placeholders::_1));
     odom_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic, rclcpp::SensorDataQoS(), std::bind(&ControlNode::OnOdometry, this, std::placeholders::_1));
+    start_signal_subscription_ = create_subscription<std_msgs::msg::Bool>(
+      start_signal_topic, rclcpp::QoS(1).reliable().transient_local(),
+      std::bind(&ControlNode::OnStartSignal, this, std::placeholders::_1));
     timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::duration<float64>(1.0 / rate)), std::bind(&ControlNode::RunPlanningAndControl, this));
     last_control_time_ = steady_clock_.now();
-    RCLCPP_WARN(get_logger(), "Integrated planning+Advanced Stanley %s; lane=%s obstacles=%s output=%s",
-      enable_motion_ ? "ENABLED" : "DISABLED", lane_topic.c_str(), obstacle_topic.c_str(), output_topic.c_str());
+    RCLCPP_WARN(get_logger(),
+      "Integrated planning+Advanced Stanley %s; lane=%s obstacles=%s output=%s start_gate=%s topic=%s",
+      enable_motion_ ? "ENABLED" : "DISABLED", lane_topic.c_str(), obstacle_topic.c_str(),
+      output_topic.c_str(), require_green_start_ ? "WAITING" : "BYPASSED",
+      start_signal_topic.c_str());
   }
 
 private:
@@ -145,6 +161,17 @@ private:
       state_.obstacles.push_back({i, o.x, o.y, o.radius});
     }
     last_obstacle_time_ = steady_clock_.now(); has_obstacles_ = true;
+  }
+
+  // GREEN true를 한 번 받으면 이후 false를 무시하고 출발 허가를 유지한다.
+  void OnStartSignal(const std_msgs::msg::Bool::SharedPtr message)
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    const bool was_released = start_gate_.released();
+    start_gate_.Update(message->data);
+    if (!was_released && start_gate_.released()) {
+      RCLCPP_INFO(get_logger(), "Confirmed GREEN start signal received; motion gate released");
+    }
   }
 
   // 실측 종방향 속도를 공용 주행 상태 구조체에 저장한다.
@@ -203,7 +230,7 @@ private:
     add_path(reference.path, "01_reference_lane", 0, 1.0F, 0.85F, 0.0F, 0.018F, 0.02F);
     for (size_t index = 0; index < plan.candidates.size(); ++index) {
       const auto & candidate = plan.candidates[index];
-      if (candidate.collision) {
+      if (candidate.collision || candidate.boundary_violation) {
         add_path(candidate.path, "02_rejected_gray", static_cast<int>(index),
           0.55F, 0.55F, 0.55F, 0.012F, 0.03F);
       } else {
@@ -226,8 +253,8 @@ private:
     last_control_time_ = now;
     SharedDrivingState snapshot;
     rclcpp::Time lane_time(0, 0, RCL_STEADY_TIME), obstacle_time(0, 0, RCL_STEADY_TIME), odom_time(0, 0, RCL_STEADY_TIME);
-    bool lane_ready, obstacles_ready, odom_ready;
-    {std::lock_guard<std::mutex> lock(state_mutex_); snapshot = state_; lane_time = last_lane_time_; obstacle_time = last_obstacle_time_; odom_time = last_odom_time_; lane_ready = has_lane_; obstacles_ready = has_obstacles_; odom_ready = has_odometry_;}
+    bool lane_ready, obstacles_ready, odom_ready, start_released;
+    {std::lock_guard<std::mutex> lock(state_mutex_); snapshot = state_; lane_time = last_lane_time_; obstacle_time = last_obstacle_time_; odom_time = last_odom_time_; lane_ready = has_lane_; obstacles_ready = has_obstacles_; odom_ready = has_odometry_; start_released = start_gate_.released();}
     if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) return PublishStop("lane missing or stale");
     if (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_) return PublishStop("obstacles missing or stale");
     if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
@@ -238,11 +265,13 @@ private:
     snapshot.reference_lane = SmoothReferenceLane(
       reference.lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
     const PlanningResult plan = PlanLocalPath(
-      snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
+      snapshot.reference_lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
     PublishPlanningDebug(snapshot.reference_lane, plan);
     if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     snapshot.selected_lane = plan.selected_lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
+    // 출발 전에도 경로 생성과 RViz는 유지하고 실제 구동 명령만 차단한다.
+    if (!start_released) return PublishStop("waiting for confirmed GREEN start signal");
     // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
     if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
     const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
@@ -261,7 +290,7 @@ private:
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{false}; bool require_green_start_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
   rclcpp::Time last_lane_time_{0, 0, RCL_STEADY_TIME}, last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
@@ -271,6 +300,7 @@ private:
   rclcpp::Subscription<amet_msgs::msg::PlanningLaneResult>::SharedPtr lane_subscription_;
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscription_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr start_signal_subscription_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr publisher_; rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr planning_debug_publisher_;
 };

@@ -58,16 +58,23 @@ amet_planning_control:
     obstacle_timeout_sec: 0.3
     odom_timeout_sec: 0.3
     enable_motion: true
+    require_green_start: true
+    start_signal_topic: /traffic_light/green_flag
 
     # Local planning
     candidate_path_count: 11
     lateral_sample_spacing_m: 0.06
-    planning_horizon_m: 0.80
+    planning_horizon_m: 1.20
     path_sample_spacing_m: 0.04
     center_offset_weight: 1.0
     smoothness_weight: 0.15
     drivable_area_weight: 5.0
     obstacle_collision_weight: 100.0
+    boundary_overrun_m: 0.04
+    avoidance_direction_weight: 2.0
+    obstacle_path_influence_m: 0.25
+    obstacle_preparation_distance_m: 0.15
+    minimum_lateral_shift_length_m: 0.40
 
     # Vehicle geometry
     wheelbase_m: 0.18
