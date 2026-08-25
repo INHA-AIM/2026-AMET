@@ -22,7 +22,7 @@ amet_planning_control:
     driving_mode_selection:
       preview_distance_m: 2.0
       s_curve_min_angle_deg: 10.0
-      corner_min_angle_deg: 80.0
+      corner_min_angle_deg: 85.0
 
     # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle
     driving_modes:
