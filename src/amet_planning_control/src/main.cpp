@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -78,14 +79,6 @@ public:
     corner_candidate_min_heading_change_rad_ = corner_candidate_min_angle_deg * c_PI / 180.0;
     corner_preview_hold_sec_ = declare_parameter<float64>(
       "local_planner.corner_preview_hold_sec", 0.70);
-    center_obstacle_lateral_threshold_m_ = declare_parameter<float64>(
-      "local_planner.center_obstacle_lateral_threshold_m", 0.13);
-    center_obstacle_confirmation_frames_ = declare_parameter<int>(
-      "local_planner.center_obstacle_confirmation_frames", 2);
-    avoidance_side_hold_sec_ = declare_parameter<float64>(
-      "local_planner.avoidance_side_hold_sec", 1.50);
-    avoidance_side_switch_penalty_ = declare_parameter<float64>(
-      "local_planner.avoidance_side_switch_penalty", 200.0);
     const int preview_cost_spread_candidates = declare_parameter<int>(
       "local_planner.preview_cost_spread_candidates", 2);
     if (preview_cost_spread_candidates < 0) {
@@ -96,6 +89,10 @@ public:
     planning_parameters_.preview_cost_spread_decay = declare_parameter<float64>(
       "local_planner.preview_cost_spread_decay", 0.65);
     local_planner_hold_sec_ = declare_parameter<float64>("local_planner.hold_sec", 0.50);
+    path_switch_cost_margin_ = declare_parameter<float64>(
+      "local_planner.path_switch_cost_margin", 2.0);
+    path_switch_confirmation_frames_ = declare_parameter<int>(
+      "local_planner.path_switch_confirmation_frames", 3);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
@@ -140,10 +137,8 @@ public:
       odom_timeout_sec_ <= 0.0 ||
       pose_timeout_sec_ <= 0.0 || !IsFinite(local_planner_hold_sec_) || local_planner_hold_sec_ < 0.0 ||
       !IsFinite(corner_preview_hold_sec_) || corner_preview_hold_sec_ < 0.0 ||
-      !IsFinite(center_obstacle_lateral_threshold_m_) || center_obstacle_lateral_threshold_m_ < 0.0 ||
-      center_obstacle_confirmation_frames_ < 1 ||
-      !IsFinite(avoidance_side_hold_sec_) || avoidance_side_hold_sec_ < 0.0 ||
-      !IsFinite(avoidance_side_switch_penalty_) || avoidance_side_switch_penalty_ < 0.0)
+      !IsFinite(path_switch_cost_margin_) || path_switch_cost_margin_ < 0.0 ||
+      path_switch_confirmation_frames_ < 1)
     {
       throw std::invalid_argument("invalid rate or timeout");
     }
@@ -426,6 +421,77 @@ private:
     return straight_control_parameters_;
   }
 
+  void ResetPathSelectionHysteresis()
+  {
+    has_previous_selected_offset_ = false;
+    previous_selected_offset_m_ = 0.0;
+    pending_selected_offset_m_ = 0.0;
+    pending_switch_frames_ = 0;
+  }
+
+  void StabilizeSelectedPath(PlanningResult & plan)
+  {
+    if (!plan.valid() || plan.candidates.empty()) return;
+    const auto closest_candidate = [&plan](float64 offset) -> const CandidatePath * {
+        const CandidatePath * closest = nullptr;
+        float64 closest_distance = std::numeric_limits<float64>::infinity();
+        for (const auto & candidate : plan.candidates) {
+          const float64 distance = std::abs(candidate.lateral_offset_m - offset);
+          if (distance < closest_distance) {
+            closest = &candidate;
+            closest_distance = distance;
+          }
+        }
+        return closest;
+      };
+    const CandidatePath * proposed = closest_candidate(plan.selected_lateral_offset_m);
+    if (proposed == nullptr) return;
+    if (!has_previous_selected_offset_) {
+      previous_selected_offset_m_ = proposed->lateral_offset_m;
+      has_previous_selected_offset_ = true;
+      return;
+    }
+    const CandidatePath * current = closest_candidate(previous_selected_offset_m_);
+    if (current == nullptr) {
+      previous_selected_offset_m_ = proposed->lateral_offset_m;
+      pending_switch_frames_ = 0;
+      return;
+    }
+    const float64 same_candidate_tolerance =
+      planning_parameters_.lateral_sample_spacing_m * 0.5;
+    if (std::abs(proposed->lateral_offset_m - current->lateral_offset_m) <=
+      same_candidate_tolerance)
+    {
+      previous_selected_offset_m_ = proposed->lateral_offset_m;
+      pending_switch_frames_ = 0;
+      return;
+    }
+
+    const bool worthwhile = IsCandidateSwitchWorthwhile(
+      current->cost, proposed->cost, path_switch_cost_margin_);
+    if (worthwhile) {
+      if (std::abs(pending_selected_offset_m_ - proposed->lateral_offset_m) <=
+        same_candidate_tolerance)
+      {
+        ++pending_switch_frames_;
+      } else {
+        pending_selected_offset_m_ = proposed->lateral_offset_m;
+        pending_switch_frames_ = 1;
+      }
+    } else {
+      pending_switch_frames_ = 0;
+    }
+
+    if (worthwhile && pending_switch_frames_ >= path_switch_confirmation_frames_) {
+      previous_selected_offset_m_ = proposed->lateral_offset_m;
+      pending_switch_frames_ = 0;
+      return;
+    }
+    plan.selected_lateral_offset_m = current->lateral_offset_m;
+    plan.selected_lane.path = current->path;
+    plan.selected_lane.valid = true;
+  }
+
   // 한 타이머 주기에서 후보 경로 선택과 경로 추종을 메모리 내부 함수 호출로 연속 실행한다.
   void RunPlanningAndControl()
   {
@@ -473,26 +539,10 @@ private:
     const bool extended_corner_preview = corner_preview_detected ||
       (last_corner_preview_activation_time_.nanoseconds() > 0 &&
       (now - last_corner_preview_activation_time_).seconds() <= corner_preview_hold_sec_);
-    const bool centered_obstacle_detected = HasCenteredObstacle(
-      snapshot.reference_lane.path, snapshot.obstacles,
-      planning_parameters_.planning_horizon_m, center_obstacle_lateral_threshold_m_);
-    center_obstacle_detection_count_ = centered_obstacle_detected ?
-      center_obstacle_detection_count_ + 1 : 0;
-    const bool centered_obstacle_confirmed =
-      center_obstacle_detection_count_ >= center_obstacle_confirmation_frames_;
-    if (centered_obstacle_confirmed) last_center_obstacle_time_ = now;
-    if (avoidance_side_ != 0 && !centered_obstacle_confirmed &&
-      last_center_obstacle_time_.nanoseconds() > 0 &&
-      (now - last_center_obstacle_time_).seconds() > avoidance_side_hold_sec_)
-    {
-      avoidance_side_ = 0;
-    }
-    const bool extended_preview =
-      extended_corner_preview || centered_obstacle_confirmed || avoidance_side_ != 0;
     PlanningResult long_preview_plan;
     std::vector<float64> preview_collision_costs;
     bool obstacle_on_long_candidate = false;
-    if (extended_preview) {
+    if (extended_corner_preview) {
       PlanningParameters long_parameters = planning_parameters_;
       long_parameters.planning_horizon_m = planning_parameters_.corner_candidate_horizon_m;
       long_preview_plan = PlanLocalPath(
@@ -503,16 +553,12 @@ private:
         obstacle_on_long_candidate = obstacle_on_long_candidate || candidate.collision;
       }
     }
-    if (centered_obstacle_confirmed && avoidance_side_ == 0) {
-      avoidance_side_ = SelectLowerCostAvoidanceSide(long_preview_plan);
-    }
     const bool obstacle_on_preview_path = ShouldRunLocalPlanner(
       snapshot.reference_lane.path, snapshot.obstacles, planning_parameters_);
     if (obstacle_on_preview_path || obstacle_on_long_candidate) {
       last_local_planner_activation_time_ = now;
     }
     const bool local_planner_active = obstacle_on_preview_path || obstacle_on_long_candidate ||
-      avoidance_side_ != 0 ||
       (last_local_planner_activation_time_.nanoseconds() > 0 &&
       (now - last_local_planner_activation_time_).seconds() <= local_planner_hold_sec_);
     const DrivingModeSelection driving_mode = SelectDrivingMode(
@@ -523,8 +569,10 @@ private:
     if (local_planner_active) {
       plan = PlanLocalPathWithPreviewCosts(
         snapshot.reference_lane, snapshot.obstacles, planning_parameters_,
-        preview_collision_costs, avoidance_side_, avoidance_side_switch_penalty_);
+        preview_collision_costs);
+      StabilizeSelectedPath(plan);
     } else {
+      ResetPathSelectionHysteresis();
       plan.status = PlanningStatus::kPlanned;
       plan.selected_lane = snapshot.reference_lane;
       plan.selected_lateral_offset_m = 0.0;
@@ -532,7 +580,7 @@ private:
     if (!plan.valid()) {
       PublishPlanningDebug(
         snapshot.reference_lane, plan,
-        extended_preview ? &long_preview_plan : nullptr,
+        extended_corner_preview ? &long_preview_plan : nullptr,
         nullptr, driving_mode.mode);
       return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     }
@@ -546,7 +594,7 @@ private:
       active_control_parameters);
     PublishPlanningDebug(
       snapshot.reference_lane, plan,
-      extended_preview ? &long_preview_plan : nullptr,
+      extended_corner_preview ? &long_preview_plan : nullptr,
       command.valid() ? &command : nullptr,
       driving_mode.mode);
     if (!command.valid()) {
@@ -586,10 +634,8 @@ private:
   float64 pose_timeout_sec_{0.5};
   float64 local_planner_hold_sec_{0.50};
   float64 corner_preview_hold_sec_{0.70};
-  float64 center_obstacle_lateral_threshold_m_{0.13};
-  int center_obstacle_confirmation_frames_{2};
-  float64 avoidance_side_hold_sec_{1.50};
-  float64 avoidance_side_switch_penalty_{200.0};
+  float64 path_switch_cost_margin_{2.0};
+  int path_switch_confirmation_frames_{3};
   float64 global_path_horizon_m_{4.0};
   float64 maximum_route_distance_m_{1.0};
   float64 driving_mode_preview_distance_m_{2.0};
@@ -603,15 +649,16 @@ private:
   rclcpp::Time last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_pose_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_local_planner_activation_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_corner_preview_activation_time_{0, 0, RCL_STEADY_TIME};
-  rclcpp::Time last_center_obstacle_time_{0, 0, RCL_STEADY_TIME};
-  int center_obstacle_detection_count_{0};
-  int avoidance_side_{0};
   bool has_obstacles_{false}, has_odometry_{false}, has_pose_{false};
   bool global_path_valid_{false};
   std::size_t latest_route_segment_index_{0U};
   uint64 global_frame_sequence_{0U};
   float64 latest_route_distance_m_{0.0};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
+  bool has_previous_selected_offset_{false};
+  float64 previous_selected_offset_m_{0.0};
+  float64 pending_selected_offset_m_{0.0};
+  int pending_switch_frames_{0};
   std::string last_reported_state_;
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscription_;
