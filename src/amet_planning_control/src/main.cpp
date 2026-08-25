@@ -78,7 +78,7 @@ public:
     reverse_recovery_distance_m_ = declare_parameter<float64>(
       "reverse_recovery.distance_m", 0.08);
     const float64 reverse_recovery_steering_deg = declare_parameter<float64>(
-      "reverse_recovery.steering_angle_deg", 5.0);
+      "reverse_recovery.steering_angle_deg", -5.0);
     reverse_recovery_steering_angle_rad_ = reverse_recovery_steering_deg * c_PI / 180.0;
     reverse_recovery_max_attempts_ = declare_parameter<int>(
       "reverse_recovery.maximum_attempts", 1);
@@ -260,6 +260,22 @@ private:
     }
   }
 
+  // 안전 조건과 재시도 횟수를 확인한 뒤 짧은 후진 복구를 시작한다.
+  bool BeginReverseRecovery(const rclcpp::Time & now, bool start_released)
+  {
+    if (!reverse_recovery_enabled_ ||
+      reverse_recovery_attempts_ >= reverse_recovery_max_attempts_ ||
+      !enable_motion_ || !start_released)
+    {
+      return false;
+    }
+    reverse_recovery_active_ = true;
+    reverse_recovery_start_time_ = now;
+    ++reverse_recovery_attempts_;
+    PublishReverseRecovery();
+    return true;
+  }
+
   // 기준·후보·폐기·선택 경로를 base_link 버드아이뷰용 RViz 마커로 발행한다.
   void PublishPlanningDebug(
     const PlanningLane & reference, const PlanningResult & plan,
@@ -343,7 +359,17 @@ private:
 
     const ReferenceLaneSelection reference = SelectReferenceLane(
       snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
-    if (!reference.valid()) return PublishStop("no usable perceived lane");
+    if (!reference.valid()) {
+      all_collision_frame_count_ = 0;
+      ++no_reference_frame_count_;
+      if (no_reference_frame_count_ >= reverse_recovery_confirmation_frames_ &&
+        BeginReverseRecovery(now, start_released))
+      {
+        return;
+      }
+      return PublishStop("no usable perceived lane");
+    }
+    no_reference_frame_count_ = 0;
     snapshot.reference_lane = SmoothReferenceLane(
       reference.lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
     const CornerPreview corner_preview = DetectCornerAhead(
@@ -385,15 +411,10 @@ private:
         plan.candidates.begin(), plan.candidates.end(),
         [](const CandidatePath & candidate) {return candidate.collision;});
       all_collision_frame_count_ = all_candidates_collide ? all_collision_frame_count_ + 1 : 0;
-      if (reverse_recovery_enabled_ && all_candidates_collide &&
+      if (all_candidates_collide &&
         all_collision_frame_count_ >= reverse_recovery_confirmation_frames_ &&
-        reverse_recovery_attempts_ < reverse_recovery_max_attempts_ &&
-        enable_motion_ && start_released)
+        BeginReverseRecovery(now, start_released))
       {
-        reverse_recovery_active_ = true;
-        reverse_recovery_start_time_ = now;
-        ++reverse_recovery_attempts_;
-        PublishReverseRecovery();
         return;
       }
       return PublishStop(std::string(PlanningStatusMessage(plan.status)));
@@ -431,7 +452,7 @@ private:
   int reverse_recovery_confirmation_frames_{4};
   float64 reverse_recovery_speed_mps_{0.05};
   float64 reverse_recovery_distance_m_{0.08};
-  float64 reverse_recovery_steering_angle_rad_{5.0 * c_PI / 180.0};
+  float64 reverse_recovery_steering_angle_rad_{-5.0 * c_PI / 180.0};
   int reverse_recovery_max_attempts_{1};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
@@ -441,6 +462,7 @@ private:
   rclcpp::Time reverse_recovery_start_time_{0, 0, RCL_STEADY_TIME};
   int held_avoidance_direction_{0};
   int all_collision_frame_count_{0};
+  int no_reference_frame_count_{0};
   int reverse_recovery_attempts_{0};
   bool reverse_recovery_active_{false};
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
