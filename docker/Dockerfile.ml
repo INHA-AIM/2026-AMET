@@ -3,10 +3,14 @@ FROM ros:jazzy-ros-base-noble AS ros_base
 ARG USER_UID=1000
 ARG USER_GID=1000
 ARG ONNXRUNTIME_PACKAGE=onnxruntime
+ARG NCNN_VERSION=20260526
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      cmake \
       git \
       libgl1 \
+      libopencv-dev \
       python3-colcon-common-extensions \
       python3-opencv \
       python3-pip \
@@ -23,6 +27,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       shellcheck \
       sudo \
     && rm -rf /var/lib/apt/lists/*
+
+# Python과 ROS 사이에서 segmentation mask를 복사하지 않도록 C++ 노드가
+# NCNN을 직접 호출한다. 모델을 export한 Python ncnn 패키지와 같은 릴리스를 쓴다.
+RUN git clone --depth 1 --branch "${NCNN_VERSION}" \
+      https://github.com/Tencent/ncnn.git /tmp/ncnn \
+    && cmake -S /tmp/ncnn -B /tmp/ncnn/build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DNCNN_BUILD_BENCHMARK=OFF \
+      -DNCNN_BUILD_EXAMPLES=OFF \
+      -DNCNN_BUILD_TESTS=OFF \
+      -DNCNN_BUILD_TOOLS=OFF \
+      -DNCNN_VULKAN=OFF \
+    && cmake --build /tmp/ncnn/build --parallel \
+    && cmake --install /tmp/ncnn/build \
+    && rm -rf /tmp/ncnn
 
 RUN python3 -m venv --system-site-packages /opt/amet-ml \
     && /opt/amet-ml/bin/pip install --no-cache-dir -r /dev/null

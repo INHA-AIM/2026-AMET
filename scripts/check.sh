@@ -28,7 +28,7 @@ packages = sorted(Path("src").glob("*/package.xml"))
 expected = {
     "amet_msgs", "amet_perception", "amet_lidar_perception",
     "amet_planning_control", "amet_control", "amet_bringup",
-    "amet_yellow_centerline", "amet_traffic_light",
+    "amet_yellow_centerline", "amet_traffic_light", "amet_won",
 }
 found = set()
 for package_xml in packages:
