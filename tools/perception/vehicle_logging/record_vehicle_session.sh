@@ -18,12 +18,16 @@
 #   SCENARIO             시나리오 메모 (예: "콘 6개 예선배치, 출발선 30초 정지")
 #   NOTES                자유 메모
 #   TAG                  세션 폴더명에 덧붙일 짧은 태그 (예: vehicle_day1)
-#   EXTRA_TOPICS          추가로 녹화할 토픽 (공백 구분). 인지/제어 노드 출력까지 같이 담을 때 쓴다.
-#                         예: EXTRA_TOPICS="/amet/perception/state /amet_detector/debug/compressed /cmd_vel"
-#   SKIP_DETECTOR_CHECK=1  검출기 출력이 녹화 목록에 없어도 진행
+#   EXCLUDE_TOPICS        추가로 제외할 토픽 (공백 구분). 기본 제외 목록에 덧붙는다.
+#                         예: EXCLUDE_TOPICS="/camera/camera_info /diagnostics"
 #
 # 카메라 자세(15deg 아래) 확인은 건너뛸 수 없다 — 항상 이 각도로 쓰기로 했으므로
 # camera_pose_hold 가 없으면 이 스크립트가 자동으로 띄우고 정합을 확인한다.
+#
+# 토픽은 화이트리스트가 아니라 `ros2 bag record -a`(전체 토픽)로 받는다 — 인지/제어 쪽에서
+# 새 토픽을 추가할 때마다 이 스크립트를 고쳐야 했던 걸 없앤다. 녹화 도중 새로 뜨는 토픽도
+# 계속 잡힌다(rosbag2 기본 discovery). 제외하는 건 원본 대비 불필요하게 커지는 것만이다
+# (아래 EXCLUDE 목록 참고).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -33,46 +37,18 @@ STAMP="$(date +%Y%m%d_%H%M%S)"
 STAMP="${STAMP}${TAG:+_${TAG}}"
 SESSION="${ROOT}/${STAMP}"
 
-# docs/interfaces.md §Official inputs — 실차가 실제로 쏘는 공식 토픽. /clock 은 없다
-# (실차는 use_sim_time=false, 시스템 시계를 쓴다 — sim 재생용 /clock 이 아예 없다).
-TOPICS=(
-  /camera/image_raw/compressed
-  /joint_states
-  /camera/tilt
-  /camera/pan
-  /scan
-  /scan_filtered
-  /odom
-  /odom/laser
-  /imu
-  /battery_state
-  /camera_pose_hold/locked
+# 기본으로 제외하는 토픽 — 전부 받되 명백히 불필요한 것만 뺀다.
+#   /camera/image_raw       compressed 본이 따로 있다. raw 까지 받으면 용량만 두 배다.
+#   /rosout                 사람이 읽는 로그 텍스트. 분석에 안 쓴다.
+#   /parameter_events       파라미터 변경 이벤트. 분석에 안 쓴다.
+EXCLUDE_TOPICS_ARR=(
+  /camera/image_raw
+  /rosout
+  /parameter_events
 )
-
-# 여기부터는 "공식 입력"이 아니라 실차 드라이버/텔레옵이 내는 제어·상태 토픽이다.
-# 2026-08-25 트랙 연습주행처럼 camera_pose_hold 없이 키보드로 순수 주행만 하는
-# 세션에서는 이 토픽들이 곧 정답 궤적/조향 이력이다 — 없으면 나중에 제어 튜닝을
-# 재현할 방법이 없다. sim 에는 이 이름들이 없다(실차: /physicar_driver, /joy_node,
-# /physicar_joy_teleop — `ros2 node list` 로 확인, 2026-08-25).
-TOPICS+=(
-  /cmd_vel
-  /speed
-  /steering
-  /teleop/speed
-  /teleop/steering
-  /teleop/status
-  /joy
-  /physicar_driver/calibration_status
-  /physicar_joy_teleop/status
-  /tf
-  /tf_static
-)
-
-# 인지/제어 결과까지 같은 bag 에 담고 싶을 때 쓴다. 없는 토픽은 rosbag2 가 기다리기만
-# 하므로 무해하지만, 필수 목록에는 넣지 않는다 — 노드가 안 떠 있어도 원본 수집은 돼야 한다.
-if [[ -n "${EXTRA_TOPICS:-}" ]]; then
+if [[ -n "${EXCLUDE_TOPICS:-}" ]]; then
   # shellcheck disable=SC2206
-  TOPICS+=(${EXTRA_TOPICS})
+  EXCLUDE_TOPICS_ARR+=(${EXCLUDE_TOPICS})
 fi
 
 # 카메라 프레임과 그때의 카메라 각도가 없으면 나중에 캘리브레이션도 라벨링도 못 한다.
@@ -149,17 +125,8 @@ else
   로그: ${camera_pose_hold_log:-(기존 실행 중인 노드)}"
 fi
 
-# 검출기가 떠 있는데 그 출력이 녹화 목록에 없으면 막는다 — 나중에 EXTRA_TOPICS 를 export 한
-# 셸이 아닌 곳에서 실행하는 실수는 사람이 알아채기 어렵다(sim 수집에서 실제로 있었던 일).
-if [[ "${SKIP_DETECTOR_CHECK:-0}" != "1" ]] && grep -qx "/amet/perception/state" <<<"$TOPIC_LIST"; then
-  in_list=0
-  for t in "${TOPICS[@]}"; do [[ "$t" == "/amet/perception/state" ]] && in_list=1; done
-  if (( ! in_list )); then
-    die "검출기가 떠 있는데 그 출력이 녹화 목록에 없다.
-  EXTRA_TOPICS 를 녹화 명령과 같은 줄에 주세요 (export 는 셸을 옮기면 날아갑니다).
-  검출기 출력 없이 원본만 모을 것이면 SKIP_DETECTOR_CHECK=1."
-  fi
-fi
+# `-a` 로 전부 받으니 검출기 출력이 녹화 목록에서 빠지는 실수 자체가 성립하지 않는다 —
+# 떠 있는 노드의 토픽은 EXCLUDE 에 없는 한 자동으로 잡힌다.
 
 mkdir -p "$SESSION"
 
@@ -182,28 +149,28 @@ read_meta() {
 }
 tilt_deg="$(read_meta camera_tilt_down_deg)"
 
-printf '%s\n' "${TOPICS[@]}" > "$SESSION/topics.txt"
+# -a 라 녹화 도중 새로 뜨는 토픽까지 계속 잡힌다 — 그래서 시작 시점 목록은 "이 세션에
+# 실제로 기록된 전부"가 아니라 참고용 스냅샷이다(EXCLUDE 는 이미 뺀 상태로 적는다).
+recorded_snapshot=()
+# shellcheck disable=SC2086 -- 토픽 이름엔 공백이 없다. 줄바꿈 구분 목록을 단어로 쪼갠다.
+for t in $TOPIC_LIST; do
+  excluded=0
+  for x in "${EXCLUDE_TOPICS_ARR[@]}"; do [[ "$t" == "$x" ]] && excluded=1; done
+  (( excluded )) || recorded_snapshot+=("$t")
+done
+printf '%s\n' "${recorded_snapshot[@]}" > "$SESSION/topics.txt"
 
 echo
 echo "SESSION : $SESSION"
 echo "tilt    : ${tilt_deg} deg 아래"
-echo "topics  : ${#TOPICS[@]}개"
+echo "topics  : 전체(-a) 중 제외 ${#EXCLUDE_TOPICS_ARR[@]}개 — 시작 시점 스냅샷 ${#recorded_snapshot[@]}개, 이후 새 토픽도 계속 잡힘"
+echo "제외    : ${EXCLUDE_TOPICS_ARR[*]}"
 echo
 echo "재생   : ros2 bag play ${SESSION}/bag"
 echo "종료   : Ctrl+C"
 echo
 
-# 목록에 없는 토픽은 조용히 빠진다. 있는 것만 기록한다.
-present=()
-for t in "${TOPICS[@]}"; do
-  if grep -qx "$t" <<<"$TOPIC_LIST"; then
-    present+=("$t")
-  else
-    echo "  건너뜀 (미발행): $t"
-  fi
-done
-
 # exec 를 쓰지 않는다 — 그러면 이 프로세스가 통째로 bag record 로 치환돼 위 cleanup
 # 트랩(camera_pose_hold 종료)이 못 걸린다. Ctrl+C 는 foreground 프로세스 그룹 전체에
 # 가니 bag record 도 정상적으로 함께 멈춘다.
-ros2 bag record -o "$SESSION/bag" "${present[@]}"
+ros2 bag record -a -o "$SESSION/bag" --exclude-topics "${EXCLUDE_TOPICS_ARR[@]}"
