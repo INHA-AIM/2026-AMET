@@ -33,7 +33,7 @@ ROI_X_START = 300
 # ============================================================
 
 # RED 1
-# H : 0 ~ 14
+# H : 0 ~ 8
 # S : 170 ~ 255
 # V : 156 ~ 255
 
@@ -43,7 +43,7 @@ RED1_LOW = np.array(
 )
 
 RED1_HIGH = np.array(
-    [14, 255, 255],
+    [8, 255, 255],
     dtype=np.uint8
 )
 
@@ -65,17 +65,17 @@ RED2_HIGH = np.array(
 
 
 # GREEN
-# H : 51 ~ 70
-# S : 141 ~ 255
-# V : 197 ~ 255
+# H : 34 ~ 85
+# S : 113 ~ 255
+# V : 191 ~ 255
 
 GREEN_LOW = np.array(
-    [51, 141, 197],
+    [34, 113, 191],
     dtype=np.uint8
 )
 
 GREEN_HIGH = np.array(
-    [70, 255, 255],
+    [85, 255, 255],
     dtype=np.uint8
 )
 
@@ -94,10 +94,15 @@ GREEN_PIXEL_THRESHOLD = 50
 # ============================================================
 # GREEN Confirm
 #
-# GREEN 3프레임 연속 검출 시 출발
+# GREEN 최초 1프레임 검출 시 즉시 출발
 # ============================================================
 
-GREEN_CONFIRM_FRAMES = 3
+GREEN_CONFIRM_FRAMES = 1
+
+# GREEN 확정 후에는 카메라 연산을 즉시 중단하고, True만 5초 동안
+# 기존 카메라 주기와 같은 15 Hz로 발행한 뒤 노드를 종료한다.
+GREEN_FLAG_PUBLISH_DURATION_SEC = 5.0
+GREEN_FLAG_PUBLISH_PERIOD_SEC = 1.0 / 15.0
 
 
 # ============================================================
@@ -133,6 +138,10 @@ class TrafficLightDetector(Node):
         # delay를 한 번만 출력하기 위한 변수
         self.delay_printed = False
 
+        # GREEN 확정 후 True만 발행하는 경량 타이머
+        self.green_publish_deadline = None
+        self.green_publish_timer = None
+
 
         # ----------------------------------------------------
         # Camera Subscriber
@@ -160,6 +169,63 @@ class TrafficLightDetector(Node):
         )
 
 
+    def publish_green_true(self):
+
+        flag_msg = Bool()
+        flag_msg.data = True
+        self.green_pub.publish(flag_msg)
+
+
+    def start_green_flag_broadcast(self):
+        """Stop camera work, publish True for five seconds, then exit."""
+
+        if self.green_publish_timer is not None:
+            return
+
+        now = time.perf_counter()
+        self.green_publish_deadline = (
+            now + GREEN_FLAG_PUBLISH_DURATION_SEC
+        )
+
+        # 확정된 첫 프레임에서 기다리지 않고 즉시 True를 한 번 보낸다.
+        self.publish_green_true()
+
+        # 이후에는 카메라 메시지 자체를 받지 않으므로 JPEG 디코딩, HSV,
+        # 픽셀 계수 및 디버그 시각화 연산이 모두 중단된다.
+        if self.camera_sub is not None:
+            self.destroy_subscription(self.camera_sub)
+            self.camera_sub = None
+
+        self.green_publish_timer = self.create_timer(
+            GREEN_FLAG_PUBLISH_PERIOD_SEC,
+            self.green_flag_timer_callback
+        )
+
+
+    def green_flag_timer_callback(self):
+
+        if (
+            self.green_publish_deadline is not None
+            and time.perf_counter() < self.green_publish_deadline
+        ):
+            self.publish_green_true()
+            return
+
+        timer = self.green_publish_timer
+        self.green_publish_timer = None
+        if timer is not None:
+            timer.cancel()
+            self.destroy_timer(timer)
+
+        self.get_logger().info(
+            "GREEN flag published for 5 seconds; shutting down"
+        )
+
+        # 노드 프로세스까지 종료해 이후 CPU 자원 사용을 없앤다.
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
     # ========================================================
     # Camera Callback
     # ========================================================
@@ -174,12 +240,6 @@ class TrafficLightDetector(Node):
         # ====================================================
 
         if self.green_flag:
-
-            flag_msg = Bool()
-            flag_msg.data = True
-
-            self.green_pub.publish(flag_msg)
-
             return
 
 
@@ -303,8 +363,7 @@ class TrafficLightDetector(Node):
         #
         # RED를 먼저 볼 필요 없음.
         #
-        # 처음부터 GREEN이어도
-        # 3프레임 연속이면 FLAG=True
+        # 처음 GREEN이 검출된 프레임에 바로 FLAG=True
         # ====================================================
 
         if state == "GREEN":
@@ -344,6 +403,23 @@ class TrafficLightDetector(Node):
                     time.perf_counter()
                     - self.first_green_time
                 )
+
+            print(
+                f"\rRED={red_pixels:5d} | "
+                f"GREEN={green_pixels:5d} | "
+                f"FLAG=True"
+            )
+
+            if self.flag_delay is not None:
+                print(
+                    f"GREEN FLAG DELAY: "
+                    f"{self.flag_delay:.4f} sec "
+                    f"({self.flag_delay * 1000:.1f} ms)"
+                )
+                self.delay_printed = True
+
+            self.start_green_flag_broadcast()
+            return
 
 
         # ====================================================
@@ -471,7 +547,9 @@ def main(args=None):
 
         node.destroy_node()
 
-        rclpy.shutdown()
+        if rclpy.ok():
+
+            rclpy.shutdown()
 
         cv2.destroyAllWindows()
 
