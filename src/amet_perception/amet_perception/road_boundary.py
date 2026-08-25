@@ -371,6 +371,15 @@ def build_lane_result_from_corridor(road_mask, centre_points=None, **kwargs):
 
     if coefficients is None:
         return bev.empty_white_lane_result(), detail
+    # 안정화기가 이 곡선을 직접 손봐야 하므로 계수와 구간을 밖으로 내보낸다.
+    # 다섯 경로는 전부 이 하나에서 나오므로, 곡선을 고치면 다섯이 함께 고쳐진다.
+    detail["coefficients"] = [float(c) for c in coefficients]
+    detail["x_range"] = [float(x_range[0]), float(x_range[1])]
+    return build_paths_from_curve(coefficients, x_range), detail
+
+
+def build_paths_from_curve(coefficients, x_range):
+    """중심선 곡선 하나에서 다섯 경로를 만든다. 다섯은 같은 곡선의 평행 이동이다."""
     paths = {name: _path_from_curve(coefficients, x_range, offset)
              for name, offset in LANE_OFFSETS_M.items()}
-    return bev.WhiteLaneResult(**paths), detail
+    return bev.WhiteLaneResult(**paths)

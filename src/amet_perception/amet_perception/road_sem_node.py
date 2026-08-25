@@ -20,6 +20,7 @@ from std_msgs.msg import String
 from amet_msgs.msg import LanePoint, RoadCorridor
 
 from amet_perception import cpu_budget
+from amet_perception import path_stability
 from amet_perception import road_boundary
 from amet_perception.opencv import bev as lane_cv
 from amet_perception.road_sem_core import (
@@ -149,6 +150,21 @@ class RoadSemNode(Node):
             parameter("publish_boundary_paths", True).value
         )
 
+        # 차선 피팅이 갑자기 튈 때 도로 무게중심의 **움직임**으로 잡아 준다.
+        # 무게중심을 값으로 바꿔 끼우지는 않는다 — 치우쳐 있어서 계단이 생긴다.
+        # 근거와 실측은 path_stability 모듈 머리말에 있다.
+        self._stabilise_paths = bool(parameter("stabilise_paths", True).value)
+        self._stabiliser = path_stability.PathStabiliser(
+            lookahead_m=float(parameter(
+                "stabiliser_lookahead_m", path_stability.CHECK_LOOKAHEAD_M).value),
+            gate_m=float(parameter(
+                "stabiliser_gate_m", path_stability.JUMP_GATE_M).value),
+            max_shift_m=float(parameter(
+                "stabiliser_max_shift_m", path_stability.MAX_SHIFT_M).value),
+            max_consecutive_rejects=int(parameter(
+                "stabiliser_max_rejects", path_stability.MAX_CONSECUTIVE_REJECTS).value),
+        )
+
         # Reuse the established map instead of maintaining a second calibration.
         self._map_x, self._map_y = lane_cv.build_metric_bev_map(self._camera_model)
         self._white_map_y = (
@@ -199,6 +215,24 @@ class RoadSemNode(Node):
             f"cx={self._camera_model.cx:.3f}, cy={self._camera_model.cy:.3f}, "
             f"pitch={math.degrees(self._camera_model.pitch_down_rad):.3f}deg)"
         )
+
+    def _stabilise(self, white_result, boundary_detail, road_mask):
+        """튄 곡선을 직전 곡선 + 무게중심 이동량으로 바꿔 끼운다."""
+        coefficients = boundary_detail.get("coefficients")
+        x_range = boundary_detail.get("x_range")
+        # 무게중심은 **움직임의 기준**으로만 쓴다. road_boundary 가 폴백으로
+        # 이미 뽑았을 수도 있지만 그때도 여기서 다시 뽑는 편이 단순하다 —
+        # 마스크 한 번 훑는 비용(0.1 ms 미만)이고 경로가 하나로 유지된다.
+        reference = road_boundary.extract_centroid_samples(road_mask)
+        corrected, corrected_range, status = self._stabiliser.update(
+            coefficients, tuple(x_range) if x_range else None, reference)
+        boundary_detail["stabiliser"] = status
+        if status != "corrected" or corrected is None:
+            return white_result, boundary_detail
+        # 다섯 경로는 전부 이 곡선 하나에서 나오므로 함께 고쳐진다.
+        boundary_detail["coefficients"] = [float(c) for c in corrected]
+        return (road_boundary.build_paths_from_curve(corrected, corrected_range),
+                boundary_detail)
 
     def _set_ncnn_threads(self, count: int) -> None:
         try:
@@ -365,6 +399,10 @@ class RoadSemNode(Node):
                         road_mask, centre_points=centre_points
                     )
                 )
+                if self._stabilise_paths:
+                    boundary_result, boundary_detail = self._stabilise(
+                        boundary_result, boundary_detail, road_mask
+                    )
             elif self._boundary_source == "white":
                 _white_bev, boundary_result = lane_cv.process_white_lanes(
                     hsv_roi,
