@@ -15,7 +15,8 @@ _amet_run() (
   # Invoked indirectly by the EXIT/INT/TERM trap.
   # shellcheck disable=SC2317
   cleanup() {
-    if [[ "${cleanup_started}" == true ]]; then
+    trap - EXIT INT TERM
+    if [[ "${cleanup_started:-false}" == true ]]; then
       return
     fi
     cleanup_started=true
@@ -45,6 +46,26 @@ _amet_run() (
     echo "Build the workspace before running this script." >&2
     return 1
   fi
+  local -a stale_pids=()
+  mapfile -t stale_pids < <(pgrep -f "amet_perception/bev_node|amet_perception/detector_node|amet_lidar_perception/lidar_obstacle_node|amet_planning_control/control_node" 2>/dev/null || true)
+  if ((${#stale_pids[@]} > 0)); then
+    if [[ "${FORCE_RESTART:-0}" == "1" ]]; then
+      echo "[0/3] AMET stack already running (${stale_pids[*]}); FORCE_RESTART=1 -> terminating it first."
+      kill -TERM "${stale_pids[@]}" 2>/dev/null || true
+      sleep 3
+      kill -KILL "${stale_pids[@]}" 2>/dev/null || true
+      sleep 1
+    else
+      echo "AMET nodes are already running (pids: ${stale_pids[*]})." >&2
+      echo "Running a second stack breaks it: bev_node cannot bind port 5000 and dies," >&2
+      echo "so control_node never receives a lane and the vehicle stays stopped." >&2
+      echo >&2
+      echo "Stop the other run (Ctrl+C in its terminal), or restart automatically:" >&2
+      echo "  FORCE_RESTART=1 ./run.sh" >&2
+      return 1
+    fi
+  fi
+
   if [[ ! -d "${model_path}" ]]; then
     echo "NCNN model directory not found: ${model_path}" >&2
     echo "Set it explicitly, for example:" >&2
@@ -115,4 +136,6 @@ _amet_run() (
 )
 
 _amet_run "$@"
+_amet_status=$?
 unset -f _amet_run
+exit "${_amet_status}"
