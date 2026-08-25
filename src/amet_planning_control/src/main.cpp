@@ -178,20 +178,21 @@ public:
     last_control_time_ = steady_clock_.now();
     RCLCPP_WARN(
       get_logger(),
-      "Integrated planning+Advanced Stanley %s; reference=perception lane %s; obstacles=%s output=%s",
+      "Integrated planning+Advanced Stanley %s; reference=perception white_center %s; obstacles=%s output=%s",
       enable_motion_ ? "ENABLED" : "DISABLED", lane_topic.c_str(),
       obstacle_topic.c_str(), output_topic.c_str());
   }
 
 private:
-  // 학습 기반 perception의 base_link 중심선을 GT 플래닝 공용 상태로 변환한다.
+  // 주행가능영역에서 생성한 base_link white_center 경로를 판제 기준경로로 저장한다.
   void OnLane(const amet_msgs::msg::PlanningLaneResult::SharedPtr message)
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    state_.reference_lane.valid = message->valid;
-    state_.reference_lane.confidence = message->confidence;
+    state_.reference_lane.valid =
+      message->white_center_valid && message->white_center_path.size() >= 2U;
+    state_.reference_lane.confidence = state_.reference_lane.valid ? 1.0 : 0.0;
     state_.reference_lane.frame_sequence = message->frame_sequence;
-    state_.reference_lane.heading_rad = message->heading_rad;
+    state_.reference_lane.heading_rad = message->white_center_heading_rad;
     state_.reference_lane.drivable_grid.resolution_m = message->drivable_resolution_m;
     state_.reference_lane.drivable_grid.x_min_m = message->drivable_x_min_m;
     state_.reference_lane.drivable_grid.y_min_m = message->drivable_y_min_m;
@@ -200,8 +201,8 @@ private:
     state_.reference_lane.drivable_grid.data.assign(
       message->drivable_data.begin(), message->drivable_data.end());
     state_.reference_lane.path.clear();
-    state_.reference_lane.path.reserve(message->path.size());
-    for (const auto & point : message->path) {
+    state_.reference_lane.path.reserve(message->white_center_path.size());
+    for (const auto & point : message->white_center_path) {
       state_.reference_lane.path.push_back(Point2D{point.x, point.y});
     }
     const DrivingModeSelection route_mode = SelectDrivingMode(
