@@ -328,6 +328,57 @@ PathCorner DetectUpcomingCorner(
   return result;
 }
 
+DrivingModeSelection SelectDrivingMode(
+  const std::vector<Point2D> & path,
+  bool obstacle_detected,
+  float64 preview_distance_m,
+  float64 s_curve_min_heading_change_rad,
+  float64 corner_min_heading_change_rad)
+{
+  DrivingModeSelection result;
+  if (obstacle_detected) {
+    result.mode = DrivingMode::kObstacle;
+    return result;
+  }
+  if (path.size() < 2U || !IsFinite(preview_distance_m) || preview_distance_m <= 0.0 ||
+    !IsFinite(s_curve_min_heading_change_rad) || s_curve_min_heading_change_rad < 0.0 ||
+    !IsFinite(corner_min_heading_change_rad) ||
+    corner_min_heading_change_rad <= s_curve_min_heading_change_rad)
+  {
+    return result;
+  }
+
+  const PathProjection projection = FindClosestPathProjection(path, 0.0);
+  if (!projection.valid) return result;
+
+  const float64 initial_heading = std::atan2(projection.tangent_y, projection.tangent_x);
+  float64 remaining_distance = preview_distance_m;
+  Point2D segment_start{projection.x, projection.y};
+  for (std::size_t index = projection.segment_index;
+    index + 1U < path.size() && remaining_distance > 0.0; ++index)
+  {
+    const Point2D segment_end = path[index + 1U];
+    const float64 dx = segment_end.x - segment_start.x;
+    const float64 dy = segment_end.y - segment_start.y;
+    const float64 length = Normalize2D(dx, dy);
+    if (length > std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
+      const float64 heading = std::atan2(dy, dx);
+      result.maximum_heading_change_rad = std::max(
+        result.maximum_heading_change_rad,
+        std::abs(NormalizeAngle(heading - initial_heading)));
+      remaining_distance -= std::min(remaining_distance, length);
+    }
+    segment_start = segment_end;
+  }
+
+  if (result.maximum_heading_change_rad >= corner_min_heading_change_rad) {
+    result.mode = DrivingMode::kCorner;
+  } else if (result.maximum_heading_change_rad >= s_curve_min_heading_change_rad) {
+    result.mode = DrivingMode::kSCurve;
+  }
+  return result;
+}
+
 PathProjection FindClosestPathProjection(
   const std::vector<Point2D> & path, float64 control_point_x)
 {
@@ -498,4 +549,19 @@ std::string_view ControlStatusMessage(ControlStatus status) noexcept
       return "invalid control input";
   }
   return "unknown control status";
+}
+
+std::string_view DrivingModeName(DrivingMode mode) noexcept
+{
+  switch (mode) {
+    case DrivingMode::kStraight:
+      return "straight";
+    case DrivingMode::kSCurve:
+      return "s_curve";
+    case DrivingMode::kCorner:
+      return "corner";
+    case DrivingMode::kObstacle:
+      return "obstacle";
+  }
+  return "unknown";
 }

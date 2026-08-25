@@ -124,6 +124,21 @@ struct ControlParameters
   float64 maximum_deceleration_mps2{0.50};
 };
 
+// 곡선 각도 기반 주행 모드 index. 장애물 모드는 경로 형상보다 우선한다.
+enum class DrivingMode : std::uint8_t
+{
+  kStraight = 0,
+  kSCurve = 1,
+  kCorner = 2,
+  kObstacle = 3
+};
+
+struct DrivingModeSelection
+{
+  DrivingMode mode{DrivingMode::kStraight};
+  float64 maximum_heading_change_rad{0.0};
+};
+
 enum class PlanningStatus {kPlanned, kInvalidReference, kNoSafePath};
 
 struct CandidatePath
@@ -192,6 +207,12 @@ struct PathTarget
   const std::vector<Point2D> & path,
   float64 curvature_threshold_per_m,
   float64 minimum_heading_change_rad);
+[[nodiscard]] DrivingModeSelection SelectDrivingMode(
+  const std::vector<Point2D> & path,
+  bool obstacle_detected,
+  float64 preview_distance_m,
+  float64 s_curve_min_heading_change_rad,
+  float64 corner_min_heading_change_rad);
 [[nodiscard]] PathProjection FindClosestPathProjection(
   const std::vector<Point2D> & path, float64 control_point_x);
 [[nodiscard]] PathTarget FindLookaheadPathTarget(
@@ -207,5 +228,6 @@ struct PathTarget
   float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
 [[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
 [[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;
+[[nodiscard]] std::string_view DrivingModeName(DrivingMode mode) noexcept;
 
 #endif  // AMET_PLANNING_CONTROL__GLOBAL__GLOBAL_HPP_

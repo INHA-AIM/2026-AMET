@@ -298,6 +298,7 @@ VISUALIZATION_SOURCE_PLANNING_DEBUG = "planning_debug"
 PLANNING_DEBUG_TOPIC = "/amet/planning/debug_markers"
 GLOBAL_ROUTE_MARKER_NAMESPACE = "01_reference_global"
 LOOKAHEAD_TARGET_MARKER_NAMESPACE = "05_lookahead_target"
+DRIVING_MODE_MARKER_NAMESPACE = "06_driving_mode"
 SIM_PATH_VIEW_X_MIN = -0.25
 SIM_PATH_VIEW_X_MAX = 4.00
 SIM_PATH_VIEW_Y_MIN = -4.00
@@ -1795,8 +1796,12 @@ def sim_path_to_pixel(point):
     )
 
 
-def render_sim_global_path(path, lookahead_target=None):
-    """Render the controller's global centreline and actual LD waypoint."""
+def render_sim_global_path(
+    path,
+    lookahead_target=None,
+    driving_mode_label=None
+):
+    """Render the global centreline, actual LD waypoint, and driving mode."""
 
     image = np.full(
         (SIM_PATH_VIEW_HEIGHT, SIM_PATH_VIEW_WIDTH, 3),
@@ -1910,6 +1915,25 @@ def render_sim_global_path(path, lookahead_target=None):
         1,
         cv2.LINE_AA
     )
+    if driving_mode_label:
+        mode_text = str(driving_mode_label).upper()
+        mode_color = (100, 255, 100)
+        if "OBSTACLE" in mode_text:
+            mode_color = (80, 80, 255)
+        elif "CORNER" in mode_text:
+            mode_color = (0, 165, 255)
+        elif "S_CURVE" in mode_text:
+            mode_color = (0, 220, 255)
+        cv2.putText(
+            image,
+            mode_text,
+            (5, 64),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.38,
+            mode_color,
+            1,
+            cv2.LINE_AA
+        )
     cv2.putText(
         image,
         "SIM GLOBAL CENTERLINE",
@@ -3772,17 +3796,19 @@ class SimulatorCameraCapture(Node):
         )
 
     def on_planning_debug(self, message):
-        """Draw the simulator centreline and controller's actual LD target."""
+        """Draw the simulator path, actual LD target, and driving mode."""
 
         if self.web_viewer is None:
             return
 
         path = None
         lookahead_target = None
+        driving_mode_label = None
         for marker in message.markers:
             if marker.ns not in (
                 GLOBAL_ROUTE_MARKER_NAMESPACE,
-                LOOKAHEAD_TARGET_MARKER_NAMESPACE
+                LOOKAHEAD_TARGET_MARKER_NAMESPACE,
+                DRIVING_MODE_MARKER_NAMESPACE
             ):
                 continue
             if marker.header.frame_id != "base_link":
@@ -3796,16 +3822,22 @@ class SimulatorCameraCapture(Node):
                     MetricPoint(float(point.x), float(point.y))
                     for point in marker.points
                 ]
-            elif marker.points:
+            elif marker.ns == LOOKAHEAD_TARGET_MARKER_NAMESPACE and marker.points:
                 point = marker.points[0]
                 lookahead_target = MetricPoint(
                     float(point.x),
                     float(point.y)
                 )
+            elif marker.ns == DRIVING_MODE_MARKER_NAMESPACE:
+                driving_mode_label = str(marker.text)
 
         if path is not None and len(path) >= 2:
             self.web_viewer.publish(
-                render_sim_global_path(path, lookahead_target)
+                render_sim_global_path(
+                    path,
+                    lookahead_target,
+                    driving_mode_label
+                )
             )
 
     def publish_initial_tilt(self):

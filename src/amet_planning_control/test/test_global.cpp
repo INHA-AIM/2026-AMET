@@ -134,3 +134,52 @@ TEST(GlobalCalculation, KeepsStraightPathOutOfCornerMode)
 
   EXPECT_FALSE(corner.detected);
 }
+
+TEST(GlobalCalculation, SelectsDrivingModeFromUpcomingHeadingChange)
+{
+  const float64 s_curve_threshold = 10.0 * c_PI / 180.0;
+  const float64 corner_threshold = 80.0 * c_PI / 180.0;
+
+  const auto straight = SelectDrivingMode(
+    {{0.2, 0.0}, {1.0, 0.0}, {2.0, 0.0}}, false, 2.0,
+    s_curve_threshold, corner_threshold);
+  const auto s_curve = SelectDrivingMode(
+    {{0.2, 0.0}, {0.7, 0.0}, {1.2, 0.5}}, false, 2.0,
+    s_curve_threshold, corner_threshold);
+  const auto corner = SelectDrivingMode(
+    {{0.2, 0.0}, {0.7, 0.0}, {0.7, 1.0}}, false, 2.0,
+    s_curve_threshold, corner_threshold);
+
+  EXPECT_EQ(straight.mode, DrivingMode::kStraight);
+  EXPECT_EQ(s_curve.mode, DrivingMode::kSCurve);
+  EXPECT_EQ(corner.mode, DrivingMode::kCorner);
+  EXPECT_NEAR(s_curve.maximum_heading_change_rad, c_PI / 4.0, 1e-12);
+  EXPECT_NEAR(corner.maximum_heading_change_rad, c_PI / 2.0, 1e-12);
+}
+
+TEST(GlobalCalculation, ObstacleModeOverridesPathShape)
+{
+  const auto selected = SelectDrivingMode(
+    {{0.2, 0.0}, {1.0, 0.0}, {2.0, 0.0}}, true, 2.0,
+    10.0 * c_PI / 180.0, 80.0 * c_PI / 180.0);
+
+  EXPECT_EQ(selected.mode, DrivingMode::kObstacle);
+  EXPECT_EQ(DrivingModeName(selected.mode), "obstacle");
+}
+
+TEST(GlobalCalculation, SmoothNinetyDegreeBendAccumulatesIntoCornerMode)
+{
+  std::vector<Point2D> path{{0.2, 0.0}};
+  for (int heading_deg = 0; heading_deg <= 85; heading_deg += 5) {
+    const float64 heading_rad = static_cast<float64>(heading_deg) * c_PI / 180.0;
+    path.push_back(Point2D{
+      path.back().x + 0.1 * std::cos(heading_rad),
+      path.back().y + 0.1 * std::sin(heading_rad)});
+  }
+
+  const auto selected = SelectDrivingMode(
+    path, false, 2.0, 10.0 * c_PI / 180.0, 80.0 * c_PI / 180.0);
+
+  EXPECT_EQ(selected.mode, DrivingMode::kCorner);
+  EXPECT_GE(selected.maximum_heading_change_rad, 80.0 * c_PI / 180.0);
+}

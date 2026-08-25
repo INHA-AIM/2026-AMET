@@ -209,7 +209,14 @@ result 토픽은 구독하지 않습니다.
 카메라 검출 결과가 아니라 `/amet/planning/debug_markers`의
 `01_reference_global` 경로이며, 시뮬 pose와 `route.json`으로 계산된 전역
 중심선입니다. 자홍색 `X`는 현재 제어 주기에 실제 사용한 LD waypoint입니다.
+좌측 상단에는 현재 활성 주행 모드와 인덱스가 작게 표시됩니다.
 PhysiCar의 MYAPP(`/myapp/`, 기본 포트 5000)에서 확인할 수 있습니다.
+
+주행 파라미터는 `config/system.yaml`의 `driving_modes`에서 모드별로 조정합니다.
+전방 `driving_mode_selection.preview_distance_m` 구간의 최대 헤딩 변화가 10도
+미만이면 `straight(0)`, 10도 이상 80도 미만이면 `s_curve(1)`, 80도 이상이면
+`corner(2)`이며, LiDAR 장애물이 활성 영역에 들어오면 `obstacle(3)`이 우선합니다.
+각 모드는 독립적인 `speed_mps`와 `lookahead_m`를 사용합니다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash

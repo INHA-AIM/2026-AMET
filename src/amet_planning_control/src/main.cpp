@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -41,10 +42,14 @@ public:
     global_frame_id_ = declare_parameter<std::string>("global_frame_id", "map");
     global_path_horizon_m_ = declare_parameter<float64>("global_path_horizon_m", 4.0);
     maximum_route_distance_m_ = declare_parameter<float64>("maximum_route_distance_m", 1.0);
-    corner_curvature_threshold_per_m_ = declare_parameter<float64>(
-      "corner_curvature_threshold_per_m", 1.0);
-    corner_min_heading_change_rad_ = declare_parameter<float64>(
-      "corner_min_heading_change_rad", 0.10);
+    driving_mode_preview_distance_m_ = declare_parameter<float64>(
+      "driving_mode_selection.preview_distance_m", 2.0);
+    const float64 s_curve_min_angle_deg = declare_parameter<float64>(
+      "driving_mode_selection.s_curve_min_angle_deg", 10.0);
+    const float64 corner_min_angle_deg = declare_parameter<float64>(
+      "driving_mode_selection.corner_min_angle_deg", 80.0);
+    s_curve_min_heading_change_rad_ = s_curve_min_angle_deg * c_PI / 180.0;
+    corner_min_heading_change_rad_ = corner_min_angle_deg * c_PI / 180.0;
     const auto route_file = declare_parameter<std::string>("route_file", "");
 
     const int candidate_count = declare_parameter<int>("local_planner.candidate_path_count", 11);
@@ -70,13 +75,6 @@ public:
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
-    control_parameters_.cruise_speed_mps = declare_parameter<float64>("cruise_speed_mps", 0.50);
-    control_parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.25);
-    control_parameters_.corner_slow_distance_m = declare_parameter<float64>("corner_slow_distance_m", 0.65);
-    control_parameters_.lookahead_min_m = declare_parameter<float64>("lookahead_min_m", 0.12);
-    control_parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 1.00);
-    control_parameters_.lookahead_speed_gain_sec = declare_parameter<float64>("lookahead_speed_gain_sec", 1.0);
-    control_parameters_.corner_lookahead_m = declare_parameter<float64>("corner_lookahead_m", 0.80);
     control_parameters_.minimum_confidence = declare_parameter<float64>("minimum_confidence", 0.50);
     control_parameters_.stanley_gain_low_speed = declare_parameter<float64>("stanley_gain_low_speed", 1.4);
     control_parameters_.stanley_gain_high_speed = declare_parameter<float64>("stanley_gain_high_speed", 0.1);
@@ -90,15 +88,28 @@ public:
     control_parameters_.maximum_lateral_acceleration_mps2 = declare_parameter<float64>("maximum_lateral_acceleration_mps2", 0.40);
     control_parameters_.maximum_acceleration_mps2 = declare_parameter<float64>("maximum_acceleration_mps2", 0.25);
     control_parameters_.maximum_deceleration_mps2 = declare_parameter<float64>("maximum_deceleration_mps2", 0.50);
-    local_control_parameters_ = control_parameters_;
-    local_control_parameters_.cruise_speed_mps = declare_parameter<float64>(
-      "local_planner.speed_mps", 0.10);
-    const float64 local_lookahead_m = declare_parameter<float64>(
-      "local_planner.lookahead_m", 0.12);
-    local_control_parameters_.lookahead_min_m = local_lookahead_m;
-    local_control_parameters_.lookahead_max_m = local_lookahead_m;
-    local_control_parameters_.lookahead_speed_gain_sec = 0.0;
-    local_control_parameters_.corner_lookahead_m = local_lookahead_m;
+
+    auto configure_mode = [this](
+      ControlParameters & target, const std::string & name,
+      float64 default_speed_mps, float64 default_lookahead_m)
+      {
+        target = control_parameters_;
+        target.cruise_speed_mps = declare_parameter<float64>(
+          "driving_modes." + name + ".speed_mps", default_speed_mps);
+        const float64 lookahead_m = declare_parameter<float64>(
+          "driving_modes." + name + ".lookahead_m", default_lookahead_m);
+        // 모드가 speed와 LD를 전부 결정하므로 기존 코너 보정은 중립화한다.
+        target.corner_speed_mps = target.cruise_speed_mps;
+        target.corner_slow_distance_m = 0.0;
+        target.lookahead_min_m = lookahead_m;
+        target.lookahead_max_m = lookahead_m;
+        target.lookahead_speed_gain_sec = 0.0;
+        target.corner_lookahead_m = lookahead_m;
+      };
+    configure_mode(straight_control_parameters_, "straight", 1.00, 1.30);
+    configure_mode(s_curve_control_parameters_, "s_curve", 0.50, 1.10);
+    configure_mode(corner_control_parameters_, "corner", 0.30, 1.00);
+    configure_mode(obstacle_control_parameters_, "obstacle", 0.30, 0.20);
 
     if (!IsFinite(rate) || rate <= 0.0 || obstacle_timeout_sec_ <= 0.0 ||
       odom_timeout_sec_ <= 0.0 ||
@@ -107,31 +118,39 @@ public:
       throw std::invalid_argument("invalid rate or timeout");
     }
     ValidatePlanningParameters(planning_parameters_);
-    ValidateControlParameters(control_parameters_);
-    ValidateControlParameters(local_control_parameters_);
+    ValidateControlParameters(straight_control_parameters_);
+    ValidateControlParameters(s_curve_control_parameters_);
+    ValidateControlParameters(corner_control_parameters_);
+    ValidateControlParameters(obstacle_control_parameters_);
+    const float64 maximum_mode_lookahead_m = std::max({
+      straight_control_parameters_.lookahead_max_m,
+      s_curve_control_parameters_.lookahead_max_m,
+      corner_control_parameters_.lookahead_max_m,
+      obstacle_control_parameters_.lookahead_max_m});
     if (!IsFinite(global_path_horizon_m_) ||
       global_path_horizon_m_ < planning_parameters_.planning_horizon_m ||
-      global_path_horizon_m_ < control_parameters_.lookahead_max_m)
+      global_path_horizon_m_ < maximum_mode_lookahead_m ||
+      global_path_horizon_m_ < driving_mode_preview_distance_m_)
     {
       throw std::invalid_argument(
-              "global_path_horizon_m must cover local planning and global lookahead");
+              "global_path_horizon_m must cover mode preview, lookahead, and local planning");
     }
     if (planning_parameters_.planning_horizon_m <
-      local_control_parameters_.lookahead_max_m)
+      obstacle_control_parameters_.lookahead_max_m)
     {
       throw std::invalid_argument(
-              "local_planner.planning_horizon_m must cover local_planner.lookahead_m");
+              "local_planner.planning_horizon_m must cover driving_modes.obstacle.lookahead_m");
     }
     if (!IsFinite(maximum_route_distance_m_) || maximum_route_distance_m_ <= 0.0) {
       throw std::invalid_argument("maximum_route_distance_m must be positive");
     }
-    if (!IsFinite(corner_curvature_threshold_per_m_) ||
-      corner_curvature_threshold_per_m_ <= 0.0)
+    if (!IsFinite(driving_mode_preview_distance_m_) || driving_mode_preview_distance_m_ <= 0.0 ||
+      !IsFinite(s_curve_min_heading_change_rad_) || s_curve_min_heading_change_rad_ < 0.0 ||
+      !IsFinite(corner_min_heading_change_rad_) ||
+      corner_min_heading_change_rad_ <= s_curve_min_heading_change_rad_ ||
+      corner_min_heading_change_rad_ > c_PI)
     {
-      throw std::invalid_argument("corner_curvature_threshold_per_m must be positive");
-    }
-    if (!IsFinite(corner_min_heading_change_rad_) || corner_min_heading_change_rad_ < 0.0) {
-      throw std::invalid_argument("corner_min_heading_change_rad must be non-negative");
+      throw std::invalid_argument("invalid driving mode angle thresholds or preview distance");
     }
     map_route_ = LoadRouteWaypoints(route_file);
 
@@ -206,10 +225,11 @@ private:
     state_.reference_lane.confidence = 1.0;
     state_.reference_lane.frame_sequence = ++global_frame_sequence_;
     state_.reference_lane.heading_rad = global_path.heading_rad;
-    const PathCorner corner = DetectUpcomingCorner(
-      global_path.path, corner_curvature_threshold_per_m_, corner_min_heading_change_rad_);
-    state_.reference_lane.has_corner = corner.detected;
-    state_.reference_lane.distance_to_corner_m = corner.detected ? corner.distance_m : 0.0;
+    const DrivingModeSelection route_mode = SelectDrivingMode(
+      global_path.path, false, driving_mode_preview_distance_m_,
+      s_curve_min_heading_change_rad_, corner_min_heading_change_rad_);
+    state_.reference_lane.has_corner = route_mode.mode == DrivingMode::kCorner;
+    state_.reference_lane.distance_to_corner_m = 0.0;
     state_.reference_lane.drivable_grid = DrivableGrid{};
     state_.reference_lane.path = global_path.path;
     latest_route_segment_index_ = global_path.route_segment_index;
@@ -257,7 +277,7 @@ private:
   // 기준·후보·선택 경로와 실제 LD waypoint를 base_link 디버그 마커로 발행한다.
   void PublishPlanningDebug(
     const PlanningLane & reference, const PlanningResult & plan,
-    const ControlCommand * command)
+    const ControlCommand * command, DrivingMode driving_mode)
   {
     if (!planning_debug_publisher_) return;
     visualization_msgs::msg::MarkerArray message;
@@ -323,7 +343,40 @@ private:
       target.points.push_back(waypoint);
       message.markers.push_back(target);
     }
+    visualization_msgs::msg::Marker mode;
+    mode.header.frame_id = "base_link";
+    mode.header.stamp = clear.header.stamp;
+    mode.ns = "06_driving_mode";
+    mode.id = 0;
+    mode.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+    mode.action = visualization_msgs::msg::Marker::ADD;
+    mode.pose.orientation.w = 1.0;
+    mode.pose.position.x = 0.20;
+    mode.pose.position.z = 0.20;
+    mode.scale.z = 0.08;
+    mode.color.r = 1.0F;
+    mode.color.g = 1.0F;
+    mode.color.b = 1.0F;
+    mode.color.a = 1.0F;
+    mode.text = "MODE[" + std::to_string(static_cast<unsigned int>(driving_mode)) + "] " +
+      std::string(DrivingModeName(driving_mode));
+    message.markers.push_back(mode);
     planning_debug_publisher_->publish(message);
+  }
+
+  const ControlParameters & ControlParametersForMode(DrivingMode mode) const noexcept
+  {
+    switch (mode) {
+      case DrivingMode::kStraight:
+        return straight_control_parameters_;
+      case DrivingMode::kSCurve:
+        return s_curve_control_parameters_;
+      case DrivingMode::kCorner:
+        return corner_control_parameters_;
+      case DrivingMode::kObstacle:
+        return obstacle_control_parameters_;
+    }
+    return straight_control_parameters_;
   }
 
   // 한 타이머 주기에서 후보 경로 선택과 경로 추종을 메모리 내부 함수 호출로 연속 실행한다.
@@ -367,6 +420,10 @@ private:
     const bool local_planner_active = obstacle_on_preview_path ||
       (last_local_planner_activation_time_.nanoseconds() > 0 &&
       (now - last_local_planner_activation_time_).seconds() <= local_planner_hold_sec_);
+    const DrivingModeSelection driving_mode = SelectDrivingMode(
+      snapshot.reference_lane.path, local_planner_active,
+      driving_mode_preview_distance_m_, s_curve_min_heading_change_rad_,
+      corner_min_heading_change_rad_);
     PlanningResult plan;
     if (local_planner_active) {
       plan = PlanLocalPath(snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
@@ -376,19 +433,20 @@ private:
       plan.selected_lateral_offset_m = 0.0;
     }
     if (!plan.valid()) {
-      PublishPlanningDebug(snapshot.reference_lane, plan, nullptr);
+      PublishPlanningDebug(snapshot.reference_lane, plan, nullptr, driving_mode.mode);
       return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     }
     snapshot.selected_lane = plan.selected_lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
     const ControlParameters & active_control_parameters =
-      local_planner_active ? local_control_parameters_ : control_parameters_;
+      ControlParametersForMode(driving_mode.mode);
     const ControlCommand command = AdvancedStanleyControl(
       snapshot.selected_lane, snapshot.measured_speed_mps,
       previous_speed_command_mps_, previous_steering_angle_rad_, dt,
       active_control_parameters);
     PublishPlanningDebug(
-      snapshot.reference_lane, plan, command.valid() ? &command : nullptr);
+      snapshot.reference_lane, plan, command.valid() ? &command : nullptr,
+      driving_mode.mode);
     if (!command.valid()) {
       return PublishStop(std::string(ControlStatusMessage(command.status)));
     }
@@ -397,37 +455,37 @@ private:
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
-    const std::string tracking_state = local_planner_active ?
-      "tracking local planner" : "tracking global route";
+    const std::string tracking_state =
+      "tracking mode " + std::string(DrivingModeName(driving_mode.mode));
     if (last_reported_state_ != tracking_state) {
-      if (local_planner_active) {
-        RCLCPP_INFO(
-          get_logger(),
-          "LiDAR obstacle detected; local planner active: speed=%.3fm/s LD=%.3fm offset=%.3fm safe=%zu/%zu",
-          local_control_parameters_.cruise_speed_mps,
-          local_control_parameters_.lookahead_min_m,
-          plan.selected_lateral_offset_m, plan.collision_free_count, plan.candidate_count);
-      } else {
-        RCLCPP_INFO(
-          get_logger(),
-          "Tracking global route directly: segment=%zu route_error=%.3fm speed=%.3fm/s LD=%.3fm",
-          route_segment_index, route_distance_m, control_parameters_.cruise_speed_mps,
-          command.lookahead_distance_m);
-      }
+      RCLCPP_INFO(
+        get_logger(),
+        "Driving mode[%u]=%s: heading_change=%.1fdeg speed_setting=%.3fm/s speed_command=%.3fm/s LD=%.3fm segment=%zu route_error=%.3fm offset=%.3fm safe=%zu/%zu",
+        static_cast<unsigned int>(driving_mode.mode),
+        std::string(DrivingModeName(driving_mode.mode)).c_str(),
+        driving_mode.maximum_heading_change_rad * 180.0 / c_PI,
+        active_control_parameters.cruise_speed_mps,
+        command.linear_velocity_mps, command.lookahead_distance_m,
+        route_segment_index, route_distance_m,
+        plan.selected_lateral_offset_m, plan.collision_free_count, plan.candidate_count);
       last_reported_state_ = tracking_state;
     }
   }
 
   PlanningParameters planning_parameters_;
   ControlParameters control_parameters_;
-  ControlParameters local_control_parameters_;
+  ControlParameters straight_control_parameters_;
+  ControlParameters s_curve_control_parameters_;
+  ControlParameters corner_control_parameters_;
+  ControlParameters obstacle_control_parameters_;
   bool enable_motion_{false}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 pose_timeout_sec_{0.5};
   float64 local_planner_hold_sec_{0.50};
   float64 global_path_horizon_m_{4.0};
   float64 maximum_route_distance_m_{1.0};
-  float64 corner_curvature_threshold_per_m_{1.0};
-  float64 corner_min_heading_change_rad_{0.10};
+  float64 driving_mode_preview_distance_m_{2.0};
+  float64 s_curve_min_heading_change_rad_{10.0 * c_PI / 180.0};
+  float64 corner_min_heading_change_rad_{80.0 * c_PI / 180.0};
   std::string global_frame_id_{"map"};
   std::vector<Point2D> map_route_;
   bool publish_planning_debug_{true};
