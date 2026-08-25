@@ -1,4 +1,4 @@
-"""시맨틱 road 마스크에서 좌·우 외곽 경계를 뽑는다.
+"""시맨틱 road 마스크의 BEV 에서 좌·우 외곽 경계를 뽑는다.
 
 왜 필요한가
 -----------
@@ -11,31 +11,18 @@
 밀어 중심선 만들기, 좌우 짝 검사, 품질 평가, 메시지 채우기)는 ``bev.py`` 의 기존
 유도 코드를 **그대로 재사용**한다. 새 토픽도, 판제 변경도 없다.
 
-왜 BEV 가 아니라 **이미지**에서 뽑나
-------------------------------------
-처음에는 BEV 격자에서 뽑았다. 그런데 BEV 창이 좌우 ±0.5 m 뿐이라 **도로가 창을
-넘는 구간에서 경계를 아예 못 봤다.** 실차 bag 실측(60 프레임 964 행):
-
-    마스크 폭 중앙값 0.72 m      <- 규격 0.7 m 와 일치한다. 모델은 정확하다
-    왼쪽 끝 y 90% 지점 +1.06 m   <- 코너에서 도로가 옆으로 쓸려 나간다
-    양쪽 끝이 ±0.5 m 안에 든 행   63.8%
-
-즉 **모델이 아니라 창이 문제였다.** 창을 넓히면 remap 비용이 그만큼 늘어난다
-(±1.2 m 면 열이 2.4 배). 대신 마스크 행별 끝점을 **지면으로 직접 투영**하면 창 제약이
-사라지고 remap 도 필요 없다. 판제에 나가는 ``drivable_data`` 격자는 그대로 둔다 —
-계약이 바뀌지 않는다.
-
 강건성에서 가장 조심할 것
 -------------------------
-**이미지 좌우 끝에 닿은 행은 버린다.** 마스크가 화면 밖으로 이어지는 경우 그 끝은
-*도로의 끝*이 아니라 *시야의 끝*이다. 그걸 경계로 넘기면 판제가 있지도 않은 벽을
-피하려 든다.
+**BEV 창 가장자리를 경계로 착각하면 안 된다.** BEV 는 좌우 ±0.5 m 뿐이라 도로가 그보다
+넓게 보이는 구간에서는 마스크가 창 끝까지 차고, 그 끝은 *도로의 끝*이 아니라 *시야의
+끝*이다. 그걸 경계로 넘기면 판제가 있지도 않은 벽을 피하려 든다. 그래서 창에 닿은
+행은 그 쪽 경계를 **관측하지 못한 것으로 버린다.**
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional
 
 import numpy as np
 
@@ -49,85 +36,56 @@ class BoundarySamples:
     side: str
     points: List["bev.MetricPoint"]
     rows_seen: int
-    rows_clipped: int          # 이미지 좌우 끝에 닿아 버린 행 수
+    rows_clipped: int          # BEV 창에 닿아 버린 행 수
 
 
-def pixel_to_ground(u_px: float, v_px: float):
-    """이미지 픽셀의 지면 교점을 차량 좌표 ``(x 전방, y 좌측)`` 으로.
-
-    ``bev.ground_to_pixel`` 의 **정확한 역**이다. 같은 ``R_BASE_FROM_OPTICAL`` 과
-    ``CAMERA_POSITION`` 을 쓰므로 BEV 격자와 좌표계가 어긋나지 않는다
-    (왕복 테스트로 고정했다).
-
-    Returns:
-        ``(x, y)`` 또는 광선이 지면과 만나지 않으면(지평선 위) ``None``.
-    """
-    direction_optical = np.array(
-        [(u_px - bev.CX) / bev.FX, (v_px - bev.CY) / bev.FY, 1.0],
-        dtype=np.float64,
-    )
-    direction_base = bev.R_BASE_FROM_OPTICAL @ direction_optical
-    if direction_base[2] >= -1e-9:          # 아래로 향하지 않으면 지면과 안 만난다
-        return None
-    scale = -bev.CAMERA_POSITION[2] / direction_base[2]
-    if scale <= 0.0:
-        return None
-    point = bev.CAMERA_POSITION + scale * direction_base
-    return (float(point[0]), float(point[1]))
+def _row_to_x(row: int) -> float:
+    """BEV 행 -> 전방 거리 [m]. ``metric_to_bev_pixel`` 의 역이다."""
+    return bev.BEV_X_MAX - (row + 0.5) * bev.BEV_RESOLUTION
 
 
-def extract_boundary_samples(road_mask, *, min_run_px: int = 10,
-                             edge_margin_px: int = 1, row_step: int = 2,
-                             x_min_m: float = None, x_max_m: float = None):
-    """마스크 행마다 도로의 좌·우 끝을 지면 좌표로 뽑는다.
+def _col_to_y(col: int) -> float:
+    """BEV 열 -> 좌측 거리 [m]. 왼쪽이 +y 다."""
+    return bev.BEV_Y_MAX - (col + 0.5) * bev.BEV_RESOLUTION
+
+
+def extract_boundary_samples(drivable_bev, *, min_run_px: int = 8,
+                             edge_margin_px: int = 1):
+    """행마다 주행 가능 구간의 좌·우 끝을 뽑는다.
 
     Args:
-        road_mask: **이미지 좌표계**의 road 이진 마스크 (0 이 아닌 값이 도로).
+        drivable_bev: BEV 이진 마스크 (0 이 아닌 값이 주행 가능).
         min_run_px: 이보다 짧은 행은 잡음으로 본다.
-        edge_margin_px: 이 폭 안에서 화면 좌우에 닿으면 그 쪽은 관측 실패로 친다.
-        row_step: 행을 이 간격으로 훑는다. 경계는 매끈해서 촘촘히 볼 이유가 없다.
-        x_min_m / x_max_m: 이 전방 구간만 쓴다. 기본은 BEV 와 같은 범위라
-            경로와 격자가 같은 곳을 말하게 된다.
+        edge_margin_px: 이 폭 안에서 창에 닿으면 그 쪽은 관측 실패로 친다.
+
+    Returns:
+        ``{"left": BoundarySamples, "right": BoundarySamples}``.
     """
-    mask = np.asarray(road_mask)
+    mask = np.asarray(drivable_bev)
     if mask.ndim != 2:
-        raise ValueError(f"마스크는 2 차원이어야 한다: {mask.shape}")
-    if x_min_m is None:
-        x_min_m = bev.BEV_X_MIN
-    if x_max_m is None:
-        x_max_m = bev.BEV_X_MAX
+        raise ValueError(f"BEV 마스크는 2 차원이어야 한다: {mask.shape}")
     height, width = mask.shape
 
     left_points: List[bev.MetricPoint] = []
     right_points: List[bev.MetricPoint] = []
     left_clipped = right_clipped = rows = 0
 
-    # 아래(가까운 곳)부터 훑는다.
-    for row in range(height - 1, -1, -row_step):
+    for row in range(height):
         columns = np.flatnonzero(mask[row])
         if columns.size < min_run_px:
             continue
-        first, last = int(columns[0]), int(columns[-1])
-        # 화면 좌우 끝에 닿았는지는 **투영 전에** 판단한다 — 투영하면 그 정보가 사라진다.
-        first_clipped = first <= edge_margin_px
-        last_clipped = last >= width - 1 - edge_margin_px
-
-        ground_left = pixel_to_ground(float(first), float(row))
-        ground_right = pixel_to_ground(float(last), float(row))
-        if ground_left is None or ground_right is None:
-            continue
-        if not (x_min_m <= ground_left[0] <= x_max_m):
-            continue
         rows += 1
-        # 이미지 왼쪽이 차량 +y 다.
-        if first_clipped:
+        first, last = int(columns[0]), int(columns[-1])
+        x = _row_to_x(row)
+        # 열이 작을수록 +y(왼쪽)다. 따라서 첫 열이 **왼쪽** 경계다.
+        if first <= edge_margin_px:
             left_clipped += 1
         else:
-            left_points.append(bev.MetricPoint(ground_left[0], ground_left[1]))
-        if last_clipped:
+            left_points.append(bev.MetricPoint(x, _col_to_y(first)))
+        if last >= width - 1 - edge_margin_px:
             right_clipped += 1
         else:
-            right_points.append(bev.MetricPoint(ground_right[0], ground_right[1]))
+            right_points.append(bev.MetricPoint(x, _col_to_y(last)))
 
     return {
         "left": BoundarySamples("left", left_points, rows, left_clipped),
@@ -135,7 +93,7 @@ def extract_boundary_samples(road_mask, *, min_run_px: int = 10,
     }
 
 
-def build_lane_result(road_mask, *, min_points: int = 8,
+def build_lane_result(drivable_bev, *, min_points: int = 12,
                       min_span_m: float = 0.40, **extract_kwargs):
     """마스크에서 다섯 경로를 만든다. ``bev.build_white_lane_result`` 를 재사용한다.
 
@@ -155,7 +113,7 @@ def build_lane_result(road_mask, *, min_points: int = 8,
     Returns:
         ``(bev.WhiteLaneResult, 진단 dict)``.
     """
-    samples = extract_boundary_samples(road_mask, **extract_kwargs)
+    samples = extract_boundary_samples(drivable_bev, **extract_kwargs)
     boundaries = []
     detail = {}
     for side, sample in samples.items():

@@ -212,13 +212,10 @@ class RoadSemNode(Node):
             white_result = None
             boundary_detail = {}
             if self._publish_boundary_paths:
-                # **BEV 가 아니라 이미지 마스크**에서 뽑는다. BEV 창이 좌우 ±0.5 m
-                # 뿐이라 도로가 창을 넘는 구간에서 경계를 아예 못 봤다 — 실차 실측
-                # 964 행 중 36% 가 그랬다. 이미지에서 직접 지면으로 투영하면 창
-                # 제약이 없고 remap 도 필요 없다.
-                # 판제에 나가는 drivable_data 격자는 그대로 BEV 를 쓴다 — 계약 불변.
+                # 마스크가 gate 를 못 넘었으면(drivable_bev 가 비었으면) 경로도 내지
+                # 않는다. 못 믿는 마스크에서 뽑은 경계를 판제에 주면 안 된다.
                 white_result, boundary_detail = road_boundary.build_lane_result(
-                    road_mask
+                    drivable_bev
                 )
             planning_message = lane_cv.make_planning_lane_message(
                 lane_result, drivable_data, white_result
