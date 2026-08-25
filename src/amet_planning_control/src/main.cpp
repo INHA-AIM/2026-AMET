@@ -99,21 +99,38 @@ private:
   void OnLane(const amet_msgs::msg::PlanningLaneResult::SharedPtr message)
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    state_.reference_lane.valid = message->valid;
-    state_.reference_lane.frame_sequence = message->frame_sequence;
-    state_.reference_lane.confidence = message->confidence;
-    state_.reference_lane.heading_rad = message->heading_rad;
-    state_.reference_lane.has_corner = message->has_corner;
-    state_.reference_lane.distance_to_corner_m = message->distance_to_corner_m;
-    state_.reference_lane.drivable_grid.resolution_m = message->drivable_resolution_m;
-    state_.reference_lane.drivable_grid.x_min_m = message->drivable_x_min_m;
-    state_.reference_lane.drivable_grid.y_min_m = message->drivable_y_min_m;
-    state_.reference_lane.drivable_grid.width = message->drivable_width;
-    state_.reference_lane.drivable_grid.height = message->drivable_height;
-    state_.reference_lane.drivable_grid.data.assign(
+    auto & perceived = state_.perceived_lanes;
+    perceived.drivable_grid.resolution_m = message->drivable_resolution_m;
+    perceived.drivable_grid.x_min_m = message->drivable_x_min_m;
+    perceived.drivable_grid.y_min_m = message->drivable_y_min_m;
+    perceived.drivable_grid.width = message->drivable_width;
+    perceived.drivable_grid.height = message->drivable_height;
+    perceived.drivable_grid.data.assign(
       message->drivable_data.begin(), message->drivable_data.end());
-    state_.reference_lane.path.clear();
-    for (const auto & point : message->path) state_.reference_lane.path.push_back({point.x, point.y});
+
+    auto copy_path = [&](PlanningLane & target, bool valid, float64 heading, const auto & path) {
+        target = PlanningLane{};
+        target.valid = valid;
+        target.frame_sequence = message->frame_sequence;
+        target.heading_rad = heading;
+        target.path.reserve(path.size());
+        for (const auto & point : path) target.path.push_back({point.x, point.y});
+      };
+
+    copy_path(perceived.yellow, message->valid, message->heading_rad, message->path);
+    perceived.yellow.confidence = message->confidence;
+    perceived.yellow.has_corner = message->has_corner;
+    perceived.yellow.distance_to_corner_m = message->distance_to_corner_m;
+    copy_path(perceived.white_left, message->white_left_valid,
+      message->white_left_heading_rad, message->white_left_path);
+    copy_path(perceived.white_center, message->white_center_valid,
+      message->white_center_heading_rad, message->white_center_path);
+    copy_path(perceived.white_line1, message->white_line1_valid,
+      message->white_line1_heading_rad, message->white_line1_path);
+    copy_path(perceived.white_line2, message->white_line2_valid,
+      message->white_line2_heading_rad, message->white_line2_path);
+    copy_path(perceived.white_right, message->white_right_valid,
+      message->white_right_heading_rad, message->white_right_path);
     last_lane_time_ = steady_clock_.now(); has_lane_ = true;
   }
 
@@ -183,7 +200,7 @@ private:
         message.markers.push_back(marker);
       };
 
-    add_path(reference.path, "01_reference_yellow", 0, 1.0F, 0.85F, 0.0F, 0.018F, 0.02F);
+    add_path(reference.path, "01_reference_lane", 0, 1.0F, 0.85F, 0.0F, 0.018F, 0.02F);
     for (size_t index = 0; index < plan.candidates.size(); ++index) {
       const auto & candidate = plan.candidates[index];
       if (candidate.collision) {
@@ -215,7 +232,13 @@ private:
     if (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_) return PublishStop("obstacles missing or stale");
     if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
 
-    const PlanningResult plan = PlanLocalPath(snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
+    const ReferenceLaneSelection reference = SelectReferenceLane(
+      snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
+    if (!reference.valid()) return PublishStop("no usable perceived lane");
+    snapshot.reference_lane = SmoothReferenceLane(
+      reference.lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
+    const PlanningResult plan = PlanLocalPath(
+      snapshot.reference_lane, snapshot.obstacles, planning_parameters_);
     PublishPlanningDebug(snapshot.reference_lane, plan);
     if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     snapshot.selected_lane = plan.selected_lane;
@@ -228,7 +251,13 @@ private:
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
-    if (last_reported_state_ != "tracking") {RCLCPP_INFO(get_logger(), "Tracking selected path: offset=%.3fm safe=%zu/%zu", plan.selected_lateral_offset_m, plan.collision_free_count, plan.candidate_count); last_reported_state_ = "tracking";}
+    const std::string tracking_state = "tracking:" + std::string(LaneSourceName(reference.source));
+    if (last_reported_state_ != tracking_state) {
+      RCLCPP_INFO(get_logger(), "Tracking %s reference: offset=%.3fm safe=%zu/%zu",
+        std::string(LaneSourceName(reference.source)).c_str(), plan.selected_lateral_offset_m,
+        plan.collision_free_count, plan.candidate_count);
+      last_reported_state_ = tracking_state;
+    }
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;

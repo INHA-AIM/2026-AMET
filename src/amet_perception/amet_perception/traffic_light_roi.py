@@ -1,0 +1,186 @@
+"""Start-line traffic light detection: fixed ROI, colour, and lamp shape.
+
+Why this exists next to ``opencv/traffic_light.py``
+---------------------------------------------------
+That node is 원태's and stays as it is.  This is a second reading of the same
+signal so the two can be compared on the car before either is trusted.  Nothing
+here imports ROS, so ``replay_traffic_light.py`` can score it on recorded bags
+without a robot -- and that offline score is what these numbers came from.
+
+What the light actually is
+--------------------------
+A phone on a small stand at the track edge, showing a filled circle on a black
+screen.  Measured on the 2026-08-25 bags, in the frames where the car is
+stationary at the start line:
+
+    red    (409,118) 22x20  H=0   S=250 V=251     114024_practice2
+    red    (401,112) 21x20  H=1   S=248 V=250     114331_practice3
+    green  (416,119) 11x11  H=35  S=192 V=250     142716_practice4
+    green  (411,140) 20x19  H=46  S=224 V=249     114024_practice2 after it turned
+
+Three things follow, and all three are needed together:
+
+**Hue.**  The green lamp is H 33-46, not the 51-70 an earlier threshold assumed,
+so a narrow green window cannot see it at all.  But the window has to stop below
+the 형광 라바콘 at H 91-95, or a cone is a green light.
+
+**Saturation.**  Widening hue alone lets in two things that are the right colour
+and the wrong purity: the lime carpet outside the track (S 115-128) and the
+background light strips (S 125-138).  The lamps sit at S 192-250, so the floor
+belongs above 138, not below it.  Same story in red: the orange lane dashes are
+H 8-12 S 148-193 while the red lamp is H 0-3 S 246-250.
+
+**Shape.**  The lamp is a filled disc.  The carpet blob is 24x7 and the strips
+are 3x12; rejecting anything that is not roughly round removes them even when
+the colour passes.
+
+The ROI is the fourth guard and the cheapest one.  Across the start-line bags
+the lamp centre moved only 15 px, so a generous window around it costs nothing
+and excludes the carpet (below y=180) and the strips (left of x=340) outright.
+
+Read the frame at full 480x360 resolution; the ROI is in those coordinates.
+"""
+
+from __future__ import annotations
+
+from typing import NamedTuple
+
+import cv2
+import numpy as np
+
+#: x0, y0, x1, y1 in 480x360 pixels.  Centred on the measured start-line lamp
+#: cluster with ~50 px of horizontal and ~30 px of vertical margin, so the car
+#: being placed a little off still sees it.  Re-measure with
+#: ``replay_traffic_light.py --locate`` if the light or the start box moves.
+DEFAULT_ROI = (360, 85, 470, 165)
+
+#: Red wraps the hue circle, so it needs two windows.  The S floor is what
+#: separates the lamp (246-250) from the orange lane dashes (148-193).
+RED_RANGES = (
+    ((0, 190, 140), (9, 255, 255)),
+    ((168, 190, 140), (179, 255, 255)),
+)
+#: The upper hue bound is not slack -- it is what keeps 형광 라바콘 (H 91-95)
+#: from reading as a green light.
+GREEN_RANGES = (((26, 150, 185), (88, 255, 255)),)
+
+MIN_AREA_PX = 45
+MIN_ASPECT = 0.60
+MAX_ASPECT = 1.75
+#: Filled disc vs hollow or ragged blob.  Measured lamps fill 0.58-0.79 of their
+#: bounding box.
+MIN_FILL = 0.58
+
+
+class Lamp(NamedTuple):
+    """A lamp that passed colour and shape, in full-frame pixel coordinates."""
+
+    colour: str          # "red" or "green"
+    area: int
+    cx: int
+    cy: int
+    width: int
+    height: int
+
+
+def _ranges_mask(hsv: np.ndarray, ranges) -> np.ndarray:
+    mask = None
+    for low, high in ranges:
+        band = cv2.inRange(hsv, np.array(low, np.uint8), np.array(high, np.uint8))
+        mask = band if mask is None else cv2.bitwise_or(mask, band)
+    return mask
+
+
+def _largest_round_blob(mask: np.ndarray):
+    """Biggest connected component that looks like a lamp, or None.
+
+    Components are walked largest-first and the walk stops at the area floor, so
+    a frame full of small noise costs one pass and no per-blob work.
+    """
+
+    count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(mask, 8)
+    order = sorted(range(1, count), key=lambda k: -stats[k, cv2.CC_STAT_AREA])
+    for index in order:
+        area = int(stats[index, cv2.CC_STAT_AREA])
+        if area < MIN_AREA_PX:
+            break
+        width = int(stats[index, cv2.CC_STAT_WIDTH])
+        height = int(stats[index, cv2.CC_STAT_HEIGHT])
+        aspect = width / max(height, 1)
+        if not MIN_ASPECT <= aspect <= MAX_ASPECT:
+            continue
+        if area / max(width * height, 1) < MIN_FILL:
+            continue
+        return area, int(stats[index, cv2.CC_STAT_LEFT]), int(stats[index, cv2.CC_STAT_TOP]), \
+            width, height
+    return None
+
+
+def detect(frame: np.ndarray, roi=DEFAULT_ROI) -> Lamp | None:
+    """Find the start-line lamp in one BGR frame.
+
+    Red wins a tie: reporting red when both fire delays the start, reporting
+    green would launch the car against a red light for a ten second penalty.
+    """
+
+    x0, y0, x1, y1 = roi
+    height, width = frame.shape[:2]
+    x0, x1 = max(0, min(x0, width)), max(0, min(x1, width))
+    y0, y1 = max(0, min(y0, height)), max(0, min(y1, height))
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    hsv = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    for colour, ranges in (("red", RED_RANGES), ("green", GREEN_RANGES)):
+        found = _largest_round_blob(_ranges_mask(hsv, ranges))
+        if found is not None:
+            area, bx, by, bw, bh = found
+            return Lamp(colour, area, x0 + bx + bw // 2, y0 + by + bh // 2, bw, bh)
+    return None
+
+
+def annotate(frame: np.ndarray, lamp: Lamp | None, roi=DEFAULT_ROI,
+             caption: str = "") -> np.ndarray:
+    """Debug view: the ROI box, the detected lamp, and the current state."""
+
+    output = frame.copy()
+    x0, y0, x1, y1 = roi
+    cv2.rectangle(output, (x0, y0), (x1 - 1, y1 - 1), (255, 255, 0), 1)
+    colour = (255, 255, 255)
+    state = "NONE"
+    if lamp is not None:
+        state = lamp.colour.upper()
+        colour = (0, 0, 255) if lamp.colour == "red" else (0, 255, 0)
+        cv2.circle(output, (lamp.cx, lamp.cy), max(lamp.width, lamp.height), colour, 2)
+        state += f" {lamp.area}px {lamp.width}x{lamp.height} @({lamp.cx},{lamp.cy})"
+    text = f"{state}  {caption}".strip()
+    cv2.putText(output, text, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 2, cv2.LINE_AA)
+    return output
+
+
+def locate_candidates(frame: np.ndarray, max_area: int = 600) -> list[Lamp]:
+    """Every lamp-shaped blob in the WHOLE frame, for re-measuring the ROI.
+
+    ``detect`` answers "is the light green"; this answers "where is the light",
+    which is the question to ask on a new day at a new start box.
+    """
+
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    found: list[Lamp] = []
+    for colour, ranges in (("red", RED_RANGES), ("green", GREEN_RANGES)):
+        mask = _ranges_mask(hsv, ranges)
+        count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(mask, 8)
+        for index in range(1, count):
+            area = int(stats[index, cv2.CC_STAT_AREA])
+            width = int(stats[index, cv2.CC_STAT_WIDTH])
+            height = int(stats[index, cv2.CC_STAT_HEIGHT])
+            if not MIN_AREA_PX <= area <= max_area:
+                continue
+            if not MIN_ASPECT <= width / max(height, 1) <= MAX_ASPECT:
+                continue
+            if area / max(width * height, 1) < MIN_FILL:
+                continue
+            found.append(Lamp(colour, area,
+                              int(stats[index, cv2.CC_STAT_LEFT]) + width // 2,
+                              int(stats[index, cv2.CC_STAT_TOP]) + height // 2,
+                              width, height))
+    return sorted(found, key=lambda lamp: -lamp.area)

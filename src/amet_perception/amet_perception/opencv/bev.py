@@ -2715,12 +2715,19 @@ def detect_white_boundaries(
     return boundaries
 
 
-def build_primary_chain(points, start, second):
+def build_primary_chain(
+    points,
+    start_index,
+    second_index,
+    point_x,
+    point_y,
+    pairwise_distances
+):
     """Follow one straight, gap-limited centroid chain from a near point."""
 
-    dx = second.x - start.x
-    dy = second.y - start.y
-    gap = math.hypot(dx, dy)
+    dx = point_x[second_index] - point_x[start_index]
+    dy = point_y[second_index] - point_y[start_index]
+    gap = pairwise_distances[start_index, second_index]
 
     if (
         dx < PRIMARY_MIN_POINT_ADVANCE_M
@@ -2736,50 +2743,55 @@ def build_primary_chain(points, start, second):
     if heading_deg > PRIMARY_MAX_HEADING_DEG:
         return []
 
-    candidate = line_from_two_points(
-        start,
-        second
-    )
-    if not candidate.valid:
-        return []
-
     direction_x = dx / gap
     direction_y = dy / gap
-    ordered = []
+    start_x = point_x[start_index]
+    start_y = point_y[start_index]
+    ordered_indices = []
 
-    for point in points:
+    # 한 프레임의 중심점은 보통 10개 안팎이므로 후보마다 NumPy 임시
+    # 배열을 만드는 것보다, 위에서 한 번 만든 좌표/거리 배열을 읽는
+    # 짧은 반복이 더 빠르다.
+    for point_index in range(len(points)):
+        relative_x = point_x[point_index] - start_x
+        relative_y = point_y[point_index] - start_y
         along = (
-            (point.x - start.x) * direction_x
-            + (point.y - start.y) * direction_y
+            relative_x * direction_x
+            + relative_y * direction_y
         )
         if along < -RANSAC_DISTANCE_THRESHOLD:
             continue
-        if (
-            point_line_distance(point, candidate)
-            >= RANSAC_DISTANCE_THRESHOLD
-        ):
+        line_distance = abs(
+            relative_x * direction_y
+            - relative_y * direction_x
+        )
+        if line_distance >= RANSAC_DISTANCE_THRESHOLD:
             continue
-        ordered.append((along, point))
+        ordered_indices.append((along, point_index))
 
-    ordered.sort(key=lambda item: item[0])
-    chain = [start]
-    last = start
+    ordered_indices.sort(key=lambda item: item[0])
+
+    chain = [points[start_index]]
+    last_index = start_index
     last_along = 0.0
 
-    for along, point in ordered:
-        if point is start:
+    for along, point_index in ordered_indices:
+        if point_index == start_index:
             continue
         if along <= last_along + 1e-6:
             continue
 
-        point_gap = point_distance(last, point)
+        point_gap = pairwise_distances[
+            last_index,
+            point_index
+        ]
         if point_gap > PRIMARY_MAX_POINT_GAP_M:
             # 같은 무한 직선 위라도 중간 관측이 끊겼으면 도로 밖 물체로
             # 이어 붙이지 않는다.
             break
 
-        chain.append(point)
-        last = point
+        chain.append(points[point_index])
+        last_index = point_index
         last_along = along
 
     return chain
@@ -2791,39 +2803,61 @@ def select_continuous_primary_points(points):
     if len(points) < MIN_LINE_INLIERS:
         return []
 
-    nearest_x = min(point.x for point in points)
+    point_xy = np.asarray(
+        [(point.x, point.y) for point in points],
+        dtype=np.float64
+    )
+    point_x = point_xy[:, 0]
+    point_y = point_xy[:, 1]
+    coordinate_differences = (
+        point_xy[:, None, :]
+        - point_xy[None, :, :]
+    )
+    pairwise_distances = np.hypot(
+        coordinate_differences[:, :, 0],
+        coordinate_differences[:, :, 1]
+    )
+
+    nearest_x = float(np.min(point_x))
     start_x_max = min(
         PRIMARY_SEED_MAX_X_M,
         nearest_x + PRIMARY_START_X_WINDOW_M
     )
-    start_points = [
-        point
-        for point in points
-        if point.x <= start_x_max
-    ]
+    start_indices = np.flatnonzero(
+        point_x <= start_x_max
+    )
 
     # 차량 가까이에 실제 노란 점이 없으면 멀리 있는 차량이나 시설물만으로
     # 주행선을 새로 만들지 않는다.
-    if not start_points:
+    if not len(start_indices):
         return []
 
     best_chain = []
     best_score = None
 
-    for start in start_points:
-        for second in points:
-            if second is start:
+    for start_index_value in start_indices:
+        start_index = int(start_index_value)
+        for second_index in range(len(points)):
+            if second_index == start_index:
                 continue
 
             chain = build_primary_chain(
                 points,
-                start,
-                second
+                start_index,
+                second_index,
+                point_x,
+                point_y,
+                pairwise_distances
             )
             if len(chain) < MIN_LINE_INLIERS:
                 continue
 
-            span = point_set_span(chain)
+            # build_primary_chain()이 후보선 진행 방향으로 정렬했으므로
+            # 모든 점 쌍을 다시 비교하지 않고 양 끝점 거리만 사용한다.
+            span = point_distance(
+                chain[0],
+                chain[-1]
+            )
             if span < PRIMARY_MIN_SPAN_M:
                 continue
 
@@ -2832,7 +2866,7 @@ def select_continuous_primary_points(points):
             score = (
                 len(chain),
                 span,
-                -start.x
+                -points[start_index].x
             )
             if best_score is None or score > best_score:
                 best_score = score
@@ -3006,29 +3040,42 @@ def primary_line_endpoints(line, points):
 def corner_connects_to_primary_end(
     corner,
     line1,
-    line1_points
+    line1_points,
+    line1_start=None,
+    line1_end=None
 ):
     """Accept a corner only at or just beyond line1's observed far end."""
 
-    start, end = primary_line_endpoints(
-        line1,
-        line1_points
-    )
-    if start is None or end is None:
+    if line1_start is None or line1_end is None:
+        line1_start, line1_end = primary_line_endpoints(
+            line1,
+            line1_points
+        )
+    if line1_start is None or line1_end is None:
         return False
 
-    line1_length = point_distance(start, end)
+    line1_length = point_distance(
+        line1_start,
+        line1_end
+    )
     if line1_length < 1e-8:
         return False
 
-    if point_distance(corner, end) > MAX_CORNER_ENDPOINT_GAP_M:
+    if (
+        point_distance(corner, line1_end)
+        > MAX_CORNER_ENDPOINT_GAP_M
+    ):
         return False
 
-    direction_x = (end.x - start.x) / line1_length
-    direction_y = (end.y - start.y) / line1_length
+    direction_x = (
+        line1_end.x - line1_start.x
+    ) / line1_length
+    direction_y = (
+        line1_end.y - line1_start.y
+    ) / line1_length
     beyond_end = (
-        (corner.x - end.x) * direction_x
-        + (corner.y - end.y) * direction_y
+        (corner.x - line1_end.x) * direction_x
+        + (corner.y - line1_end.y) * direction_y
     )
 
     # 무한직선 교차점이 line1의 중간이나 차량 가까운 시작점에 생기면
@@ -3043,7 +3090,9 @@ def connected_corner_candidate(
     line1,
     line1_points,
     line2,
-    line2_points
+    line2_points,
+    line1_start=None,
+    line1_end=None
 ):
     """Accept line2 only when its measured segment connects to line1."""
 
@@ -3081,7 +3130,9 @@ def connected_corner_candidate(
     if not corner_connects_to_primary_end(
         corner,
         line1,
-        line1_points
+        line1_points,
+        line1_start,
+        line1_end
     ):
         return None
 
@@ -3182,6 +3233,13 @@ def fit_connected_second_line(
     if not line1.valid or not line1_points:
         return LineModel(), [], None
 
+    line1_start, line1_end = primary_line_endpoints(
+        line1,
+        line1_points
+    )
+    if line1_start is None or line1_end is None:
+        return LineModel(), [], None
+
     line1_end_x = max(
         point.x
         for point in line1_points
@@ -3243,7 +3301,9 @@ def fit_connected_second_line(
             if not corner_connects_to_primary_end(
                 corner,
                 line1,
-                line1_points
+                line1_points,
+                line1_start,
+                line1_end
             ):
                 continue
 
@@ -3303,7 +3363,9 @@ def fit_connected_second_line(
                     line1,
                     line1_points,
                     refined,
-                    refined_chain
+                    refined_chain,
+                    line1_start,
+                    line1_end
                 )
                 if accepted_corner is None:
                     continue
@@ -3311,10 +3373,6 @@ def fit_connected_second_line(
                 line2_gap = nearest_point_distance(
                     accepted_corner,
                     refined_chain
-                )
-                _line1_start, line1_end = primary_line_endpoints(
-                    line1,
-                    line1_points
                 )
                 accepted_line1_gap = point_distance(
                     accepted_corner,

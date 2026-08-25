@@ -183,6 +183,27 @@ std::string_view PlanningStatusMessage(PlanningStatus status) noexcept
   return "unknown planning status";
 }
 
+std::string_view LaneSourceName(LaneSource source) noexcept
+{
+  switch (source) {
+    case LaneSource::kNone:
+      return "none";
+    case LaneSource::kYellow:
+      return "yellow";
+    case LaneSource::kWhiteCenter:
+      return "white_center";
+    case LaneSource::kWhiteLine1:
+      return "white_line1";
+    case LaneSource::kWhiteLine2:
+      return "white_line2";
+    case LaneSource::kWhiteLeft:
+      return "white_left";
+    case LaneSource::kWhiteRight:
+      return "white_right";
+  }
+  return "unknown";
+}
+
 std::string_view ControlStatusMessage(ControlStatus status) noexcept
 {
   switch (status) {
