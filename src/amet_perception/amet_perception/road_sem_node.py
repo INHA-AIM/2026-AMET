@@ -17,6 +17,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 
 from amet_perception import cpu_budget
+from amet_perception import road_boundary
 from amet_perception.opencv import bev as lane_cv
 from amet_perception.road_sem_core import (
     keep_vehicle_connected,
@@ -76,6 +77,31 @@ class RoadSemNode(Node):
             self.get_logger().warning("OMP_WAIT_POLICY is not passive")
 
         # Path and drivable grid must share one exact vehicle-frame projection.
+        # 내참·자세를 **BEV 맵을 만들기 전에** 주입한다. bev.py 기본값은 Gazebo
+        # 유도라 실차에서 fx 가 30% 작고 피치가 2 deg 크다 — 곧은 경계가 V 자로
+        # 벌어지고 도로 폭이 0.562 m 로 나온다(실제 0.70). 값이 없으면 건드리지
+        # 않으므로 HSV 경로를 포함한 기존 동작은 그대로다.
+        fx = float(parameter("camera_fx", 0.0).value)
+        if fx > 0.0:
+            self.get_logger().info("intrinsics %s" % (lane_cv.apply_camera_intrinsics(
+                fx,
+                float(parameter("camera_fy", fx).value),
+                float(parameter("camera_cx", lane_cv.CX).value),
+                float(parameter("camera_cy", lane_cv.CY).value)),))
+        pitch = float(parameter("camera_pitch_down_deg", 0.0).value)
+        height = float(parameter("camera_height_m", 0.0).value)
+        if pitch > 0.0 or height > 0.0:
+            self.get_logger().info("pose %s" % (lane_cv.apply_camera_pose(
+                pitch if pitch > 0.0 else None,
+                height if height > 0.0 else None),))
+
+        # 시맨틱 마스크에서 다섯 경로를 만들어 **그림자 토픽에만** 실어 보낸다.
+        # HSV 를 만드는 bev_node 의 /amet/perception/planning_lane 은 건드리지 않는다 —
+        # 두 소스를 같은 계약으로 나란히 두고 비교하는 것이 목적이다.
+        self._publish_boundary_paths = bool(
+            parameter("publish_boundary_paths", True).value
+        )
+
         # Reuse the established map instead of maintaining a second calibration.
         self._map_x, self._map_y = lane_cv.build_metric_bev_map()
         self._centerline = lane_cv.YellowCenterlineDetector()
@@ -202,7 +228,16 @@ class RoadSemNode(Node):
 
         if self._publisher is not None:
             drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
-            planning_message = lane_cv.make_planning_lane_message(lane_result, drivable_data)
+            white_result = None
+            boundary_detail = {}
+            if self._publish_boundary_paths:
+                # **BEV 가 아니라 이미지 마스크**에서 뽑는다. BEV 창이 좌우 ±0.5 m
+                # 뿐이라 도로가 창을 넘는 구간에서 경계를 못 본다 — 실차 964 행 중
+                # 36% 가 그랬다. 이미지에서 직접 지면으로 투영하면 창 제약이 없다.
+                white_result, boundary_detail = road_boundary.build_lane_result(road_mask)
+            planning_message = lane_cv.make_planning_lane_message(
+                lane_result, drivable_data, white_result
+            )
             self._publisher.publish(planning_message)
         finished = time.perf_counter()
         if self._last_publish_time is not None:
@@ -222,6 +257,14 @@ class RoadSemNode(Node):
             "semantic_gate": reason,
             "lane_valid": bool(lane_result.valid),
             "lane_confidence": round(float(lane_result.confidence), 3),
+            "boundary": {
+                "left": bool(planning_message.white_left_valid),
+                "right": bool(planning_message.white_right_valid),
+                "center": bool(planning_message.white_center_valid),
+                "line1": bool(planning_message.white_line1_valid),
+                "line2": bool(planning_message.white_line2_valid),
+                **boundary_detail,
+            },
             **detail,
         }
         self._diagnostics.publish(String(data=json.dumps(diagnostic)))

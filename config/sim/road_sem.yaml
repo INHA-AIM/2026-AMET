@@ -13,3 +13,10 @@ amet_road_sem:
     publish_debug_image: true
     latency_log_period_sec: 5.0
     ncnn_threads: 2
+    camera_fx: 201.39
+    camera_fy: 201.39
+    camera_cx: 240.0
+    camera_cy: 180.0
+    camera_pitch_down_deg: 17.0
+    camera_height_m: 0.1382
+    publish_boundary_paths: true
