@@ -58,6 +58,8 @@ amet_planning_control:
     obstacle_timeout_sec: 0.3
     odom_timeout_sec: 0.3
     enable_motion: true
+    require_green_start: true
+    start_signal_topic: /traffic_light/green_flag
 
     # Local planning
     candidate_path_count: 11

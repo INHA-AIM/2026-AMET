@@ -96,6 +96,18 @@ struct PlanningParameters
   float64 obstacle_collision_weight{100.0};
 };
 
+// ==================== 출발 신호 게이트 ====================
+class StartGate
+{
+public:
+  explicit StartGate(bool require_green = true) noexcept : released_(!require_green) {}
+  void Update(bool green) noexcept {released_ = released_ || green;}
+  [[nodiscard]] bool released() const noexcept {return released_;}
+
+private:
+  bool released_{false};
+};
+
 // ==================== 제어 구조체 ====================
 struct ControlParameters
 {
