@@ -23,6 +23,17 @@ def generate_launch_description():
             default_value="/amet/perception/planning_lane_sem",
             description="Keep shadow topic until all activation gates pass",
         ),
+        DeclareLaunchArgument(
+            "corridor_topic",
+            default_value="/amet/perception/road_corridor",
+            description="Compact shadow corridor; never aliases the active legacy topic",
+        ),
+        DeclareLaunchArgument(
+            "boundary_source",
+            default_value="white",
+            choices=["white", "semantic"],
+            description="A/B source for the five legacy white_* path fields",
+        ),
         Node(
             package="amet_perception",
             executable="road_sem_node",
@@ -33,6 +44,8 @@ def generate_launch_description():
                 {
                     "model_path": LaunchConfiguration("model_path"),
                     "output_topic": LaunchConfiguration("output_topic"),
+                    "boundary_source": LaunchConfiguration("boundary_source"),
+                    "corridor_topic": LaunchConfiguration("corridor_topic"),
                 },
             ],
         ),
