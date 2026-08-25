@@ -28,3 +28,10 @@ amet_road_sem:
     publish_debug_image: true
     latency_log_period_sec: 5.0
     ncnn_threads: 1
+    camera_fx: 201.39
+    camera_fy: 201.39
+    camera_cx: 240.0
+    camera_cy: 180.0
+    # 시뮬은 영상 정합용 경험각 17 deg 를 그대로 쓴다 (bev.py 기본값과 같다).
+    camera_pitch_down_deg: 17.0
+    camera_height_m: 0.1382

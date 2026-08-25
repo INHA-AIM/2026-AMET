@@ -116,6 +116,32 @@ class RoadSemNode(Node):
             self.get_logger().warning("OMP_WAIT_POLICY is not passive")
 
         # Path and drivable grid must share one exact vehicle-frame projection.
+        # 내참을 **BEV 맵을 만들기 전에** 주입한다. bev.py 의 기본값은 Gazebo 에서
+        # 유도한 시뮬 값이라 실차에서 fx 가 30% 틀린다 — 곧은 경계가 V 자로 벌어진다.
+        # 설정에 값이 없으면 건드리지 않으므로 기존 동작이 유지된다.
+        fx = float(parameter("camera_fx", 0.0).value)
+        if fx > 0.0:
+            applied = lane_cv.apply_camera_intrinsics(
+                fx,
+                float(parameter("camera_fy", fx).value),
+                float(parameter("camera_cx", lane_cv.CX).value),
+                float(parameter("camera_cy", lane_cv.CY).value),
+            )
+            self.get_logger().info(f"camera intrinsics fx,fy,cx,cy = {applied}")
+        else:
+            self.get_logger().warning(
+                "camera_fx 가 없어 **시뮬 내참**을 쓴다. 실차에서는 지면 투영이 "
+                "어긋난다 — config/<profile>/road_sem.yaml 에 실측값을 넣는다.")
+
+        pitch = float(parameter("camera_pitch_down_deg", 0.0).value)
+        height = float(parameter("camera_height_m", 0.0).value)
+        if pitch > 0.0 or height > 0.0:
+            pose = lane_cv.apply_camera_pose(
+                pitch if pitch > 0.0 else None,
+                height if height > 0.0 else None,
+            )
+            self.get_logger().info(f"camera pose pitch,height = {pose}")
+
         # Reuse the established map instead of maintaining a second calibration.
         self._map_x, self._map_y = lane_cv.build_metric_bev_map(self._camera_model)
         self._white_map_y = (

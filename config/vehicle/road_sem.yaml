@@ -45,3 +45,15 @@ amet_road_sem:
     # threads=3~4: 120~160ms, max_gap 최대 472ms) — s2-runbook §6.6에서 예측한
     # 그대로다. docs/vehicle-road-v3-test.md §4 참고.
     ncnn_threads: 1
+    # 실차 카메라 내참 (config/vehicle/detector.yaml 실측값과 같아야 한다).
+    # bev.py 기본값은 Gazebo 유도라 fx 가 30% 작다 — 그대로 두면 곧은 경계가
+    # BEV 에서 V 자로 벌어지고, 그 경로가 판제 기준경로로 들어간다.
+    camera_fx: 261.559
+    camera_fy: 261.559
+    camera_cx: 231.820
+    camera_cy: 169.603
+    # 실차에서 도로 폭 0.70 m 로 역산한 값. 17 deg 는 시뮬 영상 정합용 경험값이라
+    # 실차에서는 폭이 0.562 m 로 나온다(20% 좁다). 15 deg 에서 폭 0.690 m 이고
+    # 거리에 따른 폭 변화가 거의 0 이다 — 경계가 평행하다는 뜻이다.
+    camera_pitch_down_deg: 15.0
+    camera_height_m: 0.1382
