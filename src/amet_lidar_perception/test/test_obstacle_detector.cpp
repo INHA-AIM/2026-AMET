@@ -7,7 +7,6 @@ namespace
 {
 using amet_lidar_perception::DetectObstacles;
 using amet_lidar_perception::FilterObstacleCandidates;
-using amet_lidar_perception::FilterByCameraConfirmation;
 using amet_lidar_perception::Point2D;
 
 TEST(ObstacleDetector, FiltersByPointCountAndWidth)
@@ -61,31 +60,4 @@ TEST(ObstacleDetector, IsStatelessForRepeatedInput)
   EXPECT_DOUBLE_EQ(first.front().radius, second.front().radius);
 }
 
-TEST(ObstacleDetector, CameraConfirmationKeepsLidarGeometry)
-{
-  const std::vector<amet_lidar_perception::DetectedObstacle> lidar{
-    {1.0, 0.1, 0.17}, {2.0, -0.5, 0.17}};
-  const std::vector<amet_lidar_perception::DetectedObstacle> camera{
-    {1.15, 0.12, 0.30}};
-  const auto confirmed = FilterByCameraConfirmation(lidar, camera, 0.25);
-  ASSERT_EQ(confirmed.size(), 1U);
-  EXPECT_DOUBLE_EQ(confirmed.front().x, 1.0);
-  EXPECT_DOUBLE_EQ(confirmed.front().y, 0.1);
-  EXPECT_DOUBLE_EQ(confirmed.front().radius, 0.17);
-}
-
-TEST(ObstacleDetector, CameraConfirmationIsOneToOne)
-{
-  const std::vector<amet_lidar_perception::DetectedObstacle> lidar{
-    {1.0, 0.0, 0.17}, {1.1, 0.0, 0.17}};
-  const std::vector<amet_lidar_perception::DetectedObstacle> camera{{1.05, 0.0, 0.17}};
-  EXPECT_EQ(FilterByCameraConfirmation(lidar, camera, 0.2).size(), 1U);
-}
-
-TEST(ObstacleDetector, CameraConfirmationRejectsOutsideDistance)
-{
-  const std::vector<amet_lidar_perception::DetectedObstacle> lidar{{1.0, 0.0, 0.17}};
-  const std::vector<amet_lidar_perception::DetectedObstacle> camera{{1.31, 0.0, 0.17}};
-  EXPECT_TRUE(FilterByCameraConfirmation(lidar, camera, 0.3).empty());
-}
 }  // namespace

@@ -20,13 +20,6 @@ std::vector<DetectedObstacle> DetectObstacles(
   double diameter_min, double diameter_max, std::size_t min_cluster_points,
   std::size_t max_cluster_points);
 
-// Keep LiDAR geometry (position/radius) only when a camera cone is close enough.
-// Matching is one-to-one so one camera detection cannot confirm multiple clusters.
-std::vector<DetectedObstacle> FilterByCameraConfirmation(
-  const std::vector<DetectedObstacle> & lidar_obstacles,
-  const std::vector<DetectedObstacle> & camera_obstacles,
-  double match_distance);
-
 struct HeldObstacle
 {
   double x{0.0};

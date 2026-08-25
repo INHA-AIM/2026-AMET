@@ -54,12 +54,6 @@ public:
     lidar_yaw_offset_ = declare_parameter<double>("lidar_yaw_offset", 0.0);
     hold_match_distance_ = declare_parameter<double>("hold_match_distance", 0.30);
     hold_frames_ = declare_parameter<int>("hold_frames", 1);
-    require_camera_confirmation_ = declare_parameter<bool>(
-      "require_camera_confirmation", false);
-    const auto camera_obstacle_topic = declare_parameter<std::string>(
-      "camera_obstacle_topic", "/amet_detector/camera_obstacles");
-    camera_match_distance_ = declare_parameter<double>("camera_match_distance", 0.50);
-    camera_max_age_sec_ = declare_parameter<double>("camera_max_age_sec", 0.25);
 
     ValidateParameters();
     publisher_ = create_publisher<amet_msgs::msg::ObstacleArray>(
@@ -70,20 +64,12 @@ public:
     subscription_ = create_subscription<sensor_msgs::msg::LaserScan>(
       scan_topic, rclcpp::SensorDataQoS(),
       std::bind(&LidarObstacleNode::OnScan, this, std::placeholders::_1));
-    if (require_camera_confirmation_) {
-      camera_subscription_ = create_subscription<amet_msgs::msg::ObstacleArray>(
-        camera_obstacle_topic, rclcpp::QoS(rclcpp::KeepLast(5)).reliable(),
-        [this](const amet_msgs::msg::ObstacleArray::ConstSharedPtr message) {
-          latest_camera_obstacles_ = message;
-        });
-    }
 
     RCLCPP_INFO(
       get_logger(), "lidar obstacle detector ready: scan=%s output=%s debug=%s "
-      "(hold_frames=%d, camera_confirmation=%s, no id, no re-identification)",
+      "(hold_frames=%d, lidar-only, no id, no re-identification)",
       scan_topic.c_str(), output_topic.c_str(),
-      publish_debug_markers_ ? debug_topic.c_str() : "disabled", hold_frames_,
-      require_camera_confirmation_ ? "enabled" : "disabled");
+      publish_debug_markers_ ? debug_topic.c_str() : "disabled", hold_frames_);
   }
 
 private:
@@ -104,9 +90,7 @@ private:
       obstacle_diameter_max_ < obstacle_diameter_min_ || min_cluster_points_ < 1 ||
       max_cluster_points_ < min_cluster_points_ ||
       physical_obstacle_radius_ <= 0.0 || safety_radius_ < physical_obstacle_radius_ ||
-      debug_marker_lifetime_sec_ <= 0.0 || hold_match_distance_ <= 0.0 || hold_frames_ < 0 ||
-      !std::isfinite(camera_match_distance_) || camera_match_distance_ <= 0.0 ||
-      !std::isfinite(camera_max_age_sec_) || camera_max_age_sec_ <= 0.0)
+      debug_marker_lifetime_sec_ <= 0.0 || hold_match_distance_ <= 0.0 || hold_frames_ < 0)
     {
       throw std::invalid_argument("invalid lidar obstacle detector parameters");
     }
@@ -153,33 +137,6 @@ private:
       obstacle_diameter_min_, obstacle_diameter_max_,
       static_cast<std::size_t>(min_cluster_points_),
       static_cast<std::size_t>(max_cluster_points_));
-
-    if (require_camera_confirmation_) {
-      bool camera_is_fresh = false;
-      std::vector<DetectedObstacle> camera_obstacles;
-      if (latest_camera_obstacles_) {
-        const rclcpp::Time lidar_stamp(scan->header.stamp);
-        const rclcpp::Time camera_stamp(latest_camera_obstacles_->header.stamp);
-        const double age_sec = std::abs((lidar_stamp - camera_stamp).seconds());
-        camera_is_fresh = age_sec <= camera_max_age_sec_ &&
-          latest_camera_obstacles_->header.frame_id == "base_link";
-        if (camera_is_fresh) {
-          camera_obstacles.reserve(latest_camera_obstacles_->obstacles.size());
-          for (const auto & item : latest_camera_obstacles_->obstacles) {
-            camera_obstacles.push_back(DetectedObstacle{item.x, item.y, item.radius});
-          }
-          obstacles = FilterByCameraConfirmation(
-            obstacles, camera_obstacles, camera_match_distance_);
-        }
-      }
-      if (!camera_is_fresh) {
-        obstacles.clear();
-        recent_obstacles_.clear();
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 5000,
-          "camera confirmation unavailable or stale; publishing no obstacles");
-      }
-    }
 
     recent_obstacles_ = UpdateHold(recent_obstacles_, obstacles, hold_match_distance_, hold_frames_);
     const auto held_obstacles = HoldResultToTuples(recent_obstacles_);
@@ -362,15 +319,10 @@ private:
   double lidar_yaw_offset_{0.0};
   double hold_match_distance_{0.30};
   int hold_frames_{1};
-  bool require_camera_confirmation_{false};
-  double camera_match_distance_{0.50};
-  double camera_max_age_sec_{0.25};
   bool publish_debug_markers_{true};
   double debug_marker_lifetime_sec_{0.25};
   std::vector<HeldObstacle> recent_obstacles_;
-  amet_msgs::msg::ObstacleArray::ConstSharedPtr latest_camera_obstacles_;
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr subscription_;
-  rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr camera_subscription_;
   rclcpp::Publisher<amet_msgs::msg::ObstacleArray>::SharedPtr publisher_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr debug_publisher_;
 };

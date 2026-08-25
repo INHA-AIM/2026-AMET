@@ -44,37 +44,6 @@ std::vector<DetectedObstacle> DetectObstacles(
   return obstacles;
 }
 
-std::vector<DetectedObstacle> FilterByCameraConfirmation(
-  const std::vector<DetectedObstacle> & lidar_obstacles,
-  const std::vector<DetectedObstacle> & camera_obstacles,
-  double match_distance)
-{
-  std::vector<bool> camera_used(camera_obstacles.size(), false);
-  std::vector<DetectedObstacle> confirmed;
-  confirmed.reserve(std::min(lidar_obstacles.size(), camera_obstacles.size()));
-
-  for (const auto & lidar : lidar_obstacles) {
-    std::size_t best_index = camera_obstacles.size();
-    double best_distance = match_distance;
-    for (std::size_t i = 0; i < camera_obstacles.size(); ++i) {
-      if (camera_used[i]) {
-        continue;
-      }
-      const double distance = std::hypot(
-        lidar.x - camera_obstacles[i].x, lidar.y - camera_obstacles[i].y);
-      if (distance <= best_distance) {
-        best_distance = distance;
-        best_index = i;
-      }
-    }
-    if (best_index < camera_obstacles.size()) {
-      camera_used[best_index] = true;
-      confirmed.push_back(lidar);
-    }
-  }
-  return confirmed;
-}
-
 std::vector<HeldObstacle> UpdateHold(
   const std::vector<HeldObstacle> & recent_obstacles,
   const std::vector<DetectedObstacle> & current_detections,
