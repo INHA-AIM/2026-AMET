@@ -4326,8 +4326,6 @@ def main():
         )
 
     detector = YellowCenterlineDetector()
-    drivable_mask_persistence = MaskPersistence(2)
-    white_mask_persistence = MaskPersistence(2)
     deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
     last_sequence = 0
     processed_frames = 0

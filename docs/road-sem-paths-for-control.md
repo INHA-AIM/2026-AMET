@@ -1,6 +1,26 @@
 # 제어팀용 — road Sem 이 내는 경로 토픽 (2026-08-25)
 
-## 띄우는 법
+## 주행 스택에서 쓰는 법 — `road_source`
+
+`planning_lane` 을 낼 소스를 하나 고른다.
+
+```bash
+ros2 launch amet_bringup amet.launch.py profile:=sim road_source:=sem   # 학습 마스크
+ros2 launch amet_bringup amet.launch.py profile:=sim road_source:=cv    # 기존 HSV (기본)
+```
+
+`sem` 이면 `road_sem_node` 가 **`/amet/perception/planning_lane` 에 직접** 낸다.
+판제는 그대로 그 토픽을 구독하므로 **제어기 쪽 변경이 없다.**
+
+> **둘을 같이 띄우면 안 된다.** 같은 토픽에 발행자가 둘이 붙으면 판제가 두 소스의
+> 메시지를 번갈아 받아 어느 쪽보다도 나빠진다. 그래서 launch 가 **정확히 하나만**
+> 띄운다 (확인: `ros2 topic info /amet/perception/planning_lane` 의 Publisher count 가 1).
+
+`bev_node` 는 `planning_lane` 말고 **`/camera/tilt` 도 발행한다.** `sem` 으로 바꾸면
+그게 사라지므로 launch 가 `camera_pose_hold` 를 대신 띄운다 — 카메라 각도가 안 잡히면
+지면 투영과 BEV 가 통째로 어긋난다.
+
+## 단독으로 띄우는 법
 
 ```bash
 ros2 launch amet_bringup road_sem.launch.py profile:=sim
