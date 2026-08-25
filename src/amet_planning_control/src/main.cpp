@@ -76,6 +76,8 @@ public:
     const float64 corner_candidate_min_angle_deg = declare_parameter<float64>(
       "local_planner.corner_candidate_min_angle_deg", 60.0);
     corner_candidate_min_heading_change_rad_ = corner_candidate_min_angle_deg * c_PI / 180.0;
+    corner_preview_hold_sec_ = declare_parameter<float64>(
+      "local_planner.corner_preview_hold_sec", 0.70);
     const int preview_cost_spread_candidates = declare_parameter<int>(
       "local_planner.preview_cost_spread_candidates", 2);
     if (preview_cost_spread_candidates < 0) {
@@ -128,7 +130,8 @@ public:
 
     if (!IsFinite(rate) || rate <= 0.0 || obstacle_timeout_sec_ <= 0.0 ||
       odom_timeout_sec_ <= 0.0 ||
-      pose_timeout_sec_ <= 0.0 || !IsFinite(local_planner_hold_sec_) || local_planner_hold_sec_ < 0.0)
+      pose_timeout_sec_ <= 0.0 || !IsFinite(local_planner_hold_sec_) || local_planner_hold_sec_ < 0.0 ||
+      !IsFinite(corner_preview_hold_sec_) || corner_preview_hold_sec_ < 0.0)
     {
       throw std::invalid_argument("invalid rate or timeout");
     }
@@ -450,8 +453,14 @@ private:
       snapshot.reference_lane.path, false,
       driving_mode_preview_distance_m_, s_curve_min_heading_change_rad_,
       corner_min_heading_change_rad_);
-    const bool extended_corner_preview =
+    const bool corner_preview_detected =
       geometric_mode.maximum_heading_change_rad >= corner_candidate_min_heading_change_rad_;
+    if (corner_preview_detected) {
+      last_corner_preview_activation_time_ = now;
+    }
+    const bool extended_corner_preview = corner_preview_detected ||
+      (last_corner_preview_activation_time_.nanoseconds() > 0 &&
+      (now - last_corner_preview_activation_time_).seconds() <= corner_preview_hold_sec_);
     PlanningResult long_preview_plan;
     std::vector<float64> preview_collision_costs;
     bool obstacle_on_long_candidate = false;
@@ -544,6 +553,7 @@ private:
   bool enable_motion_{false}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 pose_timeout_sec_{0.5};
   float64 local_planner_hold_sec_{0.50};
+  float64 corner_preview_hold_sec_{0.70};
   float64 global_path_horizon_m_{4.0};
   float64 maximum_route_distance_m_{1.0};
   float64 driving_mode_preview_distance_m_{2.0};
@@ -556,6 +566,7 @@ private:
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
   rclcpp::Time last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_pose_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_local_planner_activation_time_{0, 0, RCL_STEADY_TIME};
+  rclcpp::Time last_corner_preview_activation_time_{0, 0, RCL_STEADY_TIME};
   bool has_obstacles_{false}, has_odometry_{false}, has_pose_{false};
   bool global_path_valid_{false};
   std::size_t latest_route_segment_index_{0U};
