@@ -118,7 +118,13 @@ def topdown(message, height: int) -> np.ndarray:
         image = cv2.resize(image, (int(width * resolution * scale),
                                    int(grid_height * resolution * scale)),
                            interpolation=cv2.INTER_NEAREST)
-        image = cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        # Rows are y_index and columns are x_index, with index 0 at y_min and
+        # x_min.  Rotating counter-clockwise puts far x at the top but leaves
+        # column 0 at y_min, which is the RIGHT side; the flip is what makes +y
+        # come out on the left like the paths drawn through to_px().  Without it
+        # the grid is mirrored against the very lines it is meant to line up
+        # with -- which is exactly how this bug was spotted.
+        image = cv2.flip(cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE), 1)
         top_left = to_px(x_max, y_max)
         rows = slice(top_left[1], top_left[1] + image.shape[0])
         columns = slice(top_left[0], top_left[0] + image.shape[1])
