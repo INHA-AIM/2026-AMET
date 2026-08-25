@@ -98,6 +98,17 @@ _amet_run() (
   set -u
 
   export ROS_DOMAIN_ID="${ros_domain_id}"
+  # Native vehicle images keep ML wheels in this system-site-packages venv.
+  # ROS console scripts are generated with /usr/bin/python3, so expose the
+  # venv's packages explicitly instead of relying on PATH/shebang selection.
+  if [[ -d /opt/amet-ml/lib/python3.12/site-packages ]]; then
+    export PYTHONPATH="/opt/amet-ml/lib/python3.12/site-packages:${PYTHONPATH:-}"
+  fi
+  if ! python3 -c 'import ncnn, ultralytics' >/dev/null 2>&1; then
+    echo "Missing semantic runtime: ultralytics and ncnn are required." >&2
+    echo "Use the ML image or install docker/requirements-ml.txt." >&2
+    return 1
+  fi
 
   if [[ "${profile}" == "sim" ]]; then
     if ! ros2 pkg prefix physicar_bringup >/dev/null 2>&1 \
