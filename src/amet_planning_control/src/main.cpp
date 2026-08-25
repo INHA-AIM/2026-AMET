@@ -78,6 +78,14 @@ public:
     corner_candidate_min_heading_change_rad_ = corner_candidate_min_angle_deg * c_PI / 180.0;
     corner_preview_hold_sec_ = declare_parameter<float64>(
       "local_planner.corner_preview_hold_sec", 0.70);
+    center_obstacle_lateral_threshold_m_ = declare_parameter<float64>(
+      "local_planner.center_obstacle_lateral_threshold_m", 0.13);
+    center_obstacle_confirmation_frames_ = declare_parameter<int>(
+      "local_planner.center_obstacle_confirmation_frames", 2);
+    avoidance_side_hold_sec_ = declare_parameter<float64>(
+      "local_planner.avoidance_side_hold_sec", 1.50);
+    avoidance_side_switch_penalty_ = declare_parameter<float64>(
+      "local_planner.avoidance_side_switch_penalty", 200.0);
     const int preview_cost_spread_candidates = declare_parameter<int>(
       "local_planner.preview_cost_spread_candidates", 2);
     if (preview_cost_spread_candidates < 0) {
@@ -131,7 +139,11 @@ public:
     if (!IsFinite(rate) || rate <= 0.0 || obstacle_timeout_sec_ <= 0.0 ||
       odom_timeout_sec_ <= 0.0 ||
       pose_timeout_sec_ <= 0.0 || !IsFinite(local_planner_hold_sec_) || local_planner_hold_sec_ < 0.0 ||
-      !IsFinite(corner_preview_hold_sec_) || corner_preview_hold_sec_ < 0.0)
+      !IsFinite(corner_preview_hold_sec_) || corner_preview_hold_sec_ < 0.0 ||
+      !IsFinite(center_obstacle_lateral_threshold_m_) || center_obstacle_lateral_threshold_m_ < 0.0 ||
+      center_obstacle_confirmation_frames_ < 1 ||
+      !IsFinite(avoidance_side_hold_sec_) || avoidance_side_hold_sec_ < 0.0 ||
+      !IsFinite(avoidance_side_switch_penalty_) || avoidance_side_switch_penalty_ < 0.0)
     {
       throw std::invalid_argument("invalid rate or timeout");
     }
@@ -461,10 +473,26 @@ private:
     const bool extended_corner_preview = corner_preview_detected ||
       (last_corner_preview_activation_time_.nanoseconds() > 0 &&
       (now - last_corner_preview_activation_time_).seconds() <= corner_preview_hold_sec_);
+    const bool centered_obstacle_detected = HasCenteredObstacle(
+      snapshot.reference_lane.path, snapshot.obstacles,
+      planning_parameters_.planning_horizon_m, center_obstacle_lateral_threshold_m_);
+    center_obstacle_detection_count_ = centered_obstacle_detected ?
+      center_obstacle_detection_count_ + 1 : 0;
+    const bool centered_obstacle_confirmed =
+      center_obstacle_detection_count_ >= center_obstacle_confirmation_frames_;
+    if (centered_obstacle_confirmed) last_center_obstacle_time_ = now;
+    if (avoidance_side_ != 0 && !centered_obstacle_confirmed &&
+      last_center_obstacle_time_.nanoseconds() > 0 &&
+      (now - last_center_obstacle_time_).seconds() > avoidance_side_hold_sec_)
+    {
+      avoidance_side_ = 0;
+    }
+    const bool extended_preview =
+      extended_corner_preview || centered_obstacle_confirmed || avoidance_side_ != 0;
     PlanningResult long_preview_plan;
     std::vector<float64> preview_collision_costs;
     bool obstacle_on_long_candidate = false;
-    if (extended_corner_preview) {
+    if (extended_preview) {
       PlanningParameters long_parameters = planning_parameters_;
       long_parameters.planning_horizon_m = planning_parameters_.corner_candidate_horizon_m;
       long_preview_plan = PlanLocalPath(
@@ -475,12 +503,16 @@ private:
         obstacle_on_long_candidate = obstacle_on_long_candidate || candidate.collision;
       }
     }
+    if (centered_obstacle_confirmed && avoidance_side_ == 0) {
+      avoidance_side_ = SelectLowerCostAvoidanceSide(long_preview_plan);
+    }
     const bool obstacle_on_preview_path = ShouldRunLocalPlanner(
       snapshot.reference_lane.path, snapshot.obstacles, planning_parameters_);
     if (obstacle_on_preview_path || obstacle_on_long_candidate) {
       last_local_planner_activation_time_ = now;
     }
     const bool local_planner_active = obstacle_on_preview_path || obstacle_on_long_candidate ||
+      avoidance_side_ != 0 ||
       (last_local_planner_activation_time_.nanoseconds() > 0 &&
       (now - last_local_planner_activation_time_).seconds() <= local_planner_hold_sec_);
     const DrivingModeSelection driving_mode = SelectDrivingMode(
@@ -491,7 +523,7 @@ private:
     if (local_planner_active) {
       plan = PlanLocalPathWithPreviewCosts(
         snapshot.reference_lane, snapshot.obstacles, planning_parameters_,
-        preview_collision_costs);
+        preview_collision_costs, avoidance_side_, avoidance_side_switch_penalty_);
     } else {
       plan.status = PlanningStatus::kPlanned;
       plan.selected_lane = snapshot.reference_lane;
@@ -500,7 +532,7 @@ private:
     if (!plan.valid()) {
       PublishPlanningDebug(
         snapshot.reference_lane, plan,
-        extended_corner_preview ? &long_preview_plan : nullptr,
+        extended_preview ? &long_preview_plan : nullptr,
         nullptr, driving_mode.mode);
       return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     }
@@ -514,7 +546,7 @@ private:
       active_control_parameters);
     PublishPlanningDebug(
       snapshot.reference_lane, plan,
-      extended_corner_preview ? &long_preview_plan : nullptr,
+      extended_preview ? &long_preview_plan : nullptr,
       command.valid() ? &command : nullptr,
       driving_mode.mode);
     if (!command.valid()) {
@@ -554,6 +586,10 @@ private:
   float64 pose_timeout_sec_{0.5};
   float64 local_planner_hold_sec_{0.50};
   float64 corner_preview_hold_sec_{0.70};
+  float64 center_obstacle_lateral_threshold_m_{0.13};
+  int center_obstacle_confirmation_frames_{2};
+  float64 avoidance_side_hold_sec_{1.50};
+  float64 avoidance_side_switch_penalty_{200.0};
   float64 global_path_horizon_m_{4.0};
   float64 maximum_route_distance_m_{1.0};
   float64 driving_mode_preview_distance_m_{2.0};
@@ -567,6 +603,9 @@ private:
   rclcpp::Time last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_pose_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_local_planner_activation_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_corner_preview_activation_time_{0, 0, RCL_STEADY_TIME};
+  rclcpp::Time last_center_obstacle_time_{0, 0, RCL_STEADY_TIME};
+  int center_obstacle_detection_count_{0};
+  int avoidance_side_{0};
   bool has_obstacles_{false}, has_odometry_{false}, has_pose_{false};
   bool global_path_valid_{false};
   std::size_t latest_route_segment_index_{0U};

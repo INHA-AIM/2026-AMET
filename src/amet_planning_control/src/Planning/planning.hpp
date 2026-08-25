@@ -8,6 +8,11 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
   const std::vector<Point2D> & reference_path,
   const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters);  // 미래 기준 경로와 겹치는 장애물만 로컬 플래너를 활성화한다.
+[[nodiscard]] bool HasCenteredObstacle(
+  const std::vector<Point2D> & reference_path,
+  const std::vector<Obstacle2D> & obstacles,
+  float64 horizon_m,
+  float64 lateral_threshold_m);  // 짧은 중앙 경로의 좌우 대칭 범위 안에 있는 전방 장애물을 찾는다.
 [[nodiscard]] std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path,
   const PlanningParameters & parameters);  // 중심선을 일정 간격으로 재샘플링한다.
@@ -43,6 +48,11 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
 [[nodiscard]] PlanningResult PlanLocalPathWithPreviewCosts(
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters,
-  const std::vector<float64> & preview_collision_costs);  // 긴 1단 후보의 방향별 충돌 비용을 짧은 2단 후보에 반영한다.
+  const std::vector<float64> & preview_collision_costs,
+  int preferred_side = 0,
+  float64 side_switch_penalty = 0.0);  // 긴 1단 비용과 고정된 회피 방향을 짧은 2단 후보에 반영한다.
+
+[[nodiscard]] int SelectLowerCostAvoidanceSide(
+  const PlanningResult & long_preview_plan);  // 긴 1단 후보의 좌우 최저 비용을 비교해 -1(오른쪽) 또는 +1(왼쪽)을 정한다.
 
 #endif  // AMET_PLANNING_CONTROL__PLANNING__PLANNING_HPP_
