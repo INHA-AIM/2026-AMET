@@ -7,7 +7,9 @@
 #   source /opt/ros/jazzy/setup.bash && source install/setup.bash
 #   ./tools/perception/vehicle_logging/record_vehicle_session.sh
 #
-# 사전에 camera_pose_hold 가 떠 있어야 한다 (docs/vehicle-day1-checklist.md §0).
+# camera_pose_hold 가 안 떠 있으면 이 스크립트가 자동으로 띄운다(config/system.yaml 의
+# tilt_down_deg: 15.0 를 그대로 씀 — docs/vehicle-day1-checklist.md §0). 이미 떠 있으면
+# 그대로 쓴다. 수동으로 먼저 띄워도 된다:
 #   ros2 run amet_perception camera_pose_hold --ros-args --params-file config/system.yaml &
 #
 # 환경변수
@@ -18,8 +20,10 @@
 #   TAG                  세션 폴더명에 덧붙일 짧은 태그 (예: vehicle_day1)
 #   EXTRA_TOPICS          추가로 녹화할 토픽 (공백 구분). 인지/제어 노드 출력까지 같이 담을 때 쓴다.
 #                         예: EXTRA_TOPICS="/amet/perception/state /amet_detector/debug/compressed /cmd_vel"
-#   SKIP_LOCK_CHECK=1      카메라 자세 확인 건너뛰기 (권장하지 않음)
 #   SKIP_DETECTOR_CHECK=1  검출기 출력이 녹화 목록에 없어도 진행
+#
+# 카메라 자세(15deg 아래) 확인은 건너뛸 수 없다 — 항상 이 각도로 쓰기로 했으므로
+# camera_pose_hold 가 없으면 이 스크립트가 자동으로 띄우고 정합을 확인한다.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -35,12 +39,33 @@ TOPICS=(
   /camera/image_raw/compressed
   /joint_states
   /camera/tilt
+  /camera/pan
   /scan
   /scan_filtered
   /odom
+  /odom/laser
   /imu
   /battery_state
   /camera_pose_hold/locked
+)
+
+# 여기부터는 "공식 입력"이 아니라 실차 드라이버/텔레옵이 내는 제어·상태 토픽이다.
+# 2026-08-25 트랙 연습주행처럼 camera_pose_hold 없이 키보드로 순수 주행만 하는
+# 세션에서는 이 토픽들이 곧 정답 궤적/조향 이력이다 — 없으면 나중에 제어 튜닝을
+# 재현할 방법이 없다. sim 에는 이 이름들이 없다(실차: /physicar_driver, /joy_node,
+# /physicar_joy_teleop — `ros2 node list` 로 확인, 2026-08-25).
+TOPICS+=(
+  /cmd_vel
+  /speed
+  /steering
+  /teleop/speed
+  /teleop/steering
+  /teleop/status
+  /joy
+  /physicar_driver/calibration_status
+  /physicar_joy_teleop/status
+  /tf
+  /tf_static
 )
 
 # 인지/제어 결과까지 같은 bag 에 담고 싶을 때 쓴다. 없는 토픽은 rosbag2 가 기다리기만
@@ -75,19 +100,53 @@ fi
 # 카메라 각도가 틀어진 채 모으면 이후 캘리브레이션·라벨링이 전부 어긋난다.
 # camera_pose_hold 는 시뮬 전용이 아니다 — /joint_states 로 실측하는 노드라 실차에서도
 # 그대로 쓴다(docs/vehicle-day1-checklist.md §0, §1).
-if [[ "${SKIP_LOCK_CHECK:-0}" != "1" ]]; then
-  echo "카메라 자세 정합 확인 중..."
-  LOCKED="$(timeout 10 ros2 topic echo /camera_pose_hold/locked std_msgs/msg/Bool \
-              --once --field data 2>/dev/null || true)"
-  if grep -qiw 'true' <<<"$LOCKED"; then
-    echo "  정합 확인."
-  elif grep -qiw 'false' <<<"$LOCKED"; then
-    die "카메라 자세가 목표에서 벗어나 있다. camera_pose_hold 로그를 확인."
-  else
-    die "/camera_pose_hold/locked 를 읽지 못했다. 받은 출력: '${LOCKED}'
-  camera_pose_hold 가 --params-file config/system.yaml 과 함께 떠 있는지 확인.
-  임시로 넘어가려면 SKIP_LOCK_CHECK=1."
+camera_pose_hold_pid=""
+camera_pose_hold_log=""
+
+cleanup() {
+  # 이 스크립트가 직접 띄운 경우에만 죽인다 — 이미 떠 있던 걸 우리가 죽이면 다른
+  # 세션(예: 검출기 캘리브레이션)을 방해한다. exec 로 bag record 에 프로세스 이미지를
+  # 넘기면 트랩이 못 걸리므로 아래에서 exec 를 쓰지 않는다.
+  if [[ -n "$camera_pose_hold_pid" ]]; then
+    kill "$camera_pose_hold_pid" 2>/dev/null || true
+    wait "$camera_pose_hold_pid" 2>/dev/null || true
   fi
+}
+trap cleanup EXIT
+
+# 필수 — 우리는 항상 15도 아래로 내려서 쓴다. 건너뛰는 옵션은 두지 않는다.
+if ! grep -qx "/camera_pose_hold/locked" <<<"$TOPIC_LIST"; then
+  echo "camera_pose_hold 미실행 — 자동 실행 (tilt 15deg 아래, config/system.yaml)..."
+  camera_pose_hold_log="$(mktemp -t camera_pose_hold.XXXXXX.log)"
+  ros2 run amet_perception camera_pose_hold \
+    --ros-args --params-file "$REPO_ROOT/config/system.yaml" \
+    >"$camera_pose_hold_log" 2>&1 &
+  camera_pose_hold_pid=$!
+
+  waited=0
+  until ros2 topic list 2>/dev/null | grep -qx "/camera_pose_hold/locked"; do
+    if ! kill -0 "$camera_pose_hold_pid" 2>/dev/null; then
+      die "camera_pose_hold 가 바로 죽었다. 로그: $camera_pose_hold_log"
+    fi
+    sleep 0.5
+    waited=$((waited + 1))
+    if (( waited >= 20 )); then
+      die "camera_pose_hold 를 10초 안에 띄우지 못했다. 로그: $camera_pose_hold_log"
+    fi
+  done
+  TOPIC_LIST="$(ros2 topic list 2>/dev/null || true)"
+fi
+
+echo "카메라 자세 정합 확인 중..."
+LOCKED="$(timeout 15 ros2 topic echo /camera_pose_hold/locked std_msgs/msg/Bool \
+            --once --field data 2>/dev/null || true)"
+if grep -qiw 'true' <<<"$LOCKED"; then
+  echo "  정합 확인."
+elif grep -qiw 'false' <<<"$LOCKED"; then
+  die "카메라 자세가 목표에서 벗어나 있다. camera_pose_hold 로그: ${camera_pose_hold_log:-(기존 실행 중인 노드)}"
+else
+  die "/camera_pose_hold/locked 를 읽지 못했다. 받은 출력: '${LOCKED}'
+  로그: ${camera_pose_hold_log:-(기존 실행 중인 노드)}"
 fi
 
 # 검출기가 떠 있는데 그 출력이 녹화 목록에 없으면 막는다 — 나중에 EXTRA_TOPICS 를 export 한
@@ -144,4 +203,7 @@ for t in "${TOPICS[@]}"; do
   fi
 done
 
-exec ros2 bag record -o "$SESSION/bag" "${present[@]}"
+# exec 를 쓰지 않는다 — 그러면 이 프로세스가 통째로 bag record 로 치환돼 위 cleanup
+# 트랩(camera_pose_hold 종료)이 못 걸린다. Ctrl+C 는 foreground 프로세스 그룹 전체에
+# 가니 bag record 도 정상적으로 함께 멈춘다.
+ros2 bag record -o "$SESSION/bag" "${present[@]}"
