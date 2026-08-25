@@ -65,6 +65,14 @@ lidar_obstacle_detector:
     lidar_yaw_offset: 0.00
     hold_match_distance: 0.30
     hold_frames: 1
+    # 장애물 회피는 지금 의도적으로 꺼져 있다 — LiDAR 라바콘 회피 코드는 다른
+    # 브랜치에서 확인 후 반영 예정(2026-08-26). 카메라 검출기(camera_obstacle_topic)
+    # 를 아무도 띄우지 않으므로 require_camera_confirmation:true 인 채로는
+    # LiDAR가 뭘 보든 항상 빈 ObstacleArray만 나간다(실측 확인) — 판제는 그
+    # 빈 배열을 "장애물 없음"으로 받아 정상 주행하고, obstacle_timeout_sec
+    # 게이트도 이 빈 배열이 꾸준히 오므로 막히지 않는다. **되살릴 때는 검증된
+    # 카메라 검출기를 같이 띄우거나 이 값을 false로 내려라** — false로만
+    # 내리면 검증 안 된 LiDAR 단독 회피가 그대로 켜진다.
     # 실환경에서는 2D LiDAR 형상만으로 라바콘과 작은 주변 물체를 구분할 수 없다.
     # YOLO가 base_link 좌표로 낸 cone 후보와 가까운 LiDAR 클러스터만 사용한다.
     require_camera_confirmation: true

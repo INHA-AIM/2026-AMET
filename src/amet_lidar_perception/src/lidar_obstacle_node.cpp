@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -19,6 +20,7 @@
 #include "geometry_msgs/msg/point.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
+#include "std_msgs/msg/string.hpp"
 #include "visualization_msgs/msg/marker.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
@@ -67,6 +69,11 @@ public:
     if (publish_debug_markers_) {
       debug_publisher_ = create_publisher<visualization_msgs::msg::MarkerArray>(debug_topic, 10);
     }
+    // road_sem_node의 ~/latency와 같은 목적 — 실증 중 연산량이 어디서 느려지는지
+    // bag 하나로 파이프라인 전체를 비교하려고 같은 이름 규약을 쓴다. 매 콜백을
+    // 재는 순수 추가 코드라 기존 판정/발행 로직에는 영향이 없다.
+    latency_publisher_ = create_publisher<std_msgs::msg::String>("~/latency", 5);
+    latency_report_started_at_ = std::chrono::steady_clock::now();
     subscription_ = create_subscription<sensor_msgs::msg::LaserScan>(
       scan_topic, rclcpp::SensorDataQoS(),
       std::bind(&LidarObstacleNode::OnScan, this, std::placeholders::_1));
@@ -113,6 +120,16 @@ private:
   }
 
   void OnScan(const sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
+  {
+    const auto callback_started_at = std::chrono::steady_clock::now();
+    OnScanTimed(scan);
+    const auto callback_ms = std::chrono::duration<double, std::milli>(
+      std::chrono::steady_clock::now() - callback_started_at).count();
+    callback_ms_samples_.push_back(callback_ms);
+    ReportLatencyIfDue();
+  }
+
+  void OnScanTimed(const sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
   {
     if (scan->ranges.empty() || !std::isfinite(scan->angle_min) ||
       !std::isfinite(scan->angle_increment) || scan->angle_increment == 0.0F)
@@ -199,6 +216,35 @@ private:
       output.obstacles.push_back(obstacle);
     }
     publisher_->publish(output);
+  }
+
+  // 1초마다 최근 콜백들의 지연을 요약해 낸다. road_sem_node의 latency_log_period_sec
+  // 과 같은 발상 — bag 하나로 인지·라이다·판제 지연을 나란히 비교하려는 것이다.
+  void ReportLatencyIfDue()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed_sec = std::chrono::duration<double>(
+      now - latency_report_started_at_).count();
+    if (elapsed_sec < 1.0 || callback_ms_samples_.empty()) {
+      return;
+    }
+    std::vector<double> sorted_samples = callback_ms_samples_;
+    std::sort(sorted_samples.begin(), sorted_samples.end());
+    const double median_ms = sorted_samples[sorted_samples.size() / 2];
+    const double max_ms = sorted_samples.back();
+    const double hz = static_cast<double>(callback_ms_samples_.size()) / elapsed_sec;
+
+    std::ostringstream json;
+    json << "{\"hz\": " << std::round(hz * 100.0) / 100.0
+         << ", \"callback_ms_median\": " << std::round(median_ms * 100.0) / 100.0
+         << ", \"callback_ms_max\": " << std::round(max_ms * 100.0) / 100.0
+         << ", \"samples\": " << callback_ms_samples_.size() << "}";
+    std_msgs::msg::String message;
+    message.data = json.str();
+    latency_publisher_->publish(message);
+
+    callback_ms_samples_.clear();
+    latency_report_started_at_ = now;
   }
 
   visualization_msgs::msg::Marker BaseMarker(
@@ -373,6 +419,9 @@ private:
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr camera_subscription_;
   rclcpp::Publisher<amet_msgs::msg::ObstacleArray>::SharedPtr publisher_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr debug_publisher_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr latency_publisher_;
+  std::vector<double> callback_ms_samples_;
+  std::chrono::steady_clock::time_point latency_report_started_at_;
 };
 
 }  // namespace amet_lidar_perception

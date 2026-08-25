@@ -1,3 +1,4 @@
+import json
 import math
 import sys
 import threading
@@ -19,7 +20,7 @@ from rclpy.qos import (
     QoSReliabilityPolicy,
 )
 from sensor_msgs.msg import CompressedImage
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, String
 from visualization_msgs.msg import MarkerArray
 
 
@@ -4356,6 +4357,11 @@ def main():
         planning_lane_topic,
         PLANNING_QOS
     )
+    # road_sem_node의 ~/latency와 같은 이름·스키마로 낸다 — 실증 중 지연이
+    # 어디서 나는지(카메라 디코드/인지/후처리 중 어느 쪽) bag 하나로 두 경로를
+    # 같이 비교할 수 있게. record_vehicle_session.sh가 -a로 전부 받으므로
+    # 이 토픽도 자동으로 bag에 남는다.
+    latency_publisher = node.create_publisher(String, "~/latency", 5)
     visualization_mode = str(
         node.declare_parameter(
             "visualization_mode",
@@ -4609,6 +4615,13 @@ def main():
                     f"corner={result.has_corner}, "
                     f"confidence={result.confidence:.2f}"
                 )
+                latency_publisher.publish(String(data=json.dumps({
+                    "camera_fps": round(camera_fps, 2),
+                    "processed_fps": round(output_fps, 2),
+                    "dropped_frames": dropped_frames,
+                    "total_ms_avg": round(average_processing_ms, 2),
+                    "total_ms_max": round(maximum_processing_ms, 2),
+                })))
                 processed_frames = 0
                 report_started_at = now
                 report_started_sequence = last_sequence
