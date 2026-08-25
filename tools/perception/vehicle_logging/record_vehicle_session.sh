@@ -35,12 +35,33 @@ TOPICS=(
   /camera/image_raw/compressed
   /joint_states
   /camera/tilt
+  /camera/pan
   /scan
   /scan_filtered
   /odom
+  /odom/laser
   /imu
   /battery_state
   /camera_pose_hold/locked
+)
+
+# 여기부터는 "공식 입력"이 아니라 실차 드라이버/텔레옵이 내는 제어·상태 토픽이다.
+# 2026-08-25 트랙 연습주행처럼 camera_pose_hold 없이 키보드로 순수 주행만 하는
+# 세션에서는 이 토픽들이 곧 정답 궤적/조향 이력이다 — 없으면 나중에 제어 튜닝을
+# 재현할 방법이 없다. sim 에는 이 이름들이 없다(실차: /physicar_driver, /joy_node,
+# /physicar_joy_teleop — `ros2 node list` 로 확인, 2026-08-25).
+TOPICS+=(
+  /cmd_vel
+  /speed
+  /steering
+  /teleop/speed
+  /teleop/steering
+  /teleop/status
+  /joy
+  /physicar_driver/calibration_status
+  /physicar_joy_teleop/status
+  /tf
+  /tf_static
 )
 
 # 인지/제어 결과까지 같은 bag 에 담고 싶을 때 쓴다. 없는 토픽은 rosbag2 가 기다리기만
@@ -76,17 +97,24 @@ fi
 # camera_pose_hold 는 시뮬 전용이 아니다 — /joint_states 로 실측하는 노드라 실차에서도
 # 그대로 쓴다(docs/vehicle-day1-checklist.md §0, §1).
 if [[ "${SKIP_LOCK_CHECK:-0}" != "1" ]]; then
-  echo "카메라 자세 정합 확인 중..."
-  LOCKED="$(timeout 10 ros2 topic echo /camera_pose_hold/locked std_msgs/msg/Bool \
-              --once --field data 2>/dev/null || true)"
-  if grep -qiw 'true' <<<"$LOCKED"; then
-    echo "  정합 확인."
-  elif grep -qiw 'false' <<<"$LOCKED"; then
-    die "카메라 자세가 목표에서 벗어나 있다. camera_pose_hold 로그를 확인."
+  if ! grep -qx "/camera_pose_hold/locked" <<<"$TOPIC_LIST"; then
+    # camera_pose_hold 자체가 안 떠 있다 — 콘 인지 캘리브레이션이 아니라 순수 주행
+    # (예: 키보드 트랙 연습) 세션으로 본다. 노드가 떠 있는데 답이 안 오는 경우와는
+    # 구분해야 한다 — 그건 아래 else 에서 여전히 die 한다.
+    echo "camera_pose_hold 미실행 — 카메라 자세 확인 건너뜀 (순수 주행 세션으로 간주)."
   else
-    die "/camera_pose_hold/locked 를 읽지 못했다. 받은 출력: '${LOCKED}'
+    echo "카메라 자세 정합 확인 중..."
+    LOCKED="$(timeout 10 ros2 topic echo /camera_pose_hold/locked std_msgs/msg/Bool \
+                --once --field data 2>/dev/null || true)"
+    if grep -qiw 'true' <<<"$LOCKED"; then
+      echo "  정합 확인."
+    elif grep -qiw 'false' <<<"$LOCKED"; then
+      die "카메라 자세가 목표에서 벗어나 있다. camera_pose_hold 로그를 확인."
+    else
+      die "/camera_pose_hold/locked 를 읽지 못했다. 받은 출력: '${LOCKED}'
   camera_pose_hold 가 --params-file config/system.yaml 과 함께 떠 있는지 확인.
   임시로 넘어가려면 SKIP_LOCK_CHECK=1."
+    fi
   fi
 fi
 
