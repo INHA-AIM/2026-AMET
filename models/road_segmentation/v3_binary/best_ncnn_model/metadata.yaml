@@ -1,0 +1,21 @@
+description: Ultralytics YOLO26n-sem model trained on /home/aim06/projects/2026-Autonomous
+  driving Mobility Expo hackaThon/2026-AMET/data/training/road_binary_v3/amet_road_binary.yaml
+author: Ultralytics
+date: '2026-08-25T04:07:12.454120+09:00'
+version: 8.4.126
+license: AGPL-3.0 License (https://ultralytics.com/license)
+docs: https://docs.ultralytics.com
+stride: 32
+task: semantic
+head: SemanticSegment
+batch: 1
+imgsz:
+- 192
+- 320
+names:
+  0: road
+args:
+  batch: 1
+  quantize: null
+channels: 3
+end2end: false

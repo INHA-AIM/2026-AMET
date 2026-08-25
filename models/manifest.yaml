@@ -80,114 +80,460 @@ artifacts:
   created_at: '2026-08-23T23:19:00'
   git_commit: fc7f4ef
   task: detect
-  classes: [cone, traffic_light]
+  classes:
+  - cone
+  - traffic_light
   architecture: yolo26n
   base_weights: yolo26n.pt (COCO pretrained)
   dataset: training-cones_v9 (train 8796 / val 626, holdout 20260821_124002_brightness_2.0)
   imgsz: 320
   epochs: 100
   batch: 64
-  augmentation: {hsv_h: 0.03, hsv_v: 0.8, mosaic: 1.0, fliplr: 0.5}
+  augmentation:
+    hsv_h: 0.03
+    hsv_v: 0.8
+    mosaic: 1.0
+    fliplr: 0.5
   metrics:
-    pytorch: {mAP50: 0.9000, mAP50_95: 0.6740, cone_AP50: 0.9780, light_AP50: 0.8220}
-    ncnn:    {mAP50: 0.8911, mAP50_95: 0.6521, cone_AP50: 0.9746, light_AP50: 0.8076}
-    cone_recall_by_distance: {'5.5m': 0.816, '4.0m': 0.947, '2.8m': 0.972, '1.7m': 1.000}
-    light_recall_by_distance: {'4.8m': 0.246, '2.0m': 0.900, '1.1m_이내': 1.000}
+    pytorch:
+      mAP50: 0.9
+      mAP50_95: 0.674
+      cone_AP50: 0.978
+      light_AP50: 0.822
+    ncnn:
+      mAP50: 0.8911
+      mAP50_95: 0.6521
+      cone_AP50: 0.9746
+      light_AP50: 0.8076
+    cone_recall_by_distance:
+      5.5m: 0.816
+      4.0m: 0.947
+      2.8m: 0.972
+      1.7m: 1.0
+    light_recall_by_distance:
+      4.8m: 0.246
+      2.0m: 0.9
+      1.1m_이내: 1.0
     false_positive_rate: 0.126
   deploy:
-    artifact: models/object_detection/v9_aug/best_ncnn_model   # Git 추적됨
+    artifact: models/object_detection/v9_aug/best_ncnn_model
     pytorch: models/object_detection/v9_aug/weights/best.pt
     tar: data/exports/amet_detector_v9_20260823.tar
     size_mb: 9.2
     gflops_at_320: 1.334
-    sha256_16: {model.ncnn.bin: ffbf3d26b7bce005, model.ncnn.param: 81976bc10f0c0ff0}
+    sha256_16:
+      model.ncnn.bin: ffbf3d26b7bce005
+      model.ncnn.param: 81976bc10f0c0ff0
     offline_import_verified: true
-  notes: >-
-    라벨은 왜곡 보정 + header.stamp 시각 정합까지 반영한 cones_v9 (콘 라벨 오차
-    중앙값 4.3 px). 신호등 전체 recall 0.685 는 대부분 4.8 m 이상의 12 px 미만
-    박스에서 나온 것이고, 출발선에서 판단하는 1 m 이내는 1.000 이다.
+  notes: 라벨은 왜곡 보정 + header.stamp 시각 정합까지 반영한 cones_v9 (콘 라벨 오차 중앙값 4.3 px). 신호등 전체
+    recall 0.685 는 대부분 4.8 m 이상의 12 px 미만 박스에서 나온 것이고, 출발선에서 판단하는 1 m 이내는 1.000 이다.
     거리 추정은 박스 높이 기반 핀홀 근사이므로 LiDAR 가 있으면 그쪽이 정확하다.
 - id: detect-cones_v12
   created_at: '2026-08-24T12:00:00'
   git_commit: c84d22a
   task: detect
-  classes: [cone, traffic_light]
+  classes:
+  - cone
+  - traffic_light
   architecture: yolo26n
   dataset: training-cones_v12 (train 8796 / val 626, holdout 20260821_124002_brightness_2.0)
   imgsz: 320
   epochs: 100
   batch: 64
-  augmentation: {hsv_h: 0.03, hsv_v: 0.8, mosaic: 1.0, fliplr: 0.5}
+  augmentation:
+    hsv_h: 0.03
+    hsv_v: 0.8
+    mosaic: 1.0
+    fliplr: 0.5
   label_pipeline:
-    - 렌즈 왜곡 반영 (SDF k1..k3, p1, p2 x 2.07)   # runbook 16
-    - header.stamp 시각 정합                       # runbook 18
-    - pose 선형 보간                               # runbook 17
-    - 신호등 패널 기하 (collision 아님)             # runbook 24
-    - 신호등 박스 색 정제                          # runbook 25
-    - 신호등 거리 한계 2 m                         # runbook 22
+  - 렌즈 왜곡 반영 (SDF k1..k3, p1, p2 x 2.07)
+  - header.stamp 시각 정합
+  - pose 선형 보간
+  - 신호등 패널 기하 (collision 아님)
+  - 신호등 박스 색 정제
+  - 신호등 거리 한계 2 m
   metrics:
-    pytorch: {mAP50: 0.9706, mAP50_95: 0.7936, cone_AP50: 0.9788, light_AP50: 0.9624, recall: 0.941}
-    ncnn:    {mAP50: 0.9597, mAP50_95: 0.7551, cone_AP50: 0.9755, light_AP50: 0.9439}
-    cone_recall_by_distance: {'5.5m': 0.919, '4.0m': 0.941, '2.8m': 0.972, '1.7m': 1.000}
-    light_recall_overall: 0.900
+    pytorch:
+      mAP50: 0.9706
+      mAP50_95: 0.7936
+      cone_AP50: 0.9788
+      light_AP50: 0.9624
+      recall: 0.941
+    ncnn:
+      mAP50: 0.9597
+      mAP50_95: 0.7551
+      cone_AP50: 0.9755
+      light_AP50: 0.9439
+    cone_recall_by_distance:
+      5.5m: 0.919
+      4.0m: 0.941
+      2.8m: 0.972
+      1.7m: 1.0
+    light_recall_overall: 0.9
     false_positive_rate: 0.096
   comparison_same_truth:
-    note: >-
-      v10 과 v12 를 **같은 정답(cones_v12 val)** 으로 평가한 값. 각자의 val 로 재면
-      v10 이 이겨 보이지만 그것은 정답이 달라서다 — v10 라벨은 collision 규약이라
-      신호등 박스가 넓다.
-    v10_light2m: {mAP50: 0.9423, mAP50_95: 0.4891, light_AP50: 0.9054}
-    v12_refined: {mAP50: 0.9706, mAP50_95: 0.7936, light_AP50: 0.9624}
+    note: v10 과 v12 를 **같은 정답(cones_v12 val)** 으로 평가한 값. 각자의 val 로 재면 v10 이 이겨 보이지만
+      그것은 정답이 달라서다 — v10 라벨은 collision 규약이라 신호등 박스가 넓다.
+    v10_light2m:
+      mAP50: 0.9423
+      mAP50_95: 0.4891
+      light_AP50: 0.9054
+    v12_refined:
+      mAP50: 0.9706
+      mAP50_95: 0.7936
+      light_AP50: 0.9624
   deploy:
-    artifact: models/object_detection/v12_refined/best_ncnn_model   # Git 추적됨
+    artifact: models/object_detection/v12_refined/best_ncnn_model
     pytorch: models/object_detection/v12_refined/weights/best.pt
     size_mb: 14.9
     gflops_at_320: 1.334
-    sha256_16: {model.ncnn.bin: 72ffcd3244f0b1ee, model.ncnn.param: 81976bc10f0c0ff0}
+    sha256_16:
+      model.ncnn.bin: 72ffcd3244f0b1ee
+      model.ncnn.param: 81976bc10f0c0ff0
   status: 대체됨 (detect-cones_v15)
   supersedes: detect-cones_v9
 - id: detect-cones_v15
   created_at: '2026-08-24T14:00:00'
   git_commit: 7dd45d9
   task: detect
-  classes: [cone, traffic_light]
+  classes:
+  - cone
+  - traffic_light
   architecture: yolo26n
   dataset: training-cones_v15 (12 세션, train 15136 / val 626, holdout 20260821_124002_brightness_2.0)
   imgsz: 320
   epochs: 100
   batch: 64
-  augmentation: {hsv_h: 0.03, hsv_v: 0.8, mosaic: 1.0, fliplr: 0.5}
+  augmentation:
+    hsv_h: 0.03
+    hsv_v: 0.8
+    mosaic: 1.0
+    fliplr: 0.5
   label_pipeline:
-    - 렌즈 왜곡 (SDF k1..k3, p1, p2 x 2.07)        # runbook 16
-    - header.stamp 시각 정합                        # runbook 18
-    - pose 선형 보간                                # runbook 17
-    - 신호등 패널 기하 + 콘 원뿔 실루엣              # runbook 24, 29
-    - 색 정제 (전역 후보 탐색, 콘·신호등 둘 다)      # runbook 25 + 2026-08-24 개선
-    - 신호등 거리 한계 2 m                          # runbook 22
+  - 렌즈 왜곡 (SDF k1..k3, p1, p2 x 2.07)
+  - header.stamp 시각 정합
+  - pose 선형 보간
+  - 신호등 패널 기하 + 콘 원뿔 실루엣
+  - 색 정제 (전역 후보 탐색, 콘·신호등 둘 다)
+  - 신호등 거리 한계 2 m
   metrics:
-    pytorch: {mAP50: 0.9743, mAP50_95: 0.8900, cone_AP50: 0.9774, light_AP50: 0.9713, P: 0.959, R: 0.959}
-    ncnn:    {mAP50: 0.9704, mAP50_95: 0.8875, cone_AP50: 0.9695, light_AP50: 0.9714}
-    cone_recall_by_distance: {'5.5m': 0.869, '4.0m': 0.968, '2.8m': 0.993, '1.7m': 0.994, '0.6m': 1.000}
+    pytorch:
+      mAP50: 0.9743
+      mAP50_95: 0.89
+      cone_AP50: 0.9774
+      light_AP50: 0.9713
+      P: 0.959
+      R: 0.959
+    ncnn:
+      mAP50: 0.9704
+      mAP50_95: 0.8875
+      cone_AP50: 0.9695
+      light_AP50: 0.9714
+    cone_recall_by_distance:
+      5.5m: 0.869
+      4.0m: 0.968
+      2.8m: 0.993
+      1.7m: 0.994
+      0.6m: 1.0
     light_recall: 0.975
     false_positive_rate: 0.121
   comparison_same_truth:
-    note: >-
-      v12 와 v15 를 같은 정답(cones_v15 val)으로 평가한 값. **차이를 과장한다** —
-      v12 는 자기가 배운 적 없는 박스 규약(콘 직육면체)으로 채점받는다. 콘을 못 찾는
-      것이 아니라 박스가 체계적으로 넓고 낮다.
-    v12_refined: {mAP50: 0.5655, mAP50_95: 0.3943, cone_AP50: 0.4017, R: 0.508}
-    v15_refined: {mAP50: 0.9743, mAP50_95: 0.8900, cone_AP50: 0.9774, R: 0.959}
+    note: v12 와 v15 를 같은 정답(cones_v15 val)으로 평가한 값. **차이를 과장한다** — v12 는 자기가 배운 적
+      없는 박스 규약(콘 직육면체)으로 채점받는다. 콘을 못 찾는 것이 아니라 박스가 체계적으로 넓고 낮다.
+    v12_refined:
+      mAP50: 0.5655
+      mAP50_95: 0.3943
+      cone_AP50: 0.4017
+      R: 0.508
+    v15_refined:
+      mAP50: 0.9743
+      mAP50_95: 0.89
+      cone_AP50: 0.9774
+      R: 0.959
   inference:
     conf: 0.25
-    nms_iou: 0.50
-    note: >-
-      v12 에서는 conf 0.15~0.30 이 평평했으나 v15 에서는 사라졌다 — 매 단계가 recall 과
-      FP 를 교환한다. 놓친 콘은 충돌이고 유령 콘은 회피 한 번이므로 recall 쪽으로 0.25.
+    nms_iou: 0.5
+    note: v12 에서는 conf 0.15~0.30 이 평평했으나 v15 에서는 사라졌다 — 매 단계가 recall 과 FP 를 교환한다.
+      놓친 콘은 충돌이고 유령 콘은 회피 한 번이므로 recall 쪽으로 0.25.
   deploy:
-    artifact: models/object_detection/v15_refined/best_ncnn_model   # Git 추적됨
+    artifact: models/object_detection/v15_refined/best_ncnn_model
     pytorch: models/object_detection/v15_refined/weights/best.pt
     size_mb: 14.9
-    sha256_16: {model.ncnn.bin: 415cc7f2683a5520, model.ncnn.param: 81976bc10f0c0ff0}
+    sha256_16:
+      model.ncnn.bin: 415cc7f2683a5520
+      model.ncnn.param: 81976bc10f0c0ff0
     offline_import_verified: true
   status: 현재 배포본
   supersedes: detect-cones_v12
+- id: road-sem_v3_binary
+  created_at: '2026-08-25T15:27:25'
+  git_commit: 8dad061104c7
+  task: semantic
+  classes:
+  - road
+  architecture: yolo26n-sem
+  dataset: training-road_binary_v3 (13 sim sessions, holdout 20260822_194257_offset_right)
+  imgsz:
+  - 192
+  - 320
+  crop_top_px: 72
+  projection_pitch_down_deg: 17.0
+  metrics:
+    iou: 0.9849573113998366
+    dice: 0.9924216563682395
+    boundary_abs_p95_m: 0.015000000000000013
+    outward_over_005_rate: 0.004492286828275979
+    connected_plausible_rate: 0.5840140023337222
+    empty_frames: 40
+    boundary_sample_count: 5899
+    validation_reasons:
+      ok: 1001
+      implausible_width: 673
+      empty: 40
+    failure_examples:
+      ok: []
+      implausible_width:
+      - stem: 20260822_194257_offset_right_000092
+        sample_widths_m:
+        - 0.285
+        - 0.34
+        - 0.395
+        - 0.455
+        - 0.405
+        median_width_m: 0.395
+      - stem: 20260822_194257_offset_right_000093
+        sample_widths_m:
+        - 0.275
+        - 0.33
+        - 0.39
+        - 0.445
+        - 0.395
+        median_width_m: 0.39
+      - stem: 20260822_194257_offset_right_000094
+        sample_widths_m:
+        - 0.27
+        - 0.325
+        - 0.385
+        - 0.445
+        - 0.4
+        median_width_m: 0.385
+      - stem: 20260822_194257_offset_right_000095
+        sample_widths_m:
+        - 0.265
+        - 0.325
+        - 0.385
+        - 0.45
+        - 0.405
+        median_width_m: 0.385
+      - stem: 20260822_194257_offset_right_000096
+        sample_widths_m:
+        - 0.26
+        - 0.325
+        - 0.39
+        - 0.46
+        - 0.415
+        median_width_m: 0.39
+      - stem: 20260822_194257_offset_right_000097
+        sample_widths_m:
+        - 0.26
+        - 0.33
+        - 0.4
+        - 0.47
+        - 0.43
+        median_width_m: 0.4
+      - stem: 20260822_194257_offset_right_000113
+        sample_widths_m:
+        - 0.225
+        - 0.31
+        - 0.395
+        - 0.485
+        - 0.46
+        median_width_m: 0.395
+      - stem: 20260822_194257_offset_right_000114
+        sample_widths_m:
+        - 0.21
+        - 0.295
+        - 0.38
+        - 0.465
+        - 0.445
+        median_width_m: 0.38
+      - stem: 20260822_194257_offset_right_000115
+        sample_widths_m:
+        - 0.2
+        - 0.285
+        - 0.365
+        - 0.45
+        - 0.425
+        median_width_m: 0.365
+      - stem: 20260822_194257_offset_right_000116
+        sample_widths_m:
+        - 0.19
+        - 0.27
+        - 0.35
+        - 0.435
+        - 0.405
+        median_width_m: 0.35
+      empty:
+      - stem: 20260822_194257_offset_right_001049
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001050
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001051
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001052
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001053
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001054
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001055
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001056
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001057
+        sample_widths_m: []
+      - stem: 20260822_194257_offset_right_001058
+        sample_widths_m: []
+    outward_examples:
+    - stem: 20260822_194257_offset_right_000168
+      x_m: 0.5
+      right_error_m: 0.0050000000000000044
+      left_error_m: 0.08000000000000002
+      right_outward_m: 0.0
+      left_outward_m: 0.08000000000000002
+    - stem: 20260822_194257_offset_right_000169
+      x_m: 0.5
+      right_error_m: 0.0
+      left_error_m: 0.09000000000000002
+      right_outward_m: 0.0
+      left_outward_m: 0.09000000000000002
+    - stem: 20260822_194257_offset_right_000170
+      x_m: 0.5
+      right_error_m: 0.0050000000000000044
+      left_error_m: 0.09500000000000003
+      right_outward_m: 0.0
+      left_outward_m: 0.09500000000000003
+    - stem: 20260822_194257_offset_right_000171
+      x_m: 0.5
+      right_error_m: 0.0
+      left_error_m: 0.09999999999999998
+      right_outward_m: 0.0
+      left_outward_m: 0.09999999999999998
+    - stem: 20260822_194257_offset_right_000173
+      x_m: 0.5
+      right_error_m: 0.015000000000000013
+      left_error_m: 0.09000000000000002
+      right_outward_m: 0.0
+      left_outward_m: 0.09000000000000002
+    - stem: 20260822_194257_offset_right_000174
+      x_m: 0.5
+      right_error_m: 0.024999999999999967
+      left_error_m: 0.065
+      right_outward_m: 0.0
+      left_outward_m: 0.065
+    - stem: 20260822_194257_offset_right_000175
+      x_m: 0.5
+      right_error_m: 0.020000000000000018
+      left_error_m: 0.07500000000000001
+      right_outward_m: 0.0
+      left_outward_m: 0.07500000000000001
+    - stem: 20260822_194257_offset_right_000176
+      x_m: 0.5
+      right_error_m: 0.020000000000000018
+      left_error_m: 0.09000000000000002
+      right_outward_m: 0.0
+      left_outward_m: 0.09000000000000002
+    - stem: 20260822_194257_offset_right_000177
+      x_m: 0.5
+      right_error_m: 0.014999999999999958
+      left_error_m: 0.07500000000000001
+      right_outward_m: 0.0
+      left_outward_m: 0.07500000000000001
+    - stem: 20260822_194257_offset_right_000178
+      x_m: 0.5
+      right_error_m: 0.02999999999999997
+      left_error_m: 0.07500000000000001
+      right_outward_m: 0.0
+      left_outward_m: 0.07500000000000001
+    - stem: 20260822_194257_offset_right_000179
+      x_m: 0.5
+      right_error_m: 0.024999999999999967
+      left_error_m: 0.07
+      right_outward_m: 0.0
+      left_outward_m: 0.07
+    - stem: 20260822_194257_offset_right_000180
+      x_m: 0.5
+      right_error_m: 0.010000000000000009
+      left_error_m: 0.08500000000000002
+      right_outward_m: 0.0
+      left_outward_m: 0.08500000000000002
+    - stem: 20260822_194257_offset_right_000181
+      x_m: 0.5
+      right_error_m: 0.015000000000000013
+      left_error_m: 0.08500000000000002
+      right_outward_m: 0.0
+      left_outward_m: 0.08500000000000002
+    - stem: 20260822_194257_offset_right_000182
+      x_m: 0.5
+      right_error_m: 0.010000000000000009
+      left_error_m: 0.09500000000000003
+      right_outward_m: 0.0
+      left_outward_m: 0.09500000000000003
+    - stem: 20260822_194257_offset_right_000183
+      x_m: 0.5
+      right_error_m: 0.010000000000000009
+      left_error_m: 0.09500000000000003
+      right_outward_m: 0.0
+      left_outward_m: 0.09500000000000003
+    - stem: 20260822_194257_offset_right_000184
+      x_m: 0.5
+      right_error_m: 0.010000000000000009
+      left_error_m: 0.09999999999999998
+      right_outward_m: 0.0
+      left_outward_m: 0.09999999999999998
+    - stem: 20260822_194257_offset_right_000582
+      x_m: 0.5
+      right_error_m: 0.0
+      left_error_m: 0.06
+      right_outward_m: 0.0
+      left_outward_m: 0.06
+    - stem: 20260822_194257_offset_right_000583
+      x_m: 0.5
+      right_error_m: 0.0
+      left_error_m: 0.065
+      right_outward_m: 0.0
+      left_outward_m: 0.065
+    - stem: 20260822_194257_offset_right_001024
+      x_m: 1.0
+      right_error_m: -0.565
+      left_error_m: 0.0
+      right_outward_m: 0.565
+      left_outward_m: 0.0
+    - stem: 20260822_194257_offset_right_001025
+      x_m: 1.0
+      right_error_m: -0.56
+      left_error_m: 0.0
+      right_outward_m: 0.56
+      left_outward_m: 0.0
+  gates:
+    boundary_p95_le_003: true
+    outward_over_005_lt_0005: true
+    connected_ge_099: false
+    empty_zero: false
+    safer_than_cv: true
+    pt_ncnn_iou_ge_099: true
+  artifact_path: models/road_segmentation/v3_binary
+  deploy_path: models/road_segmentation/v3_binary/best_ncnn_model
+  evaluation: models/road_segmentation/v3_binary/evaluation.json
+  checksums:
+    best_ncnn_model/metadata.yaml: 727e5e5f2ea4458f65b859bfb1b18ea0ca8bd775e644354f86df500d7b199214
+    best_ncnn_model/model.ncnn.bin: 6a250f5d97b8efba3fb0e873ea1dfba6b9359f8802ff1de21796f5db261704a4
+    best_ncnn_model/model.ncnn.param: 078ba4d95b251bd5bf753a14f6c695dcee1e798c1d33892d87748011f1e1ff18
+    best_ncnn_model/model_ncnn.py: 81ed31644e772bcd04e0e30d4df041e0c035f279e9a63926ba8a61153bf029ad
+    evaluation.json: 5131ff9fd55d1780e6031012481240b066d227b602138411a698b2e8efbd8258
+    weights/best.pt: da60e62227246dc35b989e3d82bffde0de76af92d5ed498c33f07d8ae3a22b75
+  selected: false
+  status: candidate — 시험용. 채택 아님
+  not_adopted_because: connected_ge_099 와 empty_zero 두 gate 가 false 다. connected 는
+    라벨 자신도 0.58 로 떨어지는 BEV 창(y +-0.5 m) 통계라 모델 결함이 아니고, empty 40/1714 는 트랙을 벗어난 프레임이다.
+    그래도 gate 를 통과하지 못했으므로 CV road 가 정본이다.
