@@ -5,16 +5,20 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import suppress
 
 import cv2
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 
 from amet_perception import cpu_budget
+from amet_perception import path_stability
+from amet_perception import road_boundary
 from amet_perception.opencv import bev as lane_cv
 from amet_perception.road_sem_core import (
     keep_vehicle_connected,
@@ -37,7 +41,10 @@ class RoadSemNode(Node):
         self._input_height = int(parameter("input_height", 192).value)
         self._input_width = int(parameter("input_width", 320).value)
         self._fallback_enabled = bool(parameter("cv_fallback_enabled", True).value)
-        self._publish_debug = bool(parameter("publish_debug_image", False).value)
+        self._publish_debug_enabled = bool(parameter("publish_debug_image", False).value)
+        self._publish_planning_output = bool(
+            parameter("publish_planning_output", True).value
+        )
         self._log_period = float(parameter("latency_log_period_sec", 5.0).value)
         self._min_width = float(parameter("min_road_width_m", 0.4).value)
         self._max_width = float(parameter("max_road_width_m", 1.1).value)
@@ -71,17 +78,43 @@ class RoadSemNode(Node):
             self.get_logger().warning("OMP_WAIT_POLICY is not passive")
 
         # Path and drivable grid must share one exact vehicle-frame projection.
+        # 시맨틱 마스크에서 다섯 경로를 만들어 **그림자 토픽에만** 실어 보낸다.
+        # HSV 를 만드는 bev_node 의 /amet/perception/planning_lane 은 건드리지 않는다 —
+        # 두 소스를 같은 계약으로 나란히 두고 비교하는 것이 목적이다.
+        self._publish_boundary_paths = bool(
+            parameter("publish_boundary_paths", True).value
+        )
+
+        # 차선 피팅이 갑자기 튈 때 도로 무게중심의 **움직임**으로 잡아 준다.
+        # 무게중심을 값으로 바꿔 끼우지는 않는다 — 치우쳐 있어서 계단이 생긴다.
+        # 근거와 실측은 path_stability 모듈 머리말에 있다.
+        self._stabilise_paths = bool(parameter("stabilise_paths", True).value)
+        self._stabiliser = path_stability.PathStabiliser(
+            lookahead_m=float(parameter(
+                "stabiliser_lookahead_m", path_stability.CHECK_LOOKAHEAD_M).value),
+            gate_m=float(parameter(
+                "stabiliser_gate_m", path_stability.JUMP_GATE_M).value),
+            max_shift_m=float(parameter(
+                "stabiliser_max_shift_m", path_stability.MAX_SHIFT_M).value),
+            max_consecutive_rejects=int(parameter(
+                "stabiliser_max_rejects", path_stability.MAX_CONSECUTIVE_REJECTS).value),
+        )
+
         # Reuse the established map instead of maintaining a second calibration.
         self._map_x, self._map_y = lane_cv.build_metric_bev_map()
         self._centerline = lane_cv.YellowCenterlineDetector()
-        self._publisher = self.create_publisher(
-            lane_cv.PlanningLaneResult, self._output_topic, lane_cv.PLANNING_QOS
+        self._publisher = (
+            self.create_publisher(
+                lane_cv.PlanningLaneResult, self._output_topic, lane_cv.PLANNING_QOS
+            )
+            if self._publish_planning_output
+            else None
         )
         self._diagnostics = self.create_publisher(String, "~/diagnostics", 5)
         self._latency = self.create_publisher(String, "~/latency", 5)
         self._debug = (
             self.create_publisher(CompressedImage, "~/debug/compressed", 2)
-            if self._publish_debug
+            if self._publish_debug_enabled
             else None
         )
         self.create_subscription(
@@ -90,14 +123,34 @@ class RoadSemNode(Node):
         self._busy = False
         self._frame_sequence = 0
         self._received = self._dropped = self._processed = self._fallbacks = 0
+        self._invalid_semantic = 0
         self._times: list[tuple[float, float, float, float]] = []
         self._publish_gaps_ms: list[float] = []
         self._last_publish_time: float | None = None
         self._last_report = time.monotonic()
         self.get_logger().info(
-            f"shadow road Sem ready: {self._camera_topic} -> {self._output_topic}; "
+            f"road Sem ready: {self._camera_topic} -> "
+            f"{self._output_topic if self._publisher is not None else 'visualization-only'}; "
             f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, threads={threads}"
         )
+
+    def _stabilise(self, white_result, boundary_detail, road_mask):
+        """튄 곡선을 직전 곡선 + 무게중심 이동량으로 바꿔 끼운다."""
+        coefficients = boundary_detail.get("coefficients")
+        x_range = boundary_detail.get("x_range")
+        # 무게중심은 **움직임의 기준**으로만 쓴다. road_boundary 가 폴백으로
+        # 이미 뽑았을 수도 있지만 그때도 여기서 다시 뽑는 편이 단순하다 —
+        # 마스크 한 번 훑는 비용(0.1 ms 미만)이고 경로가 하나로 유지된다.
+        reference = road_boundary.extract_centroid_samples(road_mask)
+        corrected, corrected_range, status = self._stabiliser.update(
+            coefficients, tuple(x_range) if x_range else None, reference)
+        boundary_detail["stabiliser"] = status
+        if status != "corrected" or corrected is None:
+            return white_result, boundary_detail
+        # 다섯 경로는 전부 이 곡선 하나에서 나오므로 함께 고쳐진다.
+        boundary_detail["coefficients"] = [float(c) for c in corrected]
+        return (road_boundary.build_paths_from_curve(corrected, corrected_range),
+                boundary_detail)
 
     def _set_ncnn_threads(self, count: int) -> None:
         try:
@@ -176,16 +229,41 @@ class RoadSemNode(Node):
         inference_done = time.perf_counter()
 
         if not valid:
-            if not self._fallback_enabled:
+            self._invalid_semantic += 1
+            if self._fallback_enabled:
+                source = "cv_fallback"
+                self._fallbacks += 1
+                road_mask = lane_cv.make_connected_drivable_mask(frame, yellow)
+                drivable_bev = mask_to_bev(road_mask, self._map_x, self._map_y)
+            elif self._publisher is not None:
                 raise RuntimeError(f"invalid semantic road mask without fallback: {reason}")
-            source = "cv_fallback"
-            self._fallbacks += 1
-            road_mask = lane_cv.make_connected_drivable_mask(frame, yellow)
-            drivable_bev = mask_to_bev(road_mask, self._map_x, self._map_y)
+            else:
+                # Validation mode must show the raw failed prediction instead of
+                # silently replacing it with the CV fallback.
+                source = "semantic_invalid"
 
-        drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
-        planning_message = lane_cv.make_planning_lane_message(lane_result, drivable_data)
-        self._publisher.publish(planning_message)
+        if self._publisher is not None:
+            drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
+            white_result = None
+            boundary_detail = {}
+            if self._publish_boundary_paths:
+                # **BEV 가 아니라 이미지 마스크**에서 뽑는다. BEV 창이 좌우 ±0.5 m
+                # 뿐이라 도로가 창을 넘는 구간에서 경계를 못 본다 — 실차 964 행 중
+                # 36% 가 그랬다. 이미지에서 직접 지면으로 투영하면 창 제약이 없다.
+                # 마스크 경계와 **노란 중앙선을 함께** 넣는다. 어느 하나만 관측돼도
+                # 폭 0.7 m 가 나머지를 정하므로 다섯이 모두 나오고, 같은 곡선의
+                # 평행 이동이라 길이와 곡률이 서로 어긋나지 않는다.
+                centre_points = lane_result.path if lane_result.valid else None
+                white_result, boundary_detail = (
+                    road_boundary.build_lane_result_from_corridor(
+                        road_mask, centre_points=centre_points))
+                if self._stabilise_paths:
+                    white_result, boundary_detail = self._stabilise(
+                        white_result, boundary_detail, road_mask)
+            planning_message = lane_cv.make_planning_lane_message(
+                lane_result, drivable_data, white_result
+            )
+            self._publisher.publish(planning_message)
         finished = time.perf_counter()
         if self._last_publish_time is not None:
             self._publish_gaps_ms.append((finished - self._last_publish_time) * 1e3)
@@ -204,6 +282,14 @@ class RoadSemNode(Node):
             "semantic_gate": reason,
             "lane_valid": bool(lane_result.valid),
             "lane_confidence": round(float(lane_result.confidence), 3),
+            "boundary": {
+                "left": bool(planning_message.white_left_valid),
+                "right": bool(planning_message.white_right_valid),
+                "center": bool(planning_message.white_center_valid),
+                "line1": bool(planning_message.white_line1_valid),
+                "line2": bool(planning_message.white_line2_valid),
+                **boundary_detail,
+            },
             **detail,
         }
         self._diagnostics.publish(String(data=json.dumps(diagnostic)))
@@ -252,6 +338,9 @@ class RoadSemNode(Node):
             "total_ms_median": round(float(np.median(values[:, 3])), 2),
             "total_ms_p95": round(float(np.percentile(values[:, 3], 95)), 2),
             "fallback_rate": round(self._fallbacks / max(self._processed, 1), 3),
+            "semantic_invalid_rate": round(
+                self._invalid_semantic / max(self._processed, 1), 3
+            ),
             "dropped_callbacks": self._dropped,
             "ncnn_threads": self._ncnn_threads,
         }
@@ -264,11 +353,24 @@ class RoadSemNode(Node):
             or summary.get("inter_publish_p95_ms", 0.0) > 100.0
             or summary.get("max_gap_ms", 0.0) >= 200.0
         )
-        log = self.get_logger().warning if unhealthy else self.get_logger().info
-        log(json.dumps(summary))
+        # 심각도를 변수에 담아 **한 호출 지점**에서 부르면 rclpy 가
+        # "Logger severity cannot be changed between calls" 로 예외를 던진다.
+        # 그 예외가 아래 _last_report 갱신 전에 나기 때문에, 한 번 건강 상태가
+        # 뒤집히면 **이후 모든 프레임이 계속 실패한다** (실측 18 초에 469 건).
+        # 호출 지점을 severity 마다 따로 두고, 보고 실패가 프레임 처리를 죽이지
+        # 않도록 격리한다.
+        report = json.dumps(summary)
+        try:
+            if unhealthy:
+                self.get_logger().warning(report)
+            else:
+                self.get_logger().info(report)
+        except Exception:
+            pass
         self._times.clear()
         self._publish_gaps_ms.clear()
         self._received = self._processed = self._dropped = self._fallbacks = 0
+        self._invalid_semantic = 0
         self._last_report = now
 
 
@@ -277,11 +379,12 @@ def main(args=None) -> None:
     node = RoadSemNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+        with suppress(KeyboardInterrupt):
+            node.destroy_node()
+            rclpy.try_shutdown()
 
 
 if __name__ == "__main__":
