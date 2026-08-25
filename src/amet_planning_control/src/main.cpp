@@ -69,6 +69,8 @@ public:
       "corner_preview_min_angle_deg", 60.0);
     corner_preview_min_heading_change_rad_ = corner_preview_min_angle_deg * c_PI / 180.0;
     corner_preview_hold_sec_ = declare_parameter<float64>("corner_preview_hold_sec", 0.90);
+    obstacle_slow_distance_m_ = declare_parameter<float64>("obstacle_slow_distance_m", 1.50);
+    obstacle_slow_speed_mps_ = declare_parameter<float64>("obstacle_slow_speed_mps", 0.15);
 
     reverse_recovery_enabled_ = declare_parameter<bool>("reverse_recovery.enabled", true);
     reverse_recovery_confirmation_frames_ = declare_parameter<int>(
@@ -117,6 +119,9 @@ public:
       !IsFinite(corner_preview_min_heading_change_rad_) ||
       corner_preview_min_heading_change_rad_ <= 0.0 || corner_preview_min_heading_change_rad_ > c_PI ||
       !IsFinite(corner_preview_hold_sec_) || corner_preview_hold_sec_ < 0.0 ||
+      !IsFinite(obstacle_slow_distance_m_) || obstacle_slow_distance_m_ <= 0.0 ||
+      !IsFinite(obstacle_slow_speed_mps_) || obstacle_slow_speed_mps_ <= 0.0 ||
+      obstacle_slow_speed_mps_ > control_parameters_.maximum_speed_mps ||
       reverse_recovery_confirmation_frames_ < 1 ||
       !IsFinite(reverse_recovery_speed_mps_) || reverse_recovery_speed_mps_ <= 0.0 ||
       !IsFinite(reverse_recovery_distance_m_) || reverse_recovery_distance_m_ <= 0.0 ||
@@ -440,14 +445,24 @@ private:
     ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
       previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_);
     if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
+    float64 forward_speed_limit_mps = control_parameters_.maximum_speed_mps;
+    // 1단 장기 프리뷰의 전방 방해 장애물이 감속 거리 안에 있으면 회피 전에 속도를 낮춘다.
+    if (long_preview_plan.blocking_obstacle.valid &&
+      long_preview_plan.blocking_obstacle.longitudinal_m <= obstacle_slow_distance_m_)
+    {
+      forward_speed_limit_mps = std::min(forward_speed_limit_mps, obstacle_slow_speed_mps_);
+    }
     // 후진 직후에는 경로를 다시 안정적으로 잡을 때까지 전진 속도를 낮게 제한한다.
     const bool recovery_restart_active =
       last_reverse_recovery_completion_time_.nanoseconds() > 0 &&
       (now - last_reverse_recovery_completion_time_).seconds() <=
       reverse_recovery_restart_duration_sec_;
     if (recovery_restart_active) {
-      command.linear_velocity_mps = std::min(
-        command.linear_velocity_mps, reverse_recovery_restart_speed_mps_);
+      forward_speed_limit_mps = std::min(
+        forward_speed_limit_mps, reverse_recovery_restart_speed_mps_);
+    }
+    if (command.linear_velocity_mps > forward_speed_limit_mps) {
+      command.linear_velocity_mps = forward_speed_limit_mps;
       command.angular_velocity_rps = ClampValue(
         BicycleYawRate(command.linear_velocity_mps, command.steering_angle_rad,
         control_parameters_.wheelbase_m),
@@ -472,6 +487,8 @@ private:
   float64 corner_preview_distance_m_{1.80};
   float64 corner_preview_min_heading_change_rad_{60.0 * c_PI / 180.0};
   float64 corner_preview_hold_sec_{0.90};
+  float64 obstacle_slow_distance_m_{1.50};
+  float64 obstacle_slow_speed_mps_{0.15};
   bool reverse_recovery_enabled_{true};
   int reverse_recovery_confirmation_frames_{4};
   float64 reverse_recovery_speed_mps_{0.05};

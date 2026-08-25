@@ -106,6 +106,10 @@ amet_planning_control:
     corner_preview_min_angle_deg: 60.0
     corner_preview_hold_sec: 0.90
 
+    # 1단 장기 프리뷰 경로의 전방 장애물이 이 거리 안에 들어오면 회피 전에 감속한다.
+    obstacle_slow_distance_m: 1.50
+    obstacle_slow_speed_mps: 0.15
+
     # 모든 후보가 장애물 충돌로 막히거나 인지 기준경로가 없는 상태가 연속 확인되면
     # 한 번만 짧게 후진한다. 음수 조향은 후진 중 차량 헤딩을 왼쪽으로 돌린다.
     # 후방 장애물 검사를 사용하지 않으므로 실제 시험 전 속도·거리를 보수적으로 확인해야 한다.
