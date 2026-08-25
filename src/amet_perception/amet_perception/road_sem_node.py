@@ -77,24 +77,6 @@ class RoadSemNode(Node):
             self.get_logger().warning("OMP_WAIT_POLICY is not passive")
 
         # Path and drivable grid must share one exact vehicle-frame projection.
-        # 내참·자세를 **BEV 맵을 만들기 전에** 주입한다. bev.py 기본값은 Gazebo
-        # 유도라 실차에서 fx 가 30% 작고 피치가 2 deg 크다 — 곧은 경계가 V 자로
-        # 벌어지고 도로 폭이 0.562 m 로 나온다(실제 0.70). 값이 없으면 건드리지
-        # 않으므로 HSV 경로를 포함한 기존 동작은 그대로다.
-        fx = float(parameter("camera_fx", 0.0).value)
-        if fx > 0.0:
-            self.get_logger().info("intrinsics %s" % (lane_cv.apply_camera_intrinsics(
-                fx,
-                float(parameter("camera_fy", fx).value),
-                float(parameter("camera_cx", lane_cv.CX).value),
-                float(parameter("camera_cy", lane_cv.CY).value)),))
-        pitch = float(parameter("camera_pitch_down_deg", 0.0).value)
-        height = float(parameter("camera_height_m", 0.0).value)
-        if pitch > 0.0 or height > 0.0:
-            self.get_logger().info("pose %s" % (lane_cv.apply_camera_pose(
-                pitch if pitch > 0.0 else None,
-                height if height > 0.0 else None),))
-
         # 시맨틱 마스크에서 다섯 경로를 만들어 **그림자 토픽에만** 실어 보낸다.
         # HSV 를 만드는 bev_node 의 /amet/perception/planning_lane 은 건드리지 않는다 —
         # 두 소스를 같은 계약으로 나란히 두고 비교하는 것이 목적이다.

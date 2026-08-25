@@ -84,33 +84,6 @@ CX = IMAGE_WIDTH / 2.0
 CY = IMAGE_HEIGHT / 2.0
 
 
-def apply_camera_intrinsics(fx, fy=None, cx=None, cy=None):
-    """지면 투영에 쓸 내참을 **실행 시** 바꾼다. 기본값은 시뮬 값 그대로다.
-
-    위 상수는 Gazebo ``model.sdf`` 에서 유도한 **시뮬 카메라** 값이다. 실차 카메라는
-    다르다 (``config/vehicle/detector.yaml`` 실측):
-
-        fx  201.39 -> 261.559   (+30%)
-        cx  240.0  -> 231.820
-        cy  180.0  -> 169.603
-
-    fx 가 30% 틀리면 같은 픽셀이 30% 다른 각도를 뜻한다. 곧은 평행 경계가 BEV 에서
-    **V 자로 벌어지는 것**이 그 증상이다 (2026-08-25 실차 프레임에서 관측).
-
-    이 값들은 ``ground_to_pixel`` · ``build_metric_bev_map`` · 이미지 역투영이 모두
-    **호출 시점에 전역으로 읽는다.** 그래서 BEV 맵을 만들기 **전에** 부르면 된다.
-    부르지 않으면 시뮬 값이 유지되므로 기존 호출자는 영향이 없다.
-    """
-    global FX, FY, CX, CY
-    FX = float(fx)
-    FY = float(fy if fy is not None else fx)
-    if cx is not None:
-        CX = float(cx)
-    if cy is not None:
-        CY = float(cy)
-    return (FX, FY, CX, CY)
-
-
 # ============================================================
 # 2. SIM physical camera pose
 # ============================================================
@@ -742,39 +715,6 @@ def build_optical_to_base_rotation():
 R_BASE_FROM_OPTICAL = (
     build_optical_to_base_rotation()
 )
-
-
-def apply_camera_pose(pitch_down_deg=None, height_m=None):
-    """지면 투영에 쓸 카메라 **자세**를 실행 시 바꾼다. 기본값은 시뮬 값 그대로다.
-
-    ``CAMERA_PITCH_DOWN_DEG = 17`` 은 **시뮬 영상 정합용 경험값**이지 물리각이 아니다
-    (물리 틸트 명령은 15deg). 실차에서는 그 경험값이 맞지 않는다.
-
-    2026-08-25 실차 프레임으로 역산했다. 도로 폭 0.70 m 가 알려진 값이므로 그것으로
-    맞출 수 있다 — 폭의 **절대값**이 높이를, 폭이 거리에 따라 변하지 않는 것
-    (**기울기 0**)이 피치를 정한다:
-
-        피치   폭 중앙값   폭 기울기
-        13     0.846      +0.121
-        **15   0.690      +0.020**   <- 둘 다 맞는 유일한 값
-        17     0.562      -0.164     <- 현재 기본값
-        19     0.454      -0.334
-
-    높이 0.1382 m 는 그대로 맞았다. 피치만 실차에서 15deg 로 준다.
-
-    ``R_BASE_FROM_OPTICAL`` 과 ``CAMERA_POSITION`` 을 다시 만든다. BEV 맵을 만들기
-    **전에** 부른다. 부르지 않으면 시뮬 값이 유지되므로 기존 호출자는 영향이 없다.
-    """
-    global CAMERA_PITCH_DOWN_DEG, CAMERA_PITCH_DOWN_RAD
-    global R_BASE_FROM_OPTICAL, CAMERA_POSITION, CAMERA_Z
-    if pitch_down_deg is not None:
-        CAMERA_PITCH_DOWN_DEG = float(pitch_down_deg)
-        CAMERA_PITCH_DOWN_RAD = math.radians(CAMERA_PITCH_DOWN_DEG)
-        R_BASE_FROM_OPTICAL = build_optical_to_base_rotation()
-    if height_m is not None:
-        CAMERA_Z = float(height_m)
-        CAMERA_POSITION = np.array([CAMERA_X, CAMERA_Y, CAMERA_Z], dtype=np.float64)
-    return (CAMERA_PITCH_DOWN_DEG, float(CAMERA_POSITION[2]))
 
 
 CAMERA_POSITION = np.array(
