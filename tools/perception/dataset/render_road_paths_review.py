@@ -205,8 +205,11 @@ def main(argv=None):
                     help="기본 data/review/<오늘>_road_paths")
     ap.add_argument("--stride", type=int, default=30)
     ap.add_argument("--count", type=int, default=12)
+    # **검증 완료된 실차 보정값** (docs/camera-calibration.md). 바꾸지 않는다.
+    #   fx/fy 261.559   cx 231.820   cy 169.603   pitch 15.0   height 0.1382
+    # bev.py 기본값은 Gazebo 유도(시뮬)라 실차에 그대로 쓰면 안 된다.
     ap.add_argument("--fx", type=float, default=None,
-                    help="실차 내참. 주면 bev 기본(시뮬)값을 덮어쓴다")
+                    help="실차 내참 261.559. 주면 bev 기본(시뮬)값을 덮어쓴다")
     ap.add_argument("--fy", type=float, default=None)
     ap.add_argument("--cx", type=float, default=None)
     ap.add_argument("--cy", type=float, default=None)
