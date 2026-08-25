@@ -1,0 +1,829 @@
+{
+  "model": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/runs/semantic/road_binary_v3/weights/best_ncnn_model",
+  "data": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/2026-AMET/data/training/road_binary_v3/amet_road_binary.yaml",
+  "frames": 1714,
+  "sem": {
+    "iou": 0.9849573113998366,
+    "dice": 0.9924216563682395,
+    "boundary_abs_p95_m": 0.015000000000000013,
+    "outward_over_005_rate": 0.004492286828275979,
+    "connected_plausible_rate": 0.5840140023337222,
+    "empty_frames": 40,
+    "boundary_sample_count": 5899,
+    "validation_reasons": {
+      "ok": 1001,
+      "implausible_width": 673,
+      "empty": 40
+    },
+    "failure_examples": {
+      "ok": [],
+      "implausible_width": [
+        {
+          "stem": "20260822_194257_offset_right_000092",
+          "sample_widths_m": [
+            0.285,
+            0.34,
+            0.395,
+            0.455,
+            0.405
+          ],
+          "median_width_m": 0.395
+        },
+        {
+          "stem": "20260822_194257_offset_right_000093",
+          "sample_widths_m": [
+            0.275,
+            0.33,
+            0.39,
+            0.445,
+            0.395
+          ],
+          "median_width_m": 0.39
+        },
+        {
+          "stem": "20260822_194257_offset_right_000094",
+          "sample_widths_m": [
+            0.27,
+            0.325,
+            0.385,
+            0.445,
+            0.4
+          ],
+          "median_width_m": 0.385
+        },
+        {
+          "stem": "20260822_194257_offset_right_000095",
+          "sample_widths_m": [
+            0.265,
+            0.325,
+            0.385,
+            0.45,
+            0.405
+          ],
+          "median_width_m": 0.385
+        },
+        {
+          "stem": "20260822_194257_offset_right_000096",
+          "sample_widths_m": [
+            0.26,
+            0.325,
+            0.39,
+            0.46,
+            0.415
+          ],
+          "median_width_m": 0.39
+        },
+        {
+          "stem": "20260822_194257_offset_right_000097",
+          "sample_widths_m": [
+            0.26,
+            0.33,
+            0.4,
+            0.47,
+            0.43
+          ],
+          "median_width_m": 0.4
+        },
+        {
+          "stem": "20260822_194257_offset_right_000113",
+          "sample_widths_m": [
+            0.225,
+            0.31,
+            0.395,
+            0.485,
+            0.46
+          ],
+          "median_width_m": 0.395
+        },
+        {
+          "stem": "20260822_194257_offset_right_000114",
+          "sample_widths_m": [
+            0.21,
+            0.295,
+            0.38,
+            0.465,
+            0.445
+          ],
+          "median_width_m": 0.38
+        },
+        {
+          "stem": "20260822_194257_offset_right_000115",
+          "sample_widths_m": [
+            0.2,
+            0.285,
+            0.365,
+            0.45,
+            0.425
+          ],
+          "median_width_m": 0.365
+        },
+        {
+          "stem": "20260822_194257_offset_right_000116",
+          "sample_widths_m": [
+            0.19,
+            0.27,
+            0.35,
+            0.435,
+            0.405
+          ],
+          "median_width_m": 0.35
+        }
+      ],
+      "empty": [
+        {
+          "stem": "20260822_194257_offset_right_001049",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001050",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001051",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001052",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001053",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001054",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001055",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001056",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001057",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_001058",
+          "sample_widths_m": []
+        }
+      ]
+    },
+    "outward_examples": [
+      {
+        "stem": "20260822_194257_offset_right_000168",
+        "x_m": 0.5,
+        "right_error_m": 0.0050000000000000044,
+        "left_error_m": 0.08000000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.08000000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000169",
+        "x_m": 0.5,
+        "right_error_m": 0.0,
+        "left_error_m": 0.09000000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09000000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000170",
+        "x_m": 0.5,
+        "right_error_m": 0.0050000000000000044,
+        "left_error_m": 0.09500000000000003,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09500000000000003
+      },
+      {
+        "stem": "20260822_194257_offset_right_000171",
+        "x_m": 0.5,
+        "right_error_m": 0.0,
+        "left_error_m": 0.09999999999999998,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09999999999999998
+      },
+      {
+        "stem": "20260822_194257_offset_right_000173",
+        "x_m": 0.5,
+        "right_error_m": 0.015000000000000013,
+        "left_error_m": 0.09000000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09000000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000174",
+        "x_m": 0.5,
+        "right_error_m": 0.024999999999999967,
+        "left_error_m": 0.065,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.065
+      },
+      {
+        "stem": "20260822_194257_offset_right_000175",
+        "x_m": 0.5,
+        "right_error_m": 0.020000000000000018,
+        "left_error_m": 0.07500000000000001,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.07500000000000001
+      },
+      {
+        "stem": "20260822_194257_offset_right_000176",
+        "x_m": 0.5,
+        "right_error_m": 0.020000000000000018,
+        "left_error_m": 0.09000000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09000000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000177",
+        "x_m": 0.5,
+        "right_error_m": 0.014999999999999958,
+        "left_error_m": 0.07500000000000001,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.07500000000000001
+      },
+      {
+        "stem": "20260822_194257_offset_right_000178",
+        "x_m": 0.5,
+        "right_error_m": 0.02999999999999997,
+        "left_error_m": 0.07500000000000001,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.07500000000000001
+      },
+      {
+        "stem": "20260822_194257_offset_right_000179",
+        "x_m": 0.5,
+        "right_error_m": 0.024999999999999967,
+        "left_error_m": 0.07,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.07
+      },
+      {
+        "stem": "20260822_194257_offset_right_000180",
+        "x_m": 0.5,
+        "right_error_m": 0.010000000000000009,
+        "left_error_m": 0.08500000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.08500000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000181",
+        "x_m": 0.5,
+        "right_error_m": 0.015000000000000013,
+        "left_error_m": 0.08500000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.08500000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000182",
+        "x_m": 0.5,
+        "right_error_m": 0.010000000000000009,
+        "left_error_m": 0.09500000000000003,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09500000000000003
+      },
+      {
+        "stem": "20260822_194257_offset_right_000183",
+        "x_m": 0.5,
+        "right_error_m": 0.010000000000000009,
+        "left_error_m": 0.09500000000000003,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09500000000000003
+      },
+      {
+        "stem": "20260822_194257_offset_right_000184",
+        "x_m": 0.5,
+        "right_error_m": 0.010000000000000009,
+        "left_error_m": 0.09999999999999998,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09999999999999998
+      },
+      {
+        "stem": "20260822_194257_offset_right_000582",
+        "x_m": 0.5,
+        "right_error_m": 0.0,
+        "left_error_m": 0.06,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.06
+      },
+      {
+        "stem": "20260822_194257_offset_right_000583",
+        "x_m": 0.5,
+        "right_error_m": 0.0,
+        "left_error_m": 0.065,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.065
+      },
+      {
+        "stem": "20260822_194257_offset_right_001024",
+        "x_m": 1.0,
+        "right_error_m": -0.565,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.565,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_001025",
+        "x_m": 1.0,
+        "right_error_m": -0.56,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.56,
+        "left_outward_m": 0.0
+      }
+    ]
+  },
+  "cv": {
+    "iou": 0.683031911292247,
+    "dice": 0.8116684023748653,
+    "boundary_abs_p95_m": 0.14,
+    "outward_over_005_rate": 0.012440758293838863,
+    "connected_plausible_rate": 0.24795799299883314,
+    "empty_frames": 217,
+    "boundary_sample_count": 5064,
+    "validation_reasons": {
+      "ok": 425,
+      "implausible_width": 1070,
+      "empty": 217,
+      "insufficient_near_rows": 2
+    },
+    "failure_examples": {
+      "ok": [],
+      "implausible_width": [
+        {
+          "stem": "20260822_194257_offset_right_000087",
+          "sample_widths_m": [
+            0.26,
+            0.325,
+            0.39,
+            0.46,
+            0.42
+          ],
+          "median_width_m": 0.39
+        },
+        {
+          "stem": "20260822_194257_offset_right_000088",
+          "sample_widths_m": [
+            0.25,
+            0.31,
+            0.375,
+            0.44,
+            0.395
+          ],
+          "median_width_m": 0.375
+        },
+        {
+          "stem": "20260822_194257_offset_right_000089",
+          "sample_widths_m": [
+            0.235,
+            0.295,
+            0.35,
+            0.415,
+            0.365
+          ],
+          "median_width_m": 0.35
+        },
+        {
+          "stem": "20260822_194257_offset_right_000090",
+          "sample_widths_m": [
+            0.22,
+            0.275,
+            0.335,
+            0.395,
+            0.34
+          ],
+          "median_width_m": 0.335
+        },
+        {
+          "stem": "20260822_194257_offset_right_000091",
+          "sample_widths_m": [
+            0.21,
+            0.265,
+            0.32,
+            0.38,
+            0.325
+          ],
+          "median_width_m": 0.32
+        },
+        {
+          "stem": "20260822_194257_offset_right_000092",
+          "sample_widths_m": [
+            0.2,
+            0.255,
+            0.31,
+            0.37,
+            0.315
+          ],
+          "median_width_m": 0.31
+        },
+        {
+          "stem": "20260822_194257_offset_right_000093",
+          "sample_widths_m": [
+            0.19,
+            0.245,
+            0.3,
+            0.36,
+            0.305
+          ],
+          "median_width_m": 0.3
+        },
+        {
+          "stem": "20260822_194257_offset_right_000094",
+          "sample_widths_m": [
+            0.185,
+            0.24,
+            0.3,
+            0.36,
+            0.31
+          ],
+          "median_width_m": 0.3
+        },
+        {
+          "stem": "20260822_194257_offset_right_000095",
+          "sample_widths_m": [
+            0.18,
+            0.24,
+            0.305,
+            0.365,
+            0.32
+          ],
+          "median_width_m": 0.305
+        },
+        {
+          "stem": "20260822_194257_offset_right_000096",
+          "sample_widths_m": [
+            0.18,
+            0.245,
+            0.31,
+            0.375,
+            0.33
+          ],
+          "median_width_m": 0.31
+        }
+      ],
+      "empty": [
+        {
+          "stem": "20260822_194257_offset_right_000198",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000199",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000200",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000201",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000202",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000203",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000204",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000205",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000206",
+          "sample_widths_m": []
+        },
+        {
+          "stem": "20260822_194257_offset_right_000207",
+          "sample_widths_m": []
+        }
+      ],
+      "insufficient_near_rows": [
+        {
+          "stem": "20260822_194257_offset_right_001626",
+          "sample_widths_m": [
+            0.095,
+            0.045
+          ]
+        },
+        {
+          "stem": "20260822_194257_offset_right_001627",
+          "sample_widths_m": [
+            0.075,
+            0.0
+          ]
+        }
+      ]
+    },
+    "outward_examples": [
+      {
+        "stem": "20260822_194257_offset_right_000074",
+        "x_m": 0.75,
+        "right_error_m": -0.245,
+        "left_error_m": -0.065,
+        "right_outward_m": 0.245,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000077",
+        "x_m": 0.75,
+        "right_error_m": -0.28,
+        "left_error_m": -0.044999999999999984,
+        "right_outward_m": 0.28,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000091",
+        "x_m": 0.75,
+        "right_error_m": -0.475,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.475,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000091",
+        "x_m": 1.0,
+        "right_error_m": -0.73,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.73,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000168",
+        "x_m": 0.5,
+        "right_error_m": 0.35500000000000004,
+        "left_error_m": 0.08000000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.08000000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000178",
+        "x_m": 0.5,
+        "right_error_m": 0.245,
+        "left_error_m": 0.07500000000000001,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.07500000000000001
+      },
+      {
+        "stem": "20260822_194257_offset_right_000179",
+        "x_m": 0.5,
+        "right_error_m": 0.22499999999999998,
+        "left_error_m": 0.07,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.07
+      },
+      {
+        "stem": "20260822_194257_offset_right_000180",
+        "x_m": 0.5,
+        "right_error_m": 0.20000000000000007,
+        "left_error_m": 0.08500000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.08500000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000181",
+        "x_m": 0.5,
+        "right_error_m": 0.19000000000000006,
+        "left_error_m": 0.08500000000000002,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.08500000000000002
+      },
+      {
+        "stem": "20260822_194257_offset_right_000182",
+        "x_m": 0.5,
+        "right_error_m": 0.17500000000000004,
+        "left_error_m": 0.09500000000000003,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09500000000000003
+      },
+      {
+        "stem": "20260822_194257_offset_right_000183",
+        "x_m": 0.5,
+        "right_error_m": 0.16500000000000004,
+        "left_error_m": 0.09500000000000003,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09500000000000003
+      },
+      {
+        "stem": "20260822_194257_offset_right_000184",
+        "x_m": 0.5,
+        "right_error_m": 0.15500000000000003,
+        "left_error_m": 0.09999999999999998,
+        "right_outward_m": 0.0,
+        "left_outward_m": 0.09999999999999998
+      },
+      {
+        "stem": "20260822_194257_offset_right_000668",
+        "x_m": 0.75,
+        "right_error_m": -0.54,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.54,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000669",
+        "x_m": 0.75,
+        "right_error_m": -0.5800000000000001,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.5800000000000001,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000670",
+        "x_m": 0.75,
+        "right_error_m": -0.62,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.62,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000671",
+        "x_m": 0.75,
+        "right_error_m": -0.635,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.635,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000672",
+        "x_m": 0.75,
+        "right_error_m": -0.5800000000000001,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.5800000000000001,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000673",
+        "x_m": 0.75,
+        "right_error_m": -0.555,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.555,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000673",
+        "x_m": 1.0,
+        "right_error_m": -0.78,
+        "left_error_m": -0.53,
+        "right_outward_m": 0.78,
+        "left_outward_m": 0.0
+      },
+      {
+        "stem": "20260822_194257_offset_right_000674",
+        "x_m": 0.75,
+        "right_error_m": -0.555,
+        "left_error_m": 0.0,
+        "right_outward_m": 0.555,
+        "left_outward_m": 0.0
+      }
+    ]
+  },
+  "target": {
+    "iou": 1.0,
+    "dice": 1.0,
+    "boundary_abs_p95_m": 0.0,
+    "outward_over_005_rate": 0.0,
+    "connected_plausible_rate": 0.5898483080513419,
+    "empty_frames": 0,
+    "boundary_sample_count": 6033,
+    "validation_reasons": {
+      "ok": 1011,
+      "implausible_width": 703
+    },
+    "failure_examples": {
+      "ok": [],
+      "implausible_width": [
+        {
+          "stem": "20260822_194257_offset_right_000092",
+          "sample_widths_m": [
+            0.285,
+            0.34,
+            0.395,
+            0.455,
+            0.405
+          ],
+          "median_width_m": 0.395
+        },
+        {
+          "stem": "20260822_194257_offset_right_000093",
+          "sample_widths_m": [
+            0.275,
+            0.33,
+            0.39,
+            0.45,
+            0.4
+          ],
+          "median_width_m": 0.39
+        },
+        {
+          "stem": "20260822_194257_offset_right_000094",
+          "sample_widths_m": [
+            0.27,
+            0.325,
+            0.385,
+            0.45,
+            0.4
+          ],
+          "median_width_m": 0.385
+        },
+        {
+          "stem": "20260822_194257_offset_right_000095",
+          "sample_widths_m": [
+            0.265,
+            0.325,
+            0.39,
+            0.45,
+            0.405
+          ],
+          "median_width_m": 0.39
+        },
+        {
+          "stem": "20260822_194257_offset_right_000096",
+          "sample_widths_m": [
+            0.26,
+            0.325,
+            0.39,
+            0.46,
+            0.415
+          ],
+          "median_width_m": 0.39
+        },
+        {
+          "stem": "20260822_194257_offset_right_000097",
+          "sample_widths_m": [
+            0.26,
+            0.33,
+            0.4,
+            0.47,
+            0.435
+          ],
+          "median_width_m": 0.4
+        },
+        {
+          "stem": "20260822_194257_offset_right_000113",
+          "sample_widths_m": [
+            0.225,
+            0.31,
+            0.395,
+            0.485,
+            0.46
+          ],
+          "median_width_m": 0.395
+        },
+        {
+          "stem": "20260822_194257_offset_right_000114",
+          "sample_widths_m": [
+            0.21,
+            0.295,
+            0.38,
+            0.465,
+            0.44
+          ],
+          "median_width_m": 0.38
+        },
+        {
+          "stem": "20260822_194257_offset_right_000115",
+          "sample_widths_m": [
+            0.2,
+            0.285,
+            0.365,
+            0.45,
+            0.425
+          ],
+          "median_width_m": 0.365
+        },
+        {
+          "stem": "20260822_194257_offset_right_000116",
+          "sample_widths_m": [
+            0.19,
+            0.27,
+            0.35,
+            0.435,
+            0.405
+          ],
+          "median_width_m": 0.35
+        }
+      ]
+    },
+    "outward_examples": []
+  },
+  "parity": {
+    "reference_model": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/runs/semantic/road_binary_v3/weights/best.pt",
+    "class_map_iou": 0.9999935523568314
+  },
+  "gates": {
+    "boundary_p95_le_003": true,
+    "outward_over_005_lt_0005": true,
+    "connected_ge_099": false,
+    "empty_zero": false,
+    "safer_than_cv": true,
+    "pt_ncnn_iou_ge_099": true
+  }
+}
