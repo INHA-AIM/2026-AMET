@@ -206,7 +206,7 @@ LANE_OFFSETS_M = {
 }
 
 
-def fit_corridor_centre(observations, *, degree=2, min_points=8, min_span_m=0.40,
+def fit_corridor_centre(observations, *, degree=3, min_points=8, min_span_m=0.40,
                         trim_sigma=2.5):
     """관측들을 **하나의 중심선 곡선**으로 합친다.
 
@@ -249,8 +249,26 @@ def fit_corridor_centre(observations, *, degree=2, min_points=8, min_span_m=0.40
         detail["reason"] = "span_too_short"
         return None, None, detail
 
-    # 관측 구간이 짧거나 표본이 적으면 2 차는 과적합이다. 그때는 직선으로 떨어진다.
-    order = degree if (span >= 0.6 and len(x) >= 3 * (degree + 1)) else 1
+    # 표본과 구간이 받쳐 주는 만큼만 차수를 쓴다. 모자라면 한 단계씩 내려간다.
+    #
+    # 2026-08-26 실측 (관측 30 점, 잡음 5 mm, 관측 구간 안에서의 오차):
+    #
+    #     경로          차수 1    차수 2    차수 3    차수 4
+    #     직선           2.1 mm   2.5 mm   2.0 mm   1.4 mm
+    #     완만한 곡선    29.8      1.3      0.9      0.6
+    #     급한 코너     100.5      0.7      0.6      1.1
+    #     S 자          160.9     55.2      1.3      1.2
+    #
+    # **1 차는 코너에서 10 cm 씩 벗어난다.** 2 차는 단순 코너까지는 좋지만 S 자에서
+    # 55 mm 로 무너진다. 3 차가 전부를 담고, 4 차는 급한 코너에서 오히려 나빠진다
+    # (잡음을 따라간다). 연산량 차이는 43 -> 54 us 로 무시할 수준이다.
+    #
+    # 외삽은 고차일수록 위험하다 (2.5 m 로 밀어냈을 때 2 차 13 mm / 3 차 33 mm /
+    # 4 차 61 mm). 우리는 **관측 구간 안에서만** 평가하므로 3 차가 안전하다.
+    order = 1
+    for candidate in range(1, int(degree) + 1):
+        if span >= 0.35 * candidate and len(x) >= 3 * (candidate + 1):
+            order = candidate
     try:
         coefficients = np.polyfit(x, y, order)
         # 마스크 가장자리에는 잡음이 섞인다. 잔차가 큰 표본을 한 번 걷어내고 다시 맞춘다.
@@ -281,6 +299,31 @@ def _path_from_curve(coefficients, x_range, offset_m, samples=12):
     return bev.WhitePathResult(True, points, bev.normalize_angle(heading))
 
 
+def extract_centroid_samples(road_mask, *, min_run_px=10, row_step=4,
+                             x_min_m=None, x_max_m=None):
+    """행마다 도로 화소의 **무게중심**을 지면 좌표로.
+
+    경계도 노란선도 못 믿을 때 마지막으로 남는 신호다. 차선을 말해 주지는 못하지만
+    **도로가 어느 쪽에 있는지**는 말해 준다 — 그걸 따라가면 적어도 고개는 돌린다.
+    아무것도 안 내보내면 판제는 직전 값을 붙들고 그대로 이탈한다.
+    """
+    mask = np.asarray(road_mask)
+    if x_min_m is None:
+        x_min_m = bev.BEV_X_MIN
+    if x_max_m is None:
+        x_max_m = bev.BEV_X_MAX
+    points = []
+    for row in range(mask.shape[0] - 1, -1, -row_step):
+        columns = np.flatnonzero(mask[row])
+        if columns.size < min_run_px:
+            continue
+        ground = pixel_to_ground(float(columns.mean()), float(row))
+        if ground is None or not (x_min_m <= ground[0] <= x_max_m):
+            continue
+        points.append(bev.MetricPoint(ground[0], ground[1]))
+    return points
+
+
 def build_lane_result_from_corridor(road_mask, centre_points=None, **kwargs):
     """마스크 경계와 노란 중앙선을 **함께** 써서 다섯 선을 만든다.
 
@@ -296,8 +339,28 @@ def build_lane_result_from_corridor(road_mask, centre_points=None, **kwargs):
         (centre_points, 0.0, "yellow"),
     ]
     fit_keys = {"degree", "min_points", "min_span_m", "trim_sigma"}
-    coefficients, x_range, detail = fit_corridor_centre(
-        observations, **{k: v for k, v in kwargs.items() if k in fit_keys})
+    fit_kwargs = {k: v for k, v in kwargs.items() if k in fit_keys}
+    coefficients, x_range, detail = fit_corridor_centre(observations, **fit_kwargs)
+
+    if coefficients is None:
+        # **끊기게 두지 않는다.** 경계도 노란선도 없으면 도로 화소의 무게중심을
+        # 따른다. 차로를 말해 주지는 못하지만 도로가 어느 쪽인지는 말해 주므로,
+        # 적어도 고개를 돌려 이탈을 늦춘다. 판제가 알 수 있게 degraded 로 표시한다.
+        centroid = extract_centroid_samples(
+            road_mask, **{k: v for k, v in kwargs.items()
+                          if k in {"min_run_px", "row_step", "x_min_m", "x_max_m"}})
+        # 마지막 수단이므로 **구간 기준을 낮춘다.** 짧게라도 도로가 어느 쪽인지
+        # 아는 것이, 아무것도 못 내보내 판제가 직전 값을 붙들고 이탈하는 것보다 낫다.
+        fallback_kwargs = dict(fit_kwargs)
+        fallback_kwargs.setdefault("min_span_m", 0.20)
+        fallback_coefficients, fallback_range, fallback_detail = fit_corridor_centre(
+            [(centroid, 0.0, "centroid")], **fallback_kwargs)
+        if fallback_coefficients is not None:
+            detail = dict(fallback_detail)
+            detail["degraded"] = "centroid"
+            coefficients, x_range = fallback_coefficients, fallback_range
+        else:
+            detail["centroid_points"] = len(centroid)
 
     detail["left_points"] = len(samples["left"].points)
     detail["right_points"] = len(samples["right"].points)

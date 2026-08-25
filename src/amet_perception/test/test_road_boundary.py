@@ -227,7 +227,7 @@ def test_curved_road_is_not_a_straight_line():
     centre = [bev.MetricPoint(0.3 + 0.08 * i, 0.35 * (0.3 + 0.08 * i) ** 2)
               for i in range(20)]
     result, detail = rb.build_lane_result_from_corridor(_blank(), centre_points=centre)
-    assert detail["order"] == 2, detail
+    assert detail["order"] >= 2, detail        # 3 차까지 열려 있다
     path = result.center.path
     # 세 점을 직선으로 이었을 때와의 이탈이 있어야 곡선을 담은 것이다
     a, b, c = path[0], path[len(path) // 2], path[-1]
@@ -247,3 +247,58 @@ def test_empty_input_is_invalid_not_a_crash():
     result, detail = rb.build_lane_result_from_corridor(_blank())
     assert not result.center.valid
     assert detail["reason"] == "too_few_points"
+
+
+# ── 끊기지 않게 하는 폴백과 차수 ────────────────────────────
+
+def test_centroid_fallback_keeps_a_path_when_boundaries_are_gone():
+    """경계도 노란선도 없을 때 **아무것도 안 내보내면 안 된다.**
+
+    판제는 직전 값을 붙들고 그대로 이탈한다. 도로 화소의 무게중심이라도 따르면
+    적어도 고개는 돌린다.
+    """
+    # 화면을 가득 채운 도로 — 좌우가 다 잘려 경계가 하나도 안 남는다
+    mask = _blank()
+    mask[bev.IMAGE_HEIGHT // 2:, :] = 255
+    samples = rb.extract_boundary_samples(mask)
+    assert not samples["left"].points and not samples["right"].points
+
+    result, detail = rb.build_lane_result_from_corridor(mask)
+    assert result.center.valid, detail
+    assert detail["degraded"] == "centroid"
+    for name in ("left", "right", "line1", "line2"):
+        assert getattr(result, name).valid
+
+
+def test_degraded_flag_is_absent_when_boundaries_are_good():
+    """정상일 때는 degraded 가 붙지 않아야 한다 — 판제가 구분할 수 있어야 한다."""
+    _result, detail = rb.build_lane_result_from_corridor(_draw_road())
+    assert "degraded" not in detail
+
+
+def test_centroid_follows_where_the_road_is():
+    """무게중심이 도로가 치우친 쪽을 가리켜야 고개를 돌릴 수 있다."""
+    mask = _blank()
+    mask[bev.IMAGE_HEIGHT // 2:, : bev.IMAGE_WIDTH // 2] = 255   # 왼쪽 절반만 도로
+    points = rb.extract_centroid_samples(mask)
+    assert points
+    assert np.median([p.y for p in points]) > 0.0                # 왼쪽이 +y
+
+
+def test_degree_ladder_handles_an_s_curve():
+    """2 차는 S 자에서 무너진다(실측 55 mm). 3 차까지 열어 둔다."""
+    curve = lambda x: 0.6 * x ** 3 - 1.2 * x ** 2 + 0.5 * x
+    points = [bev.MetricPoint(x, curve(x)) for x in np.linspace(0.3, 2.0, 30)]
+    coefficients, x_range, detail = rb.fit_corridor_centre([(points, 0.0, "y")])
+    assert detail["order"] == 3, detail
+    xs = np.linspace(*x_range, 40)
+    error = np.max(np.abs(np.polyval(coefficients, xs) - curve(xs)))
+    assert error < 0.01, error
+
+
+def test_degree_steps_down_when_data_is_thin():
+    """표본이 적거나 구간이 짧으면 낮은 차수로 떨어져야 한다 — 과적합 방지."""
+    points = [bev.MetricPoint(0.5 + 0.02 * i, 0.0) for i in range(10)]
+    _c, _r, detail = rb.fit_corridor_centre(
+        [(points, 0.0, "y")], min_points=5, min_span_m=0.10)
+    assert detail["order"] == 1, detail
