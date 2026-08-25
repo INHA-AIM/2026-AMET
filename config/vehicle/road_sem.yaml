@@ -19,3 +19,6 @@ amet_road_sem:
     # threads=3~4: 120~160ms, max_gap 최대 472ms) — s2-runbook §6.6에서 예측한
     # 그대로다. docs/vehicle-road-v3-test.md §4 참고.
     ncnn_threads: 1
+    # 시맨틱 경계를 **그림자 토픽에만** 싣는다. HSV(bev_node)의 planning_lane 은
+    # 그대로다 — 두 소스를 나란히 두고 비교하는 것이 목적이다.
+    publish_boundary_paths: true

@@ -1,6 +1,6 @@
 {
-  "model": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/runs/semantic/road_binary_v3/weights/best_ncnn_model",
-  "data": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/2026-AMET/data/training/road_binary_v3/amet_road_binary.yaml",
+  "model": "models/road_segmentation/v3_binary/best_ncnn_model",
+  "data": "data/training/road_binary_v3/amet_road_binary.yaml",
   "frames": 1714,
   "sem": {
     "iou": 0.9849573113998366,
@@ -815,7 +815,7 @@
     "outward_examples": []
   },
   "parity": {
-    "reference_model": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/runs/semantic/road_binary_v3/weights/best.pt",
+    "reference_model": "models/road_segmentation/v3_binary/weights/best.pt",
     "class_map_iou": 0.9999935523568314
   },
   "gates": {

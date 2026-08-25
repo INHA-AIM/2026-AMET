@@ -37,9 +37,9 @@ def _launch_nodes(context):
     )
 
     # road_source 로 **정확히 하나만** 띄운다. 둘 다 띄우면 같은 planning_lane 토픽에
-    # 두 발행자가 붙어 판제가 두 소스의 메시지를 번갈아 받는다 — 어느 쪽보다도 나쁘다.
+    # 발행자가 둘 붙어 판제가 두 소스의 메시지를 번갈아 받는다 — 어느 쪽보다도 나쁘다.
     #
-    #   cv  : bev_node (HSV 흰선·노란선). 지금까지의 동작
+    #   cv  : bev_node (HSV 흰선·노란선). **기본값이고 지금까지의 동작 그대로다**
     #   sem : road_sem_node (학습 마스크). 같은 계약에 다섯 경로까지 채운다
     #
     # bev_node 는 planning_lane 말고 **/camera/tilt 도 발행**한다. sem 으로 바꾸면
@@ -160,13 +160,16 @@ def generate_launch_description():
                 "road_source",
                 default_value="cv",
                 choices=["cv", "sem"],
-                description="planning_lane 을 낼 소스. sem 은 학습 마스크에서 다섯 경로까지 채운다",
+                description=(
+                    "planning_lane 을 낼 소스. 기본 cv 는 지금까지의 동작 그대로이고, "
+                    "sem 은 학습 마스크에서 다섯 경로까지 채운다"
+                ),
             ),
             DeclareLaunchArgument(
                 "road_model_path",
                 default_value=PathJoinSubstitution([
                     FindPackageShare("amet_bringup"),
-                    "models", "road_segmentation", "real_mix_v1", "best_ncnn_model",
+                    "models", "road_segmentation", "v4_real_mix", "best_ncnn_model",
                 ]),
                 description="road_source:=sem 일 때 쓸 NCNN 디렉터리",
             ),

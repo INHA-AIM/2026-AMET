@@ -526,11 +526,11 @@ artifacts:
   deploy_path: models/road_segmentation/v3_binary/best_ncnn_model
   evaluation: models/road_segmentation/v3_binary/evaluation.json
   checksums:
-    best_ncnn_model/metadata.yaml: 727e5e5f2ea4458f65b859bfb1b18ea0ca8bd775e644354f86df500d7b199214
+    best_ncnn_model/metadata.yaml: 8d28d03fbd944c8022298750a1a65639be88bc8c5f3ec31c25a34e732f3afe52
     best_ncnn_model/model.ncnn.bin: 6a250f5d97b8efba3fb0e873ea1dfba6b9359f8802ff1de21796f5db261704a4
     best_ncnn_model/model.ncnn.param: 078ba4d95b251bd5bf753a14f6c695dcee1e798c1d33892d87748011f1e1ff18
-    best_ncnn_model/model_ncnn.py: 81ed31644e772bcd04e0e30d4df041e0c035f279e9a63926ba8a61153bf029ad
-    evaluation.json: 5131ff9fd55d1780e6031012481240b066d227b602138411a698b2e8efbd8258
+    best_ncnn_model/model_ncnn.py: d27aa1b6958792a8e95795831f98b36bb4e730db4d8181913732885a56ee6fe3
+    evaluation.json: b5ec1f0d98151900e61d2b6a540d7d160a3459d26f2ddd8c11def71198729b6b
     weights/best.pt: da60e62227246dc35b989e3d82bffde0de76af92d5ed498c33f07d8ae3a22b75
   selected: false
   status: candidate — 시험용. 채택 아님
@@ -572,3 +572,67 @@ artifacts:
       ±0.5 m 뿐이라 도로가 창을 넘는 구간에서 경계를 관측하지 못한다.
       실차 적용 전에 창 크기와 기준을 다시 잡아야 한다.
   status: 시뮬 시험용 후보 (실차 미검증)
+- id: road-sem_v4_real-mix
+  created_at: '2026-08-25T23:40:00+09:00'
+  git_commit: 7b2f2a9
+  task: semantic
+  classes:
+  - road
+  architecture: yolo26n-sem
+  source_model: road_sim2real_v1/weights/last.pt
+  dataset: road_real_mix_20260825_v1
+  dataset_composition:
+    sim_unique: 5381
+    real_unique: 1592
+    batch_exposure_sim: 0.60002
+    batch_exposure_real: 0.39998
+    real_holdout_session: '20260825_171345'
+  training:
+    epochs: 40
+    best_epoch: 8
+    optimizer: AdamW
+    imgsz: 320
+    seed: 9
+  export:
+    format: ncnn
+    imgsz:
+    - 192
+    - 320
+    batch: 1
+    ncnn_fp16: false
+  metrics:
+    real_holdout_frames: 19
+    real_holdout_miou_pt: 0.97109
+    real_holdout_miou_ncnn: 0.9716251583946187
+    real_holdout_pixel_accuracy_pt: 0.99071
+    pt_ncnn_class_map_iou: 1.0
+    sim_holdout_frames: 1714
+    sim_holdout_miou: 0.9925832748
+    sim_holdout_relative_change: -0.000698
+    catastrophic_forgetting_gate: pass
+  acceptance:
+    user_reviewed_raw_vehicle_bag_videos: 9
+    user_reviewed_raw_vehicle_bag_frames: 10791
+    temporal_or_ensemble_postprocess_used: false
+    note: PT 순수 추론 영상을 사용자가 실차 주행용으로 채택했고 NCNN class-map parity 1.0을 확인했다.
+  legacy_bev_gates:
+    boundary_p95_le_003: false
+    outward_over_005_lt_0005: false
+    connected_ge_099: false
+    empty_zero: false
+    safer_than_cv: false
+    pt_ncnn_iou_ge_099: true
+    note: 실차 human holdout의 순수 mask IoU는 0.9716이지만, 시뮯 카메라 기하를 전제한 legacy BEV gate는 실차 캘리브레이션 평가로 사용하지 않는다.
+  artifact_path: models/road_segmentation/v4_real_mix
+  deploy_path: models/road_segmentation/v4_real_mix/best_ncnn_model
+  evaluation: models/road_segmentation/v4_real_mix/evaluation.json
+  checksums:
+    best_ncnn_model/metadata.yaml: 57c2b3d3e0b68de9ee57f20561d5a6acc5371521aaa3ebbe7970e0b7bc98aebc
+    best_ncnn_model/model.ncnn.bin: 86bf568696970235ccd87848451bd96c5ea9a3280b5bb714b84450c3150cf423
+    best_ncnn_model/model.ncnn.param: 078ba4d95b251bd5bf753a14f6c695dcee1e798c1d33892d87748011f1e1ff18
+    best_ncnn_model/model_ncnn.py: d27aa1b6958792a8e95795831f98b36bb4e730db4d8181913732885a56ee6fe3
+    evaluation.json: 5d927d06fa78266a21f31d024ab1acf83564a1c43bfddf3a66b7553447cff03d
+    weights/best.pt: 7202ad7fdcdbc901c0ca9622709807b1eccff737e6bd05a35c5984e5f0d87ad5
+  selected: true
+  status: 현재 실차 road semantic 배포본
+  supersedes: road-sem_v3_binary

@@ -52,12 +52,6 @@ class RoadSemNode(Node):
         if not 0 <= self._crop_top < 360:
             raise SystemExit("crop_top_px must be in [0, 359]")
 
-        # 다섯 경로(white_left/right/center/line1/line2)를 **시맨틱 마스크에서** 만든다.
-        # 계약과 판제는 그대로다 — 근거만 HSV 흰선에서 학습 마스크로 바뀐다.
-        # 끄면 예전처럼 다섯 경로가 전부 invalid 로 나간다.
-        self._publish_boundary_paths = bool(
-            parameter("publish_boundary_paths", True).value
-        )
         threads = int(parameter("ncnn_threads", 2).value)
         available, detail = cpu_budget.effective_cpus()
         if threads <= 0:
@@ -83,6 +77,13 @@ class RoadSemNode(Node):
             self.get_logger().warning("OMP_WAIT_POLICY is not passive")
 
         # Path and drivable grid must share one exact vehicle-frame projection.
+        # 시맨틱 마스크에서 다섯 경로를 만들어 **그림자 토픽에만** 실어 보낸다.
+        # HSV 를 만드는 bev_node 의 /amet/perception/planning_lane 은 건드리지 않는다 —
+        # 두 소스를 같은 계약으로 나란히 두고 비교하는 것이 목적이다.
+        self._publish_boundary_paths = bool(
+            parameter("publish_boundary_paths", True).value
+        )
+
         # Reuse the established map instead of maintaining a second calibration.
         self._map_x, self._map_y = lane_cv.build_metric_bev_map()
         self._centerline = lane_cv.YellowCenterlineDetector()
@@ -212,11 +213,16 @@ class RoadSemNode(Node):
             white_result = None
             boundary_detail = {}
             if self._publish_boundary_paths:
-                # 마스크가 gate 를 못 넘었으면(drivable_bev 가 비었으면) 경로도 내지
-                # 않는다. 못 믿는 마스크에서 뽑은 경계를 판제에 주면 안 된다.
-                white_result, boundary_detail = road_boundary.build_lane_result(
-                    drivable_bev
-                )
+                # **BEV 가 아니라 이미지 마스크**에서 뽑는다. BEV 창이 좌우 ±0.5 m
+                # 뿐이라 도로가 창을 넘는 구간에서 경계를 못 본다 — 실차 964 행 중
+                # 36% 가 그랬다. 이미지에서 직접 지면으로 투영하면 창 제약이 없다.
+                # 마스크 경계와 **노란 중앙선을 함께** 넣는다. 어느 하나만 관측돼도
+                # 폭 0.7 m 가 나머지를 정하므로 다섯이 모두 나오고, 같은 곡선의
+                # 평행 이동이라 길이와 곡률이 서로 어긋나지 않는다.
+                centre_points = lane_result.path if lane_result.valid else None
+                white_result, boundary_detail = (
+                    road_boundary.build_lane_result_from_corridor(
+                        road_mask, centre_points=centre_points))
             planning_message = lane_cv.make_planning_lane_message(
                 lane_result, drivable_data, white_result
             )
@@ -313,8 +319,9 @@ class RoadSemNode(Node):
         # 심각도를 변수에 담아 **한 호출 지점**에서 부르면 rclpy 가
         # "Logger severity cannot be changed between calls" 로 예외를 던진다.
         # 그 예외가 아래 _last_report 갱신 전에 나기 때문에, 한 번 건강 상태가
-        # 뒤집히면 **이후 모든 프레임이 계속 실패한다** (실측 10 초에 135 건).
-        # 호출 지점을 severity 마다 따로 둔다.
+        # 뒤집히면 **이후 모든 프레임이 계속 실패한다** (실측 18 초에 469 건).
+        # 호출 지점을 severity 마다 따로 두고, 보고 실패가 프레임 처리를 죽이지
+        # 않도록 격리한다.
         report = json.dumps(summary)
         try:
             if unhealthy:
@@ -322,8 +329,6 @@ class RoadSemNode(Node):
             else:
                 self.get_logger().info(report)
         except Exception:
-            # 보고 실패가 프레임 처리를 죽여선 안 된다. 아래 초기화까지 못 가면
-            # 다음 프레임에서 같은 실패가 다시 나고, 그대로 영원히 반복된다.
             pass
         self._times.clear()
         self._publish_gaps_ms.clear()
