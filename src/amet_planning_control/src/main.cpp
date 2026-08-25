@@ -7,6 +7,7 @@
 #include <string>
 
 #include "Control/control.hpp"
+#include "Planning/lane_pick.hpp"
 #include "Planning/planning.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
 #include "amet_msgs/msg/planning_lane_result.hpp"
@@ -265,34 +266,16 @@ private:
     if (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_) return PublishStop("obstacles missing or stale");
     if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
 
-    const ReferenceLaneSelection reference = SelectReferenceLane(
+    // 다섯 경로 중 장애물을 비켜가면서 중앙에서 가장 가까운 것을 고른다.
+    // 후보 격자를 다시 만들지 않는다 — 인지가 이미 한 곡선에서 다섯을 평행
+    // 이동으로 내주므로, 그 위에 11 개 후보를 얹는 것은 같은 일을 두 번 하는
+    // 것이다. 게다가 그 후보 격자는 실차에서 한 번도 회피한 적이 없다:
+    // require_camera_confirmation 이 켜져 있어 /obstacles 가 전부 빈 배열이었다.
+    const LanePickResult pick = PickLane(
       snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
-    if (!reference.valid()) return PublishStop("no usable perceived lane");
-    snapshot.reference_lane = SmoothReferenceLane(
-      reference.lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
-    PlanningParameters long_parameters = planning_parameters_;
-    long_parameters.planning_horizon_m = planning_parameters_.long_preview_horizon_m;
-    const PlanningResult long_preview_plan = PlanLocalPath(
-      snapshot.reference_lane, snapshot.perceived_lanes, snapshot.obstacles, long_parameters);
-    std::vector<float64> preview_collision_costs;
-    preview_collision_costs.reserve(long_preview_plan.candidates.size());
-    for (const auto & candidate : long_preview_plan.candidates) {
-      preview_collision_costs.push_back(candidate.obstacle_collision_cost);
-    }
-    if (long_preview_plan.preferred_avoidance_direction != 0) {
-      held_avoidance_direction_ = long_preview_plan.preferred_avoidance_direction;
-      last_avoidance_direction_time_ = now;
-    }
-    const bool direction_hold_active = held_avoidance_direction_ != 0 &&
-      last_avoidance_direction_time_.nanoseconds() > 0 &&
-      (now - last_avoidance_direction_time_).seconds() <= avoidance_direction_hold_sec_;
-    if (!direction_hold_active) held_avoidance_direction_ = 0;
-    const PlanningResult plan = PlanLocalPathWithPreviewCosts(
-      snapshot.reference_lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_,
-      preview_collision_costs, held_avoidance_direction_);
-    PublishPlanningDebug(snapshot.reference_lane, plan);
-    if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
-    snapshot.selected_lane = plan.selected_lane;
+    if (!pick.valid) return PublishStop("no usable perceived lane");
+    snapshot.reference_lane = pick.lane;
+    snapshot.selected_lane = pick.lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
     // 출발 전에도 경로 생성과 RViz는 유지하고 실제 구동 명령만 차단한다.
     if (!start_released) return PublishStop("waiting for confirmed GREEN start signal");
@@ -304,11 +287,13 @@ private:
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
-    const std::string tracking_state = "tracking:" + std::string(LaneSourceName(reference.source));
+    const std::string tracking_state = "tracking:" + std::string(LaneSourceName(pick.source));
     if (last_reported_state_ != tracking_state) {
-      RCLCPP_INFO(get_logger(), "Tracking %s reference: offset=%.3fm safe=%zu/%zu",
-        std::string(LaneSourceName(reference.source)).c_str(), plan.selected_lateral_offset_m,
-        plan.collision_free_count, plan.candidate_count);
+      RCLCPP_INFO(get_logger(),
+        "Tracking %s: clearance=%.3fm obstacles on road %zu/%zu",
+        std::string(LaneSourceName(pick.source)).c_str(),
+        pick.candidates.empty() ? 0.0 : pick.candidates.front().obstacle_clearance_m,
+        pick.obstacles_on_road, pick.obstacles_seen);
       last_reported_state_ = tracking_state;
     }
   }
