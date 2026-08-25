@@ -100,6 +100,17 @@ TEST(ReferenceSelection, PrefersYellowWhenAllLanesAreUsable)
   EXPECT_EQ(selected.source, LaneSource::kYellow);
 }
 
+TEST(ReferenceSelection, KeepsYellowWhenObstacleIntersectsYellowReference)
+{
+  const Obstacle2D obstacle{0U, 0.6, 0.0, 0.17};
+
+  const auto selected = SelectReferenceLane(
+    LaneGeometry(), {obstacle}, PlanningParameters{});
+
+  ASSERT_TRUE(selected.valid());
+  EXPECT_EQ(selected.source, LaneSource::kYellow);
+}
+
 TEST(ReferenceSelection, DoesNotRejectLaneBecauseDrivableGridMarksEveryPointNonDrivable)
 {
   auto lanes = LaneGeometry();
