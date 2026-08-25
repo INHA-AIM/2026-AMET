@@ -13,12 +13,17 @@
 #   SCENARIO            시나리오 메모 (예: "콘 6개 예선배치, 시계방향 1랩")
 #   NOTES               자유 메모
 #   TAG                 세션 폴더명에 덧붙일 짧은 태그 (예: brightness_1.0)
-#   EXTRA_TOPICS        추가로 녹화할 토픽 (공백 구분). 인지 노드 출력까지 같이 담을 때 쓴다.
-#                       예: EXTRA_TOPICS="/amet/perception/state /amet_detector/debug/compressed"
+#   EXCLUDE_TOPICS      추가로 뺄 토픽 (공백 구분). 기본 제외 목록에 덧붙는다.
+#                       예: EXCLUDE_TOPICS="/camera/camera_info /diagnostics"
 #   SKIP_LOCK_CHECK=1      카메라 자세 확인 건너뛰기 (권장하지 않음)
-#   SKIP_DETECTOR_CHECK=1  검출기 출력이 녹화 목록에 없어도 진행
 #   SKIP_LIGHT_CHECK=1     신호등 정답·카메라 불일치를 무시하고 진행
 #   SKIP_CLOCK_CHECK=1     카메라·정답 시계 불일치를 무시하고 진행
+#
+# 토픽은 화이트리스트가 아니라 `ros2 bag record -a`(전체 토픽)로 받는다 — 인지 쪽에서
+# 토픽 이름을 바꾸거나 새 디버그 토픽을 추가할 때마다 이 스크립트를 고쳐야 했던 걸 없앤다.
+# 녹화 도중 새로 뜨는 토픽도 계속 잡힌다(rosbag2 기본 discovery). 빼는 건 원본 대비
+# 불필요하게 커지는 것만이다(아래 EXCLUDE 목록). 같은 방식을 실차 쪽에도 쓴다 —
+# tools/perception/vehicle_logging/record_vehicle_session.sh.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -28,30 +33,18 @@ STAMP="$(date +%Y%m%d_%H%M%S)"
 STAMP="${STAMP}${TAG:+_${TAG}}"
 SESSION="${ROOT}/${STAMP}"
 
-# 카메라 프레임과 그때의 카메라 각도·차량 pose·물체 pose 가 같은 시계로 묶여야
-# 투영으로 라벨을 만들 수 있다. /clock 은 시뮬 시간 재생에 필요하다.
-TOPICS=(
-  /camera/image_raw/compressed
-  /joint_states
-  /odom
-  /scan_filtered
-  /imu
-  /clock
-  /speed
-  /steering
-  /camera_pose_hold/locked
-  /sim_truth_publisher/vehicle_pose
-  /sim_truth_publisher/objects
-  /sim_truth_publisher/traffic_lights
-  /sim_truth_publisher/world
+# 기본으로 제외하는 토픽 — 전부 받되 명백히 불필요한 것만 뺀다.
+#   /camera/image_raw   compressed 본이 따로 있다. raw 까지 받으면 용량만 두 배다.
+#   /rosout             사람이 읽는 로그 텍스트. 분석에 안 쓴다.
+#   /parameter_events   파라미터 변경 이벤트. 분석에 안 쓴다.
+EXCLUDE_TOPICS_ARR=(
+  /camera/image_raw
+  /rosout
+  /parameter_events
 )
-
-# 인지 결과까지 같은 bag 에 담고 싶을 때 쓴다(검출기 디버그 이미지·진단 등). 없는 토픽은
-# rosbag2 가 기다리기만 하므로 무해하지만, 필수 목록에는 넣지 않는다 — 노드가 안 떠 있어도
-# 원본 수집은 되어야 한다.
-if [[ -n "${EXTRA_TOPICS:-}" ]]; then
+if [[ -n "${EXCLUDE_TOPICS:-}" ]]; then
   # shellcheck disable=SC2206
-  TOPICS+=(${EXTRA_TOPICS})
+  EXCLUDE_TOPICS_ARR+=(${EXCLUDE_TOPICS})
 fi
 
 # 이게 없으면 라벨을 만들 수 없다. 없으면 녹화 자체를 거부한다.
@@ -102,18 +95,10 @@ if [[ "${SKIP_LOCK_CHECK:-0}" != "1" ]]; then
   fi
 fi
 
-# 검출기가 떠 있는데 그 출력이 녹화 목록에 없으면 막는다. 2026-08-24 에 EXTRA_TOPICS 를
-# export 한 셸이 아닌 곳에서 실행해 세션 3개를 검출기 토픽 없이 녹화했다 — 주행은
-# 정상이었는데 validate_sim.py 가 쓸 수 없어 전부 버렸다. 사람이 알아채기 어려운 실수다.
-if [[ "${SKIP_DETECTOR_CHECK:-0}" != "1" ]] && grep -qx "/amet/perception/state" <<<"$TOPIC_LIST"; then
-  in_list=0
-  for t in "${TOPICS[@]}"; do [[ "$t" == "/amet/perception/state" ]] && in_list=1; done
-  if (( ! in_list )); then
-    die "검출기가 떠 있는데 그 출력이 녹화 목록에 없다.
-  EXTRA_TOPICS 를 녹화 명령과 같은 줄에 주세요 (export 는 셸을 옮기면 날아갑니다).
-  검출기 출력 없이 원본만 모을 것이면 SKIP_DETECTOR_CHECK=1."
-  fi
-fi
+# `-a` 로 전부 받으니 검출기가 떠 있는데 그 출력이 녹화 목록에서 빠지는 실수 자체가
+# 성립하지 않는다(2026-08-24 에 EXTRA_TOPICS 를 export 한 셸이 아닌 곳에서 실행해 세션
+# 3개를 검출기 토픽 없이 녹화한 적이 있다) — 떠 있는 노드의 토픽은 EXCLUDE 에 없는 한
+# 자동으로 잡힌다.
 
 # 신호등 정답과 카메라가 본 색이 어긋난 채 녹화되는 것을 막는다.
 # 시뮬은 색 변경을 '램프색이 구워진 모델 remove+create' 로 하는데, gz **센서** 렌더 씬이
@@ -188,26 +173,26 @@ read_meta() {
 world_json="$(read_meta world)"
 tilt_deg="$(read_meta camera_tilt_down_deg)"
 
-printf '%s\n' "${TOPICS[@]}" > "$SESSION/topics.txt"
+# -a 라 녹화 도중 새로 뜨는 토픽까지 계속 잡힌다 — 그래서 시작 시점 목록은 "이 세션에
+# 실제로 기록된 전부"가 아니라 참고용 스냅샷이다(EXCLUDE 는 이미 뺀 상태로 적는다).
+recorded_snapshot=()
+# shellcheck disable=SC2086 -- 토픽 이름엔 공백이 없다. 줄바꿈 구분 목록을 단어로 쪼갠다.
+for t in $TOPIC_LIST; do
+  excluded=0
+  for x in "${EXCLUDE_TOPICS_ARR[@]}"; do [[ "$t" == "$x" ]] && excluded=1; done
+  (( excluded )) || recorded_snapshot+=("$t")
+done
+printf '%s\n' "${recorded_snapshot[@]}" > "$SESSION/topics.txt"
 
 echo
 echo "SESSION : $SESSION"
 echo "world   : ${world_json:-(조회 실패)}"
 echo "tilt    : ${tilt_deg} deg 아래"
-echo "topics  : ${#TOPICS[@]}개"
+echo "topics  : 전체(-a) 중 제외 ${#EXCLUDE_TOPICS_ARR[@]}개 — 시작 시점 스냅샷 ${#recorded_snapshot[@]}개, 이후 새 토픽도 계속 잡힘"
+echo "제외    : ${EXCLUDE_TOPICS_ARR[*]}"
 echo
 echo "재생   : ros2 bag play ${SESSION}/bag --clock"
 echo "종료   : Ctrl+C"
 echo
 
-# 목록에 없는 토픽은 조용히 빠진다. 있는 것만 기록한다.
-present=()
-for t in "${TOPICS[@]}"; do
-  if grep -qx "$t" <<<"$TOPIC_LIST"; then
-    present+=("$t")
-  else
-    echo "  건너뜀 (미발행): $t"
-  fi
-done
-
-exec ros2 bag record -o "$SESSION/bag" "${present[@]}"
+exec ros2 bag record -a -o "$SESSION/bag" --exclude-topics "${EXCLUDE_TOPICS_ARR[@]}"
