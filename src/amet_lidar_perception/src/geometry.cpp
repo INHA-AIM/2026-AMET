@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <stdexcept>
 
@@ -16,6 +17,28 @@ Point2D PolarToCartesian(
   return Point2D{
     lidar_x_offset + range_m * std::cos(base_angle),
     lidar_y_offset + range_m * std::sin(base_angle)};
+}
+
+std::vector<float> FilterRangesByRectangle(
+  const std::vector<float> & ranges, double angle_min, double angle_increment,
+  double lidar_x_offset, double lidar_y_offset, double lidar_yaw_offset,
+  double roi_x_min, double roi_x_max, double roi_y_half_width)
+{
+  std::vector<float> filtered(ranges.size());
+  for (std::size_t index = 0; index < ranges.size(); ++index) {
+    const float range = ranges[index];
+    if (!std::isfinite(range)) {
+      filtered[index] = range;
+      continue;
+    }
+    const double angle = angle_min + static_cast<double>(index) * angle_increment;
+    const Point2D point = PolarToCartesian(
+      angle, static_cast<double>(range), lidar_x_offset, lidar_y_offset, lidar_yaw_offset);
+    const bool inside_roi = point.x >= roi_x_min && point.x <= roi_x_max &&
+      std::abs(point.y) <= roi_y_half_width;
+    filtered[index] = inside_roi ? range : std::numeric_limits<float>::quiet_NaN();
+  }
+  return filtered;
 }
 
 double ClusterWidth(const std::vector<Point2D> & points)
