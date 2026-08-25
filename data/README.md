@@ -18,29 +18,63 @@
 
 ## 실차 bag 임시 녹화
 
-실차에서 카메라, LiDAR, odometry와 제어 명령을 잠깐 확인할 때는 메타데이터
-수집 스크립트 대신 `ros2 bag record`를 직접 사용한다. 프로젝트 루트에서 다음과
-같이 실행한다.
+실차에서 카메라, LiDAR, odometry와 제어 명령을 SQLite3 bag으로 저장한다.
+
+### 실행 명령
+
+프로젝트 루트에서 다음 명령을 그대로 실행한다.
 
 ```bash
 cd ~/physicar_ws/2026-AMET
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 
-mkdir -p data/sessions
-
-ros2 bag record \
-  --storage sqlite3 \
-  -o data/sessions/$(date +%Y%m%d_%H%M%S)_vehicle_test/bag \
-  /camera/image_raw/compressed \
-  /scan_filtered \
-  /odom \
-  /imu \
-  /cmd_vel
+bash tools/perception/vehicle_logging/record_vehicle_bag.sh \
+  coex \
+  day \
+  lane_follow
 ```
 
-필요한 토픽이 실제로 발행 중인지 `ros2 topic list`로 먼저 확인한다. 녹화는
-`Ctrl+C`로 종료한다. 토픽을 추가하거나 뺄 때는 위 목록만 수정하면 된다.
+인자는 차례대로 `<장소> <조명> <주행조건>`이다. 각 값에는 영문 소문자, 숫자,
+`_`, `-`만 사용한다. 스크립트는 같은 조건으로 저장된 기존 세션을 확인하고
+`take01`, `take02`처럼 다음 회차 번호를 자동으로 붙인다. 녹화는 `Ctrl+C`로 종료한다.
+
+```text
+이름 규칙: YYYYMMDD_HHMMSS_<장소>_<조명>_<주행조건>_takeNN
+예시:     20260825_143022_coex_day_lane_follow_take01
+```
+
+각 인자의 예시는 다음과 같다.
+
+| 인자 | 의미 | 예시 |
+|---|---|---|
+| 장소 | 데이터를 수집한 장소 | `coex`, `space_share` |
+| 조명 | 주행 당시 조명 조건 | `day`, `night`, `bright`, `dim` |
+| 주행조건 | 데이터의 주요 특징 | `lane_follow`, `curve`, `lane_loss` |
+
+같은 `coex day lane_follow` 조건으로 다시 실행하면 기존 `take01`을 찾아 새 세션을
+`take02`로 저장한다. 날짜가 달라져도 동일 조건의 기존 세션 전체를 기준으로 다음
+회차를 계산한다.
+
+기본 녹화 토픽은 다음과 같다.
+
+```text
+/camera/image_raw/compressed
+/scan_filtered
+/odom
+/imu
+/cmd_vel
+```
+
+인지 및 경로 계획 결과도 같은 bag에 넣으려면 `EXTRA_TOPICS`를 지정한다.
+
+```bash
+EXTRA_TOPICS="/amet/perception/planning_lane /obstacles" \
+bash tools/perception/vehicle_logging/record_vehicle_bag.sh \
+  coex \
+  day \
+  lane_follow
+```
 
 위 명령은 다음 구조를 만든다. 실제 날짜와 시각은 녹화를 시작한 시점의
 `YYYYMMDD_HHMMSS` 값이다.
@@ -48,7 +82,7 @@ ros2 bag record \
 ```text
 data/
 └── sessions/
-    └── 20260825_143022_vehicle_test/
+    └── 20260825_143022_coex_day_lane_follow_take01/
         └── bag/
             ├── metadata.yaml
             └── *.db3
