@@ -5,8 +5,8 @@ _amet_run() (
 
   local workspace_root
   workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  local model_path="${MODEL_PATH:-${workspace_root}/data/exports/detect-cones_v9_ncnn_model}"
-  local ros_domain_id="${ROS_DOMAIN_ID:-42}"
+  local model_path="${MODEL_PATH:-${workspace_root}/models/object_detection/v15_refined/best_ncnn_model}"
+  local ros_domain_id="${ROS_DOMAIN_ID:-0}"
   local simulator_wait_sec="${SIMULATOR_WAIT_SEC:-5}"
   local detector_wait_sec="${DETECTOR_WAIT_SEC:-2}"
   local cleanup_started=false
@@ -48,7 +48,7 @@ _amet_run() (
   if [[ ! -d "${model_path}" ]]; then
     echo "NCNN model directory not found: ${model_path}" >&2
     echo "Set it explicitly, for example:" >&2
-    echo "  MODEL_PATH=/path/to/model_ncnn_model ./run.sh" >&2
+    echo "  MODEL_PATH=${workspace_root}/models/object_detection/v12_refined/best_ncnn_model ./run.sh" >&2
     return 1
   fi
 
@@ -57,24 +57,34 @@ _amet_run() (
   source /opt/ros/jazzy/setup.bash
   # shellcheck disable=SC1091
   source "${workspace_root}/install/setup.bash"
+  if [[ -f /opt/physicar/install/setup.bash ]]; then
+    # shellcheck disable=SC1091
+    source /opt/physicar/install/setup.bash
+  fi
   set -u
 
   export ROS_DOMAIN_ID="${ros_domain_id}"
 
-  if ! ros2 pkg prefix physicar_bringup >/dev/null 2>&1; then
+  if ! ros2 pkg prefix physicar_bringup >/dev/null 2>&1 \
+     && ! pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1; then
     echo "ROS package not found: physicar_bringup" >&2
     echo "Make sure the simulator package is installed and its setup.bash is sourced." >&2
     return 1
   fi
 
-  echo "[1/3] Starting simulator and ROS-GZ bridge..."
-  ros2 launch physicar_bringup sim.launch.py &
-  child_pids+=("$!")
+  if pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1 \
+     || pgrep -x "gz" >/dev/null 2>&1 || pgrep -f "^gz sim" >/dev/null 2>&1; then
+    echo "[1/3] Simulator already running (started outside this script); skipping launch."
+  else
+    echo "[1/3] Starting simulator and ROS-GZ bridge..."
+    ros2 launch physicar_bringup sim.launch.py &
+    child_pids+=("$!")
 
-  sleep "${simulator_wait_sec}"
-  if ! kill -0 "${child_pids[0]}" 2>/dev/null; then
-    echo "Simulator launch exited before initialization completed." >&2
-    return 1
+    sleep "${simulator_wait_sec}"
+    if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
+      echo "Simulator launch exited before initialization completed." >&2
+      return 1
+    fi
   fi
 
   echo "[2/3] Starting traffic-light detector..."
@@ -84,7 +94,7 @@ _amet_run() (
   child_pids+=("$!")
 
   sleep "${detector_wait_sec}"
-  if ! kill -0 "${child_pids[1]}" 2>/dev/null; then
+  if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
     echo "Traffic-light detector exited before initialization completed." >&2
     return 1
   fi
