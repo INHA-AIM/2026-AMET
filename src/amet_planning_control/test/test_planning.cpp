@@ -100,15 +100,39 @@ TEST(ReferenceSelection, PrefersYellowWhenAllLanesAreUsable)
   EXPECT_EQ(selected.source, LaneSource::kYellow);
 }
 
-TEST(ReferenceSelection, KeepsYellowWhenObstacleIntersectsYellowReference)
+TEST(ReferenceSelection, SkipsBlockedYellowAndSelectsSafeDerivedWhiteLine)
 {
-  const Obstacle2D obstacle{0U, 0.6, 0.0, 0.17};
+  const Obstacle2D obstacle{0U, 0.6, 0.0, 0.0};
 
   const auto selected = SelectReferenceLane(
     LaneGeometry(), {obstacle}, PlanningParameters{});
 
   ASSERT_TRUE(selected.valid());
+  EXPECT_EQ(selected.source, LaneSource::kWhiteLine1);
+}
+
+TEST(ReferenceSelection, IgnoresObstacleBeyondPlanningHorizon)
+{
+  auto lanes = LaneGeometry();
+  lanes.yellow.path.push_back({1.4, 0.0});
+  const Obstacle2D obstacle{0U, 1.4, 0.0, 0.17};
+
+  const auto selected = SelectReferenceLane(
+    lanes, {obstacle}, PlanningParameters{});
+
+  ASSERT_TRUE(selected.valid());
   EXPECT_EQ(selected.source, LaneSource::kYellow);
+}
+
+TEST(ReferenceSelection, ReturnsInvalidWhenObstacleBlocksAllSixReferences)
+{
+  const Obstacle2D obstacle{0U, 0.6, 0.0, 0.40};
+
+  const auto selected = SelectReferenceLane(
+    LaneGeometry(), {obstacle}, PlanningParameters{});
+
+  EXPECT_FALSE(selected.valid());
+  EXPECT_EQ(selected.source, LaneSource::kNone);
 }
 
 TEST(ReferenceSelection, DoesNotRejectLaneBecauseDrivableGridMarksEveryPointNonDrivable)

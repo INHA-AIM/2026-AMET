@@ -109,15 +109,17 @@ ReferenceLaneSelection SelectReferenceLane(
   const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
-  (void)obstacles;
-  (void)parameters;
   const auto is_safe = [&](const PlanningLane & lane, bool require_inside_boundaries = true) {
       if (!IsUsableReferenceLane(lane)) return false;
+      PlanningLane evaluated = lane;
+      evaluated.path = SampleReferencePath(lane.path, parameters);
+      if (evaluated.path.size() < 2U) return false;
       if (require_inside_boundaries &&
-        !IsReferenceInsideWhiteBoundaries(lane, lanes.white_left, lanes.white_right))
+        !IsReferenceInsideWhiteBoundaries(evaluated, lanes.white_left, lanes.white_right))
       {
         return false;
       }
+      if (IsPathCollision(evaluated.path, obstacles, parameters)) return false;
       return true;
     };
 
@@ -155,7 +157,7 @@ ReferenceLaneSelection SelectReferenceLane(
   // Derived driving paths can disappear in tight corners even while an outer white
   // boundary remains visible. In that case, track the boundary itself. Boundary
   // references intentionally skip the inside-boundary clearance check, but retain
-  // path validity checks.
+  // path validity and planning-horizon obstacle checks.
   const bool left_safe = is_safe(lanes.white_left, false);
   const bool right_safe = is_safe(lanes.white_right, false);
   if (left_safe && right_safe) {
