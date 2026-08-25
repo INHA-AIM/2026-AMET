@@ -85,6 +85,33 @@ CX = IMAGE_WIDTH / 2.0
 CY = IMAGE_HEIGHT / 2.0
 
 
+def apply_camera_intrinsics(fx, fy=None, cx=None, cy=None):
+    """지면 투영에 쓸 내참을 **실행 시** 바꾼다. 기본값은 그대로 둔다.
+
+    위 상수는 Gazebo 에서 유도한 **시뮬 카메라** 값이다. 실차는 다르다:
+
+        fx  201.39 -> 261.559   (+30%)
+        cx  240.0  -> 231.820
+        cy  180.0  -> 169.603
+
+    fx 가 30% 틀리면 같은 픽셀이 30% 다른 각도를 뜻한다. 곧고 평행한 경계가
+    BEV 에서 **V 자로 벌어지는 것**이 그 증상이다.
+
+    ``ground_to_pixel`` · ``build_metric_bev_map`` · ``road_boundary`` 의
+    이미지 역투영이 모두 이 값을 **호출 시점에 전역으로 읽는다.** 그래서 BEV
+    맵을 만들기 **전에** 부르면 된다. 부르지 않으면 기존 값이 유지되므로 지금
+    호출자는 영향이 없다.
+    """
+    global FX, FY, CX, CY
+    FX = float(fx)
+    FY = float(fy if fy is not None else fx)
+    if cx is not None:
+        CX = float(cx)
+    if cy is not None:
+        CY = float(cy)
+    return (FX, FY, CX, CY)
+
+
 # ============================================================
 # 2. SIM physical camera pose
 # ============================================================
@@ -716,6 +743,29 @@ def build_optical_to_base_rotation():
 R_BASE_FROM_OPTICAL = (
     build_optical_to_base_rotation()
 )
+
+
+def apply_camera_pose(pitch_down_deg=None, height_m=None):
+    """지면 투영에 쓸 카메라 **자세**를 실행 시 바꾼다. 기본값은 그대로 둔다.
+
+    ``CAMERA_PITCH_DOWN_DEG`` 는 시뮬 영상 정합용 경험값이지 물리각이 아니다.
+    실차에서는 그 값이 맞지 않는다 — 도로 폭 0.70 m 가 알려진 값이므로 그것으로
+    역산하면, 폭의 **절대값**이 높이를 정하고 폭이 거리에 따라 변하지 않는 것
+    (**기울기 0**)이 피치를 정한다. 실차에서는 15.6 도다.
+
+    ``R_BASE_FROM_OPTICAL`` 과 ``CAMERA_POSITION`` 을 다시 만든다. BEV 맵을
+    만들기 **전에** 부른다. 부르지 않으면 기존 값이 유지된다.
+    """
+    global CAMERA_PITCH_DOWN_DEG, CAMERA_PITCH_DOWN_RAD
+    global R_BASE_FROM_OPTICAL, CAMERA_POSITION, CAMERA_Z
+    if pitch_down_deg is not None:
+        CAMERA_PITCH_DOWN_DEG = float(pitch_down_deg)
+        CAMERA_PITCH_DOWN_RAD = math.radians(CAMERA_PITCH_DOWN_DEG)
+        R_BASE_FROM_OPTICAL = build_optical_to_base_rotation()
+    if height_m is not None:
+        CAMERA_Z = float(height_m)
+        CAMERA_POSITION = np.array([CAMERA_X, CAMERA_Y, CAMERA_Z], dtype=np.float64)
+    return (CAMERA_PITCH_DOWN_DEG, float(CAMERA_POSITION[2]))
 
 
 CAMERA_POSITION = np.array(

@@ -88,6 +88,22 @@ class RoadSemNode(Node):
         )
 
         # Reuse the established map instead of maintaining a second calibration.
+        # 실차 보정을 **맵을 만들기 전에** 주입한다. bev.py 기본값은 Gazebo
+        # 유도라 fx 가 30% 작고 피치가 실차와 다르다 — 그대로 두면 같은 bag 의
+        # 0.8 m 지점 도로 폭이 0.740 m 대신 1.040 m 로 나온다(규격 0.70).
+        # ground_to_pixel 과 road_boundary 의 역투영도 같은 전역을 읽으므로,
+        # 여기서 한 번 주입하면 경계 추출과 BEV 격자가 같은 좌표계에 놓인다.
+        lane_cv.apply_camera_intrinsics(
+            float(parameter("bev_fx", lane_cv.FX).value),
+            float(parameter("bev_fy", lane_cv.FY).value),
+            float(parameter("bev_cx", lane_cv.CX).value),
+            float(parameter("bev_cy", lane_cv.CY).value),
+        )
+        lane_cv.apply_camera_pose(
+            float(parameter("bev_pitch_down_deg",
+                            float(lane_cv.CAMERA_PITCH_DOWN_DEG)).value),
+            float(parameter("bev_camera_z_m", float(lane_cv.CAMERA_Z)).value),
+        )
         self._map_x, self._map_y = lane_cv.build_metric_bev_map()
         self._centerline = lane_cv.YellowCenterlineDetector()
         self._publisher = (

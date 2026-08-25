@@ -51,9 +51,14 @@ lidar_obstacle_detector:
     max_valid_range: 2.20
     # 자차(base_link) 기준 사각형 ROI: 전방 +2.0m, 후방 -0.2m(총 2.2m),
     # 좌우 ±0.6m(총 1.2m). 이 상자 밖 포인트는 클러스터링 전에 걸러진다.
-    roi_x_min: -0.20
-    roi_x_max: 2.00
-    roi_y_half_width: 0.80
+    # 실측(20260825_171204, 실제 노드 재생)으로 정한 창. 배포값이던
+    # x[-0.20, 2.00] y±0.80 은 검출물의 9~15% 가 차 뒤(x<0), 중앙값이 계획지평
+    # (planning_horizon_m 1.20) 밖이었다 — 피할 수 없는 것을 계산하고 있었다.
+    # 회랑 안(x 0~1.2, |y|<=0.45) 검출 수는 창을 바꿔도 300 스캔에 23~31 개로
+    # 거의 안 변한다. 창이 걷어내는 것은 장애물이 아니라 잡음이다.
+    roi_x_min: 0.0
+    roi_x_max: 1.40
+    roi_y_half_width: 0.45
     cone_diameter_min: 0.01
     cone_diameter_max: 0.40
     min_cluster_points: 2
@@ -75,7 +80,13 @@ lidar_obstacle_detector:
     # 내리면 검증 안 된 LiDAR 단독 회피가 그대로 켜진다.
     # 실환경에서는 2D LiDAR 형상만으로 라바콘과 작은 주변 물체를 구분할 수 없다.
     # YOLO가 base_link 좌표로 낸 cone 후보와 가까운 LiDAR 클러스터만 사용한다.
-    require_camera_confirmation: true
+    # **끈다.** 연산량 때문에 객체인식 모델을 쓰지 않기로 했고, 애초에
+    # amet.launch.py 는 detector_node 를 띄우지 않는다. 그런데 true 이면
+    # 카메라 확인이 없을 때 노드가 장애물을 **하나도 발행하지 않는다**
+    # (obstacles.clear() 후 5 초에 한 번 경고). 실제로 20260826_023842 주행에서
+    # /obstacles 787 개 메시지가 전부 빈 배열이었다 — 못 피한 게 아니라
+    # 판제가 장애물을 한 번도 받은 적이 없다. 조용히 회피가 꺼지는 설정이다.
+    require_camera_confirmation: false
     camera_obstacle_topic: /amet_detector/camera_obstacles
     camera_match_distance: 0.50
     camera_max_age_sec: 0.25
