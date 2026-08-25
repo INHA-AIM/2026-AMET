@@ -82,7 +82,7 @@ amet_planning_control:
 
     # 전방 경로의 현재 방향 대비 최대 헤딩 변화를 사용한다.
     driving_mode_selection:
-      preview_distance_m: 3.5
+      preview_distance_m: 2.0
       s_curve_min_angle_deg: 10.0
       corner_min_angle_deg: 80.0
 
@@ -94,7 +94,7 @@ amet_planning_control:
         lookahead_m: 1.30
       s_curve:
         speed_mps: 0.30
-        lookahead_m: 0.3
+        lookahead_m: 0.4
       corner:
         speed_mps: 0.50
         lookahead_m: 0.80
