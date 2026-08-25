@@ -16,7 +16,7 @@ amet_planning_control:
     # Simulator global centre route
     route_file: config/world/71e69ee938032295503bfed557fde18c/route.json
     global_frame_id: map
-    global_path_horizon_m: 2.0
+    global_path_horizon_m: 4.0
     maximum_route_distance_m: 1.0
 
     # Used only while LiDAR reports one or more obstacles.
@@ -50,9 +50,10 @@ amet_planning_control:
 
     # Path preview / waypoint
     lookahead_min_m: 0.12
-    lookahead_max_m: 0.40
+    lookahead_max_m: 1.00
     lookahead_speed_gain_sec: 1.0
-    corner_lookahead_m: 0.30
+    # 코너 진입 시 이 거리 이상을 보아 코너 탈출 방향을 waypoint로 잡는다.
+    corner_lookahead_m: 0.80
     corner_curvature_threshold_per_m: 1.0
     corner_min_heading_change_rad: 0.10
 

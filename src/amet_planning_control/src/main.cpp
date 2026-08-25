@@ -39,7 +39,7 @@ public:
     pose_timeout_sec_ = declare_parameter<float64>("pose_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
     global_frame_id_ = declare_parameter<std::string>("global_frame_id", "map");
-    global_path_horizon_m_ = declare_parameter<float64>("global_path_horizon_m", 2.0);
+    global_path_horizon_m_ = declare_parameter<float64>("global_path_horizon_m", 4.0);
     maximum_route_distance_m_ = declare_parameter<float64>("maximum_route_distance_m", 1.0);
     corner_curvature_threshold_per_m_ = declare_parameter<float64>(
       "corner_curvature_threshold_per_m", 1.0);
@@ -77,9 +77,9 @@ public:
     control_parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.25);
     control_parameters_.corner_slow_distance_m = declare_parameter<float64>("corner_slow_distance_m", 0.65);
     control_parameters_.lookahead_min_m = declare_parameter<float64>("lookahead_min_m", 0.12);
-    control_parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 0.40);
+    control_parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 1.00);
     control_parameters_.lookahead_speed_gain_sec = declare_parameter<float64>("lookahead_speed_gain_sec", 1.0);
-    control_parameters_.corner_lookahead_m = declare_parameter<float64>("corner_lookahead_m", 0.30);
+    control_parameters_.corner_lookahead_m = declare_parameter<float64>("corner_lookahead_m", 0.80);
     control_parameters_.minimum_confidence = declare_parameter<float64>("minimum_confidence", 0.50);
     control_parameters_.stanley_gain_low_speed = declare_parameter<float64>("stanley_gain_low_speed", 1.4);
     control_parameters_.stanley_gain_high_speed = declare_parameter<float64>("stanley_gain_high_speed", 0.1);
@@ -113,10 +113,17 @@ public:
     ValidateControlParameters(control_parameters_);
     ValidateControlParameters(local_control_parameters_);
     if (!IsFinite(global_path_horizon_m_) ||
-      global_path_horizon_m_ < planning_parameters_.planning_horizon_m)
+      global_path_horizon_m_ < planning_parameters_.planning_horizon_m ||
+      global_path_horizon_m_ < control_parameters_.lookahead_max_m)
     {
       throw std::invalid_argument(
-              "global_path_horizon_m must cover planning_horizon_m");
+              "global_path_horizon_m must cover local planning and global lookahead");
+    }
+    if (planning_parameters_.planning_horizon_m <
+      local_control_parameters_.lookahead_max_m)
+    {
+      throw std::invalid_argument(
+              "local_planner.planning_horizon_m must cover local_planner.lookahead_m");
     }
     if (!IsFinite(maximum_route_distance_m_) || maximum_route_distance_m_ <= 0.0) {
       throw std::invalid_argument("maximum_route_distance_m must be positive");
@@ -250,8 +257,10 @@ private:
     publisher_->publish(message);
   }
 
-  // 기준·후보·폐기·선택 경로를 base_link 버드아이뷰용 RViz 마커로 발행한다.
-  void PublishPlanningDebug(const PlanningLane & reference, const PlanningResult & plan)
+  // 기준·후보·선택 경로와 실제 LD waypoint를 base_link 디버그 마커로 발행한다.
+  void PublishPlanningDebug(
+    const PlanningLane & reference, const PlanningResult & plan,
+    const ControlCommand * command)
   {
     if (!planning_debug_publisher_) return;
     visualization_msgs::msg::MarkerArray message;
@@ -292,6 +301,30 @@ private:
     if (plan.valid()) {
       add_path(plan.selected_lane.path, "04_selected_red", 0,
         1.0F, 0.05F, 0.05F, 0.035F, 0.05F);
+    }
+    if (command != nullptr && command->valid() &&
+      IsFinite(command->target_point.x) && IsFinite(command->target_point.y))
+    {
+      visualization_msgs::msg::Marker target;
+      target.header.frame_id = "base_link";
+      target.header.stamp = clear.header.stamp;
+      target.ns = "05_lookahead_target";
+      target.id = 0;
+      target.type = visualization_msgs::msg::Marker::POINTS;
+      target.action = visualization_msgs::msg::Marker::ADD;
+      target.pose.orientation.w = 1.0;
+      target.scale.x = 0.07;
+      target.scale.y = 0.07;
+      target.color.r = 1.0F;
+      target.color.g = 0.0F;
+      target.color.b = 1.0F;
+      target.color.a = 1.0F;
+      geometry_msgs::msg::Point waypoint;
+      waypoint.x = command->target_point.x;
+      waypoint.y = command->target_point.y;
+      waypoint.z = 0.08;
+      target.points.push_back(waypoint);
+      message.markers.push_back(target);
     }
     planning_debug_publisher_->publish(message);
   }
@@ -341,19 +374,25 @@ private:
       plan.selected_lane = snapshot.reference_lane;
       plan.selected_lateral_offset_m = 0.0;
     }
-    PublishPlanningDebug(snapshot.reference_lane, plan);
-    if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
+    if (!plan.valid()) {
+      PublishPlanningDebug(snapshot.reference_lane, plan, nullptr);
+      return PublishStop(std::string(PlanningStatusMessage(plan.status)));
+    }
     snapshot.selected_lane = plan.selected_lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
-    // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
-    if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
     const ControlParameters & active_control_parameters =
       local_planner_active ? local_control_parameters_ : control_parameters_;
     const ControlCommand command = AdvancedStanleyControl(
       snapshot.selected_lane, snapshot.measured_speed_mps,
       previous_speed_command_mps_, previous_steering_angle_rad_, dt,
       active_control_parameters);
-    if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
+    PublishPlanningDebug(
+      snapshot.reference_lane, plan, command.valid() ? &command : nullptr);
+    if (!command.valid()) {
+      return PublishStop(std::string(ControlStatusMessage(command.status)));
+    }
+    // 안전 모드에서도 실제 LD waypoint까지 계산·시각화하고 구동 명령만 차단한다.
+    if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
@@ -383,7 +422,7 @@ private:
   ControlParameters local_control_parameters_;
   bool enable_motion_{false}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 pose_timeout_sec_{0.5};
-  float64 global_path_horizon_m_{2.0};
+  float64 global_path_horizon_m_{4.0};
   float64 maximum_route_distance_m_{1.0};
   float64 corner_curvature_threshold_per_m_{1.0};
   float64 corner_min_heading_change_rad_{0.10};

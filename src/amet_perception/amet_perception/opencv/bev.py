@@ -297,6 +297,20 @@ VISUALIZATION_SOURCE_CAMERA = "camera"
 VISUALIZATION_SOURCE_PLANNING_DEBUG = "planning_debug"
 PLANNING_DEBUG_TOPIC = "/amet/planning/debug_markers"
 GLOBAL_ROUTE_MARKER_NAMESPACE = "01_reference_global"
+LOOKAHEAD_TARGET_MARKER_NAMESPACE = "05_lookahead_target"
+SIM_PATH_VIEW_X_MIN = -0.25
+SIM_PATH_VIEW_X_MAX = 4.00
+SIM_PATH_VIEW_Y_MIN = -4.00
+SIM_PATH_VIEW_Y_MAX = 4.00
+SIM_PATH_VIEW_RESOLUTION = 0.02
+SIM_PATH_VIEW_WIDTH = int(round(
+    (SIM_PATH_VIEW_Y_MAX - SIM_PATH_VIEW_Y_MIN)
+    / SIM_PATH_VIEW_RESOLUTION
+))
+SIM_PATH_VIEW_HEIGHT = int(round(
+    (SIM_PATH_VIEW_X_MAX - SIM_PATH_VIEW_X_MIN)
+    / SIM_PATH_VIEW_RESOLUTION
+))
 WEB_GUI_HOST = "0.0.0.0"
 WEB_GUI_PORT = 5000
 WEB_GUI_JPEG_QUALITY = 80
@@ -1766,33 +1780,58 @@ def render_color_bev_path(
     )
 
 
-def render_sim_global_path(path):
-    """Render the controller's base_link global centreline without camera data."""
+def sim_path_to_pixel(point):
+    """Convert base_link metres to the wider simulator-path GUI viewport."""
+
+    return (
+        int(round(
+            (SIM_PATH_VIEW_Y_MAX - point.y)
+            / SIM_PATH_VIEW_RESOLUTION
+        )),
+        int(round(
+            (SIM_PATH_VIEW_X_MAX - point.x)
+            / SIM_PATH_VIEW_RESOLUTION
+        ))
+    )
+
+
+def render_sim_global_path(path, lookahead_target=None):
+    """Render the controller's global centreline and actual LD waypoint."""
 
     image = np.full(
-        (BEV_HEIGHT, BEV_WIDTH, 3),
+        (SIM_PATH_VIEW_HEIGHT, SIM_PATH_VIEW_WIDTH, 3),
         (24, 24, 24),
         dtype=np.uint8
     )
 
     # 25 cm grid: top is forward, left is vehicle-left, matching camera BEV.
-    for x_m in np.arange(0.25, BEV_X_MAX + 0.001, 0.25):
-        _column, row = metric_to_bev_pixel(MetricPoint(float(x_m), 0.0))
-        if 0 <= row < BEV_HEIGHT:
+    for x_m in np.arange(
+        SIM_PATH_VIEW_X_MIN,
+        SIM_PATH_VIEW_X_MAX + 0.001,
+        0.25
+    ):
+        _column, row = sim_path_to_pixel(MetricPoint(float(x_m), 0.0))
+        if 0 <= row < SIM_PATH_VIEW_HEIGHT:
             cv2.line(
                 image,
                 (0, row),
-                (BEV_WIDTH - 1, row),
+                (SIM_PATH_VIEW_WIDTH - 1, row),
                 (48, 48, 48),
                 1
             )
-    for y_m in np.arange(BEV_Y_MIN, BEV_Y_MAX + 0.001, 0.25):
-        column, _row = metric_to_bev_pixel(MetricPoint(BEV_X_MIN, float(y_m)))
-        if 0 <= column < BEV_WIDTH:
+    for y_m in np.arange(
+        SIM_PATH_VIEW_Y_MIN,
+        SIM_PATH_VIEW_Y_MAX + 0.001,
+        0.25
+    ):
+        column, _row = sim_path_to_pixel(
+            MetricPoint(SIM_PATH_VIEW_X_MIN, float(y_m))
+        )
+        if 0 <= column < SIM_PATH_VIEW_WIDTH:
             cv2.line(
                 image,
                 (column, 0),
-                (column, BEV_HEIGHT - 1),
+                (column, SIM_PATH_VIEW_HEIGHT - 1),
                 (48, 48, 48),
                 1
             )
@@ -1801,8 +1840,11 @@ def render_sim_global_path(path):
     for point in path:
         if not math.isfinite(point.x) or not math.isfinite(point.y):
             continue
-        column, row = metric_to_bev_pixel(point)
-        if 0 <= column < BEV_WIDTH and 0 <= row < BEV_HEIGHT:
+        column, row = sim_path_to_pixel(point)
+        if (
+            0 <= column < SIM_PATH_VIEW_WIDTH
+            and 0 <= row < SIM_PATH_VIEW_HEIGHT
+        ):
             pixels.append((column, row))
 
     if len(pixels) >= 2:
@@ -1816,18 +1858,56 @@ def render_sim_global_path(path):
         )
         cv2.circle(image, pixels[-1], 4, (0, 80, 255), -1, cv2.LINE_AA)
 
-    vehicle_x = BEV_WIDTH // 2
+    if (
+        lookahead_target is not None
+        and math.isfinite(lookahead_target.x)
+        and math.isfinite(lookahead_target.y)
+    ):
+        target_column, target_row = sim_path_to_pixel(lookahead_target)
+        if (
+            0 <= target_column < SIM_PATH_VIEW_WIDTH
+            and 0 <= target_row < SIM_PATH_VIEW_HEIGHT
+        ):
+            cross_radius = 7
+            cv2.line(
+                image,
+                (target_column - cross_radius, target_row - cross_radius),
+                (target_column + cross_radius, target_row + cross_radius),
+                (255, 0, 255),
+                3,
+                cv2.LINE_AA
+            )
+            cv2.line(
+                image,
+                (target_column - cross_radius, target_row + cross_radius),
+                (target_column + cross_radius, target_row - cross_radius),
+                (255, 0, 255),
+                3,
+                cv2.LINE_AA
+            )
+
+    vehicle_x, vehicle_row = sim_path_to_pixel(MetricPoint(0.0, 0.0))
     cv2.fillConvexPoly(
         image,
         np.asarray(
             [
-                (vehicle_x, BEV_HEIGHT - 13),
-                (vehicle_x - 7, BEV_HEIGHT - 2),
-                (vehicle_x + 7, BEV_HEIGHT - 2)
+                (vehicle_x, vehicle_row - 11),
+                (vehicle_x - 7, vehicle_row + 2),
+                (vehicle_x + 7, vehicle_row + 2)
             ],
             dtype=np.int32
         ),
         (255, 180, 0),
+        cv2.LINE_AA
+    )
+    cv2.putText(
+        image,
+        "X: ACTUAL LD WAYPOINT",
+        (5, 48),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.35,
+        (255, 0, 255),
+        1,
         cv2.LINE_AA
     )
     cv2.putText(
@@ -3692,30 +3772,41 @@ class SimulatorCameraCapture(Node):
         )
 
     def on_planning_debug(self, message):
-        """Draw only the simulator-derived global centreline marker."""
+        """Draw the simulator centreline and controller's actual LD target."""
 
         if self.web_viewer is None:
             return
 
+        path = None
+        lookahead_target = None
         for marker in message.markers:
-            if marker.ns != GLOBAL_ROUTE_MARKER_NAMESPACE:
+            if marker.ns not in (
+                GLOBAL_ROUTE_MARKER_NAMESPACE,
+                LOOKAHEAD_TARGET_MARKER_NAMESPACE
+            ):
                 continue
             if marker.header.frame_id != "base_link":
                 self.get_logger().warning(
-                    "Ignoring global path marker outside base_link: "
+                    "Ignoring planning marker outside base_link: "
                     f"{marker.header.frame_id}"
                 )
                 return
-
-            path = [
-                MetricPoint(float(point.x), float(point.y))
-                for point in marker.points
-            ]
-            if len(path) >= 2:
-                self.web_viewer.publish(
-                    render_sim_global_path(path)
+            if marker.ns == GLOBAL_ROUTE_MARKER_NAMESPACE:
+                path = [
+                    MetricPoint(float(point.x), float(point.y))
+                    for point in marker.points
+                ]
+            elif marker.points:
+                point = marker.points[0]
+                lookahead_target = MetricPoint(
+                    float(point.x),
+                    float(point.y)
                 )
-            return
+
+        if path is not None and len(path) >= 2:
+            self.web_viewer.publish(
+                render_sim_global_path(path, lookahead_target)
+            )
 
     def publish_initial_tilt(self):
 

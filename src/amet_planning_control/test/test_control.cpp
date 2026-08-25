@@ -29,6 +29,24 @@ TEST(AdvancedStanley, SteeringIsLimitedToTwentyDegrees)
   ASSERT_TRUE(c.valid()); EXPECT_LE(std::abs(c.steering_angle_rad), 0.3490658504);
 }
 
+TEST(AdvancedStanley, CornerLookaheadTargetsTheExitInsteadOfShrinking)
+{
+  PlanningLane lane;
+  lane.valid = true;
+  lane.confidence = 1.0;
+  lane.has_corner = true;
+  lane.distance_to_corner_m = 0.20;
+  lane.path = {{0.20, 0.0}, {0.50, 0.0}, {0.50, 0.80}};
+
+  const auto command = AdvancedStanleyControl(
+    lane, 0.25, 0.10, 0.0, 0.1, FastParameters());
+
+  ASSERT_TRUE(command.valid());
+  EXPECT_NEAR(command.lookahead_distance_m, 0.80, 1e-12);
+  EXPECT_NEAR(command.target_point.x, 0.50, 1e-12);
+  EXPECT_NEAR(command.target_point.y, 0.50, 1e-12);
+}
+
 TEST(AdvancedStanley, InvalidWheelbaseIsRejected)
 {
   auto p = FastParameters(); p.wheelbase_m = 0.0; EXPECT_THROW(ValidateControlParameters(p), std::invalid_argument);

@@ -108,9 +108,9 @@ struct ControlParameters
   float64 corner_speed_mps{0.25};
   float64 corner_slow_distance_m{0.65};
   float64 lookahead_min_m{0.12};
-  float64 lookahead_max_m{0.40};
+  float64 lookahead_max_m{1.00};
   float64 lookahead_speed_gain_sec{1.0};
-  float64 corner_lookahead_m{0.30};
+  float64 corner_lookahead_m{0.80};
   float64 minimum_confidence{0.50};
   float64 stanley_gain_low_speed{1.4};
   float64 stanley_gain_high_speed{0.1};
