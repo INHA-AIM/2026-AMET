@@ -152,7 +152,9 @@ tilt_deg="$(read_meta camera_tilt_down_deg)"
 # -a 라 녹화 도중 새로 뜨는 토픽까지 계속 잡힌다 — 그래서 시작 시점 목록은 "이 세션에
 # 실제로 기록된 전부"가 아니라 참고용 스냅샷이다(EXCLUDE 는 이미 뺀 상태로 적는다).
 recorded_snapshot=()
-# shellcheck disable=SC2086 -- 토픽 이름엔 공백이 없다. 줄바꿈 구분 목록을 단어로 쪼갠다.
+# 토픽 이름엔 공백이 없다. 줄바꿈으로 구분된 목록을 단어로 쪼갠다.
+# (지시문 줄에는 설명을 붙일 수 없다 — shellcheck 가 key=value 로만 읽는다.)
+# shellcheck disable=SC2086
 for t in $TOPIC_LIST; do
   excluded=0
   for x in "${EXCLUDE_TOPICS_ARR[@]}"; do [[ "$t" == "$x" ]] && excluded=1; done

@@ -8,6 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
       libgl1 \
       python3-colcon-common-extensions \
+      # OpenCV **C++ 개발 헤더**. python3-opencv 는 파이썬 바인딩만 준다.
+      # amet_traffic_light / amet_yellow_centerline 의 CMakeLists 가
+      # find_package(OpenCV REQUIRED ...) 를 하므로 이게 없으면 CI 가
+      # "FindOpenCV.cmake 를 못 찾는다" 로 죽는다.
+      libopencv-dev \
       python3-opencv \
       python3-pip \
       python3-pytest \
