@@ -49,6 +49,13 @@ def _launch_nodes(context):
         raw = LaunchConfiguration(name).perform(context)
         if raw:
             control_overrides[name] = cast(raw)
+    raw_require_green_start = LaunchConfiguration("require_green_start").perform(context)
+    if raw_require_green_start:
+        if raw_require_green_start not in {"true", "false"}:
+            raise RuntimeError(
+                f"require_green_start must be true/false or empty, got: "
+                f"{raw_require_green_start}")
+        control_overrides["require_green_start"] = raw_require_green_start == "true"
     lidar_overrides = {}
     raw_camera_confirmation = LaunchConfiguration("require_camera_confirmation").perform(context)
     if raw_camera_confirmation:
@@ -242,6 +249,16 @@ def generate_launch_description():
                     "비우면 config/system.yaml 값(true) 그대로. false로 주면 카메라 "
                     "검출기(detector.launch.py) 없이 LiDAR 단독 장애물 회피를 켠다 — "
                     "실환경에서 라바콘과 다른 물체를 구분 못 하니 빠른 테스트용으로만"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "require_green_start", default_value="",
+                choices=["", "true", "false"],
+                description=(
+                    "비우면 config/system.yaml 값(true) 그대로. false로 주면 신호등 "
+                    "GREEN 없이 바로 주행 시작 — traffic_light_source:=off 와 같이 "
+                    "쓴다(신호등 노드가 있어도 무시되니 off로 아예 안 띄우는 게 낫다). "
+                    "대회 규정용 값이 아니라 신호등 없이 순수 주행만 확인할 때만 쓸 것"
                 ),
             ),
             OpaqueFunction(function=_launch_nodes),
