@@ -57,6 +57,10 @@ _amet_run() (
   echo "Starting AMET competition pipeline: lidar + simulator pose + global-route control"
   echo "Motion control: ENABLED"
 
+  ros2 run amet_perception bev_node \
+    --ros-args --params-file "${system_config}" &
+  amet_child_pids+=("$!")
+
   ros2 run amet_lidar_perception lidar_obstacle_node \
     --ros-args --params-file "${system_config}" &
   amet_child_pids+=("$!")

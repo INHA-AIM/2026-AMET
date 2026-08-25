@@ -20,6 +20,7 @@ from rclpy.qos import (
 )
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Float64
+from visualization_msgs.msg import MarkerArray
 
 
 # ============================================================
@@ -292,6 +293,10 @@ DRIVABLE_MIN_COVERAGE = 0.5
 
 VISUALIZATION_MODE_OFF = "off"
 VISUALIZATION_MODE_GUI = "gui"
+VISUALIZATION_SOURCE_CAMERA = "camera"
+VISUALIZATION_SOURCE_PLANNING_DEBUG = "planning_debug"
+PLANNING_DEBUG_TOPIC = "/amet/planning/debug_markers"
+GLOBAL_ROUTE_MARKER_NAMESPACE = "01_reference_global"
 WEB_GUI_HOST = "0.0.0.0"
 WEB_GUI_PORT = 5000
 WEB_GUI_JPEG_QUALITY = 80
@@ -1759,6 +1764,93 @@ def render_color_bev_path(
             white_geometry_view
         ]
     )
+
+
+def render_sim_global_path(path):
+    """Render the controller's base_link global centreline without camera data."""
+
+    image = np.full(
+        (BEV_HEIGHT, BEV_WIDTH, 3),
+        (24, 24, 24),
+        dtype=np.uint8
+    )
+
+    # 25 cm grid: top is forward, left is vehicle-left, matching camera BEV.
+    for x_m in np.arange(0.25, BEV_X_MAX + 0.001, 0.25):
+        _column, row = metric_to_bev_pixel(MetricPoint(float(x_m), 0.0))
+        if 0 <= row < BEV_HEIGHT:
+            cv2.line(
+                image,
+                (0, row),
+                (BEV_WIDTH - 1, row),
+                (48, 48, 48),
+                1
+            )
+    for y_m in np.arange(BEV_Y_MIN, BEV_Y_MAX + 0.001, 0.25):
+        column, _row = metric_to_bev_pixel(MetricPoint(BEV_X_MIN, float(y_m)))
+        if 0 <= column < BEV_WIDTH:
+            cv2.line(
+                image,
+                (column, 0),
+                (column, BEV_HEIGHT - 1),
+                (48, 48, 48),
+                1
+            )
+
+    pixels = []
+    for point in path:
+        if not math.isfinite(point.x) or not math.isfinite(point.y):
+            continue
+        column, row = metric_to_bev_pixel(point)
+        if 0 <= column < BEV_WIDTH and 0 <= row < BEV_HEIGHT:
+            pixels.append((column, row))
+
+    if len(pixels) >= 2:
+        cv2.polylines(
+            image,
+            [np.asarray(pixels, dtype=np.int32)],
+            False,
+            (0, 255, 255),
+            3,
+            cv2.LINE_AA
+        )
+        cv2.circle(image, pixels[-1], 4, (0, 80, 255), -1, cv2.LINE_AA)
+
+    vehicle_x = BEV_WIDTH // 2
+    cv2.fillConvexPoly(
+        image,
+        np.asarray(
+            [
+                (vehicle_x, BEV_HEIGHT - 13),
+                (vehicle_x - 7, BEV_HEIGHT - 2),
+                (vehicle_x + 7, BEV_HEIGHT - 2)
+            ],
+            dtype=np.int32
+        ),
+        (255, 180, 0),
+        cv2.LINE_AA
+    )
+    cv2.putText(
+        image,
+        "SIM GLOBAL CENTERLINE",
+        (5, 16),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.38,
+        (0, 255, 255),
+        1,
+        cv2.LINE_AA
+    )
+    cv2.putText(
+        image,
+        f"points: {len(path)}",
+        (5, 32),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.35,
+        (210, 210, 210),
+        1,
+        cv2.LINE_AA
+    )
+    return image
 
 
 WEB_GUI_HTML = b"""<!doctype html>
@@ -3522,7 +3614,7 @@ def append_segment(
 # ============================================================
 
 class SimulatorCameraCapture(Node):
-    """Keep the PhysiCar camera tilted and retain the latest JPEG frame."""
+    """Capture camera frames or the controller's simulated global path."""
 
     def __init__(self, node_name="amet_bev_sim_capture"):
         super().__init__(
@@ -3533,6 +3625,39 @@ class SimulatorCameraCapture(Node):
         self.frame_sequence = 0
         self.tilt_sent = False
         self.camera_ready_at = float("inf")
+        self.web_viewer = None
+        self.visualization_source = str(
+            self.declare_parameter(
+                "visualization_source",
+                VISUALIZATION_SOURCE_CAMERA
+            ).value
+        ).strip().lower()
+
+        if self.visualization_source not in (
+            VISUALIZATION_SOURCE_CAMERA,
+            VISUALIZATION_SOURCE_PLANNING_DEBUG
+        ):
+            raise RuntimeError(
+                "visualization_source must be 'camera' or 'planning_debug'"
+            )
+
+        if (
+            self.visualization_source
+            == VISUALIZATION_SOURCE_PLANNING_DEBUG
+        ):
+            self.planning_debug_topic = str(
+                self.declare_parameter(
+                    "planning_debug_topic",
+                    PLANNING_DEBUG_TOPIC
+                ).value
+            )
+            self.planning_debug_subscription = self.create_subscription(
+                MarkerArray,
+                self.planning_debug_topic,
+                self.on_planning_debug,
+                10
+            )
+            return
 
         self.tilt_publisher = (
             self.create_publisher(
@@ -3565,6 +3690,32 @@ class SimulatorCameraCapture(Node):
                 self.publish_tilt
             )
         )
+
+    def on_planning_debug(self, message):
+        """Draw only the simulator-derived global centreline marker."""
+
+        if self.web_viewer is None:
+            return
+
+        for marker in message.markers:
+            if marker.ns != GLOBAL_ROUTE_MARKER_NAMESPACE:
+                continue
+            if marker.header.frame_id != "base_link":
+                self.get_logger().warning(
+                    "Ignoring global path marker outside base_link: "
+                    f"{marker.header.frame_id}"
+                )
+                return
+
+            path = [
+                MetricPoint(float(point.x), float(point.y))
+                for point in marker.points
+            ]
+            if len(path) >= 2:
+                self.web_viewer.publish(
+                    render_sim_global_path(path)
+                )
+            return
 
     def publish_initial_tilt(self):
 
@@ -3978,20 +4129,21 @@ def consume_cli_visualization_mode():
 
 
 def main():
-    detector = YellowCenterlineDetector()
-
     cli_visualization_mode = consume_cli_visualization_mode()
     rclpy.init()
     node = SimulatorCameraCapture()
-    planning_lane_topic = node.declare_parameter(
-        "planning_lane_topic",
-        PLANNING_LANE_TOPIC
-    ).value
-    planning_lane_publisher = node.create_publisher(
-        PlanningLaneResult,
-        planning_lane_topic,
-        PLANNING_QOS
-    )
+    planning_lane_topic = None
+    planning_lane_publisher = None
+    if node.visualization_source == VISUALIZATION_SOURCE_CAMERA:
+        planning_lane_topic = node.declare_parameter(
+            "planning_lane_topic",
+            PLANNING_LANE_TOPIC
+        ).value
+        planning_lane_publisher = node.create_publisher(
+            PlanningLaneResult,
+            planning_lane_topic,
+            PLANNING_QOS
+        )
     visualization_mode = str(
         node.declare_parameter(
             "visualization_mode",
@@ -4010,14 +4162,6 @@ def main():
     show_gui = (
         visualization_mode == VISUALIZATION_MODE_GUI
     )
-    bev_map_x, bev_map_y = build_metric_bev_map()
-    # 흰 마스크는 ROI 높이만 만들기 때문에 원본 영상 기준 map_y를
-    # ROI 기준으로 한 번만 옮겨 프레임마다 전체 마스크 생성을 피한다.
-    white_bev_map_y = (
-        bev_map_y - float(ROI_Y_START)
-    ).astype(np.float32)
-    drivable_mask_persistence = MaskPersistence(2)
-    white_mask_persistence = MaskPersistence(2)
     web_viewer = None
 
     if show_gui:
@@ -4037,6 +4181,40 @@ def main():
                 f"Cannot start BEV web GUI on port {web_gui_port}: "
                 f"{error}"
             ) from error
+
+    node.web_viewer = web_viewer
+    if (
+        node.visualization_source
+        == VISUALIZATION_SOURCE_PLANNING_DEBUG
+    ):
+        if not show_gui:
+            raise RuntimeError(
+                "planning_debug visualization requires visualization_mode=gui"
+            )
+        node.get_logger().info(
+            "Visualizing simulator global centreline from "
+            f"{node.planning_debug_topic}; camera result=unused; "
+            f"web GUI port={web_gui_port}"
+        )
+        try:
+            rclpy.spin(node)
+        except KeyboardInterrupt:
+            node.get_logger().info("Ctrl+C detected")
+        finally:
+            web_viewer.close()
+            node.destroy_node()
+            rclpy.shutdown()
+        return
+
+    detector = YellowCenterlineDetector()
+    bev_map_x, bev_map_y = build_metric_bev_map()
+    # 흰 마스크는 ROI 높이만 만들기 때문에 원본 영상 기준 map_y를
+    # ROI 기준으로 한 번만 옮겨 프레임마다 전체 마스크 생성을 피한다.
+    white_bev_map_y = (
+        bev_map_y - float(ROI_Y_START)
+    ).astype(np.float32)
+    drivable_mask_persistence = MaskPersistence(2)
+    white_mask_persistence = MaskPersistence(2)
     deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
     last_sequence = 0
     processed_frames = 0

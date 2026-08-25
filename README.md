@@ -205,6 +205,11 @@ ros2 run amet_perception sim_truth_publisher \
 `config/control.yaml`의 `local_planner` 섹션을 사용합니다. 카메라 planning
 result 토픽은 구독하지 않습니다.
 
+`./run.sh`로 실행하면 기존 BEV 웹 GUI도 함께 시작됩니다. GUI의 노란 선은
+카메라 검출 결과가 아니라 `/amet/planning/debug_markers`의
+`01_reference_global` 경로이며, 시뮬 pose와 `route.json`으로 계산된 전역
+중심선입니다. PhysiCar의 MYAPP(`/myapp/`, 기본 포트 5000)에서 확인할 수 있습니다.
+
 ```bash
 source /opt/ros/jazzy/setup.bash
 

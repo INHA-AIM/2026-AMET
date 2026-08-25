@@ -32,8 +32,10 @@ amet_perception:
 
 amet_bev_sim_capture:
   ros__parameters:
-    planning_lane_topic: /amet/perception/planning_lane
-    visualization_mode: "off"
+    # Camera perception is not run in the simulator global-route GUI mode.
+    visualization_source: planning_debug
+    planning_debug_topic: /amet/planning/debug_markers
+    visualization_mode: gui
     web_gui_port: 5000
 
 lidar_obstacle_detector:
