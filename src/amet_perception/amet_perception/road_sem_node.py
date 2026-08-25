@@ -18,6 +18,7 @@ from std_msgs.msg import String
 
 from amet_perception import cpu_budget
 from amet_perception import road_boundary
+from amet_perception import road_sem_view
 from amet_perception.opencv import bev as lane_cv
 from amet_perception.road_sem_core import (
     keep_vehicle_connected,
@@ -49,6 +50,12 @@ class RoadSemNode(Node):
         self._debug_frame_interval = int(parameter("debug_frame_interval", 1).value)
         if self._debug_frame_interval < 1:
             raise SystemExit("debug_frame_interval must be >= 1")
+        # 발행한 PlanningLaneResult(drivable 격자 + white_* 경로)를 오른쪽에 같이
+        # 그린다. 카메라 오버레이는 메시지 **이전**의 마스크라 판제가 받는 값을
+        # 보여주지 못한다. 끄면 예전처럼 마스크만 나온다.
+        self._show_planning_panel = bool(
+            parameter("debug_show_planning_panel", True).value
+        )
         self._publish_planning_output = bool(
             parameter("publish_planning_output", True).value
         )
@@ -233,10 +240,13 @@ class RoadSemNode(Node):
                 # silently replacing it with the CV fallback.
                 source = "semantic_invalid"
 
+        # 발행자가 없으면(검증 모드) 아래 diagnostic 이 planning_message 를 읽다가
+        # NameError 로 매 프레임 죽는다. 시각화도 이 값을 쓰므로 먼저 정의해 둔다.
+        planning_message = None
+        boundary_detail = {}
         if self._publisher is not None:
             drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
             white_result = None
-            boundary_detail = {}
             if self._publish_boundary_paths:
                 # 마스크가 gate 를 못 넘었으면(drivable_bev 가 비었으면) 경로도 내지
                 # 않는다. 못 믿는 마스크에서 뽑은 경계를 판제에 주면 안 된다.
@@ -254,11 +264,11 @@ class RoadSemNode(Node):
             "lane_valid": bool(lane_result.valid),
             "lane_confidence": round(float(lane_result.confidence), 3),
             "boundary": {
-                "left": bool(planning_message.white_left_valid),
-                "right": bool(planning_message.white_right_valid),
-                "center": bool(planning_message.white_center_valid),
-                "line1": bool(planning_message.white_line1_valid),
-                "line2": bool(planning_message.white_line2_valid),
+                "left": bool(getattr(planning_message, "white_left_valid", False)),
+                "right": bool(getattr(planning_message, "white_right_valid", False)),
+                "center": bool(getattr(planning_message, "white_center_valid", False)),
+                "line1": bool(getattr(planning_message, "white_line1_valid", False)),
+                "line2": bool(getattr(planning_message, "white_line2_valid", False)),
                 **boundary_detail,
             },
             **detail,
@@ -268,7 +278,16 @@ class RoadSemNode(Node):
             self._debug_render_enabled
             and self._frame_sequence % self._debug_frame_interval == 0
         ):
-            self._publish_debug(frame, road_mask, yellow, lane_result, source, reason, message)
+            self._publish_debug(
+                frame,
+                road_mask,
+                yellow,
+                lane_result,
+                source,
+                reason,
+                message,
+                planning_message,
+            )
         finished = time.perf_counter()
         if self._last_publish_time is not None:
             self._publish_gaps_ms.append((finished - self._last_publish_time) * 1e3)
@@ -283,7 +302,17 @@ class RoadSemNode(Node):
         self._times.append(timing)
         self._report_if_due()
 
-    def _publish_debug(self, frame, road, yellow, lane_result, source, reason, message) -> None:
+    def _publish_debug(
+        self,
+        frame,
+        road,
+        yellow,
+        lane_result,
+        source,
+        reason,
+        message,
+        planning_message=None,
+    ) -> None:
         overlay = frame.copy()
         colour = np.zeros_like(frame)
         colour[road > 0] = (30, 180, 40)
@@ -300,6 +329,12 @@ class RoadSemNode(Node):
             1,
             cv2.LINE_AA,
         )
+        if self._show_planning_panel:
+            # 왼쪽은 마스크(인지가 본 것), 오른쪽은 발행한 메시지(판제가 받는 것).
+            # 둘을 나란히 놓으면 마스크는 좋은데 경로가 invalid 인 경우를 바로 안다.
+            overlay = np.hstack(
+                (overlay, road_sem_view.render_planning_message_bev(planning_message))
+            )
         ok, encoded = cv2.imencode(".jpg", overlay, (cv2.IMWRITE_JPEG_QUALITY, 80))
         if not ok:
             return
