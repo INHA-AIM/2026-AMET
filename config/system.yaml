@@ -93,13 +93,13 @@ amet_planning_control:
         speed_mps: 1.00
         lookahead_m: 1.30
       s_curve:
-        speed_mps: 0.50
+        speed_mps: 0.30
         lookahead_m: 0.3
       corner:
-        speed_mps: 0.30
+        speed_mps: 0.50
         lookahead_m: 0.80
       obstacle:
-        speed_mps: 0.20
+        speed_mps: 0.30
         lookahead_m: 0.20
 
     # 후보 경로 생성 및 비용
