@@ -214,8 +214,9 @@ PhysiCar의 MYAPP(`/myapp/`, 기본 포트 5000)에서 확인할 수 있습니�
 
 주행 파라미터는 `config/system.yaml`의 `driving_modes`에서 모드별로 조정합니다.
 전방 `driving_mode_selection.preview_distance_m` 구간의 최대 헤딩 변화가 10도
-미만이면 `straight(0)`, 10도 이상 80도 미만이면 `s_curve(1)`, 80도 이상이면
-`corner(2)`이며, LiDAR 장애물이 활성 영역에 들어오면 `obstacle(3)`이 우선합니다.
+이상 85도 미만이거나 100도 이상이면 `s_curve(1)`, 85도 이상 100도 미만이면
+`corner(2)`입니다. 10도 미만은 `straight(0)`이며, LiDAR 장애물이 활성
+영역에 들어오면 `obstacle(3)`이 우선합니다.
 각 모드는 독립적인 `speed_mps`와 `lookahead_m`를 사용합니다.
 
 ```bash

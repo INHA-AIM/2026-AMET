@@ -84,7 +84,8 @@ amet_planning_control:
     driving_mode_selection:
       preview_distance_m: 2.0
       s_curve_min_angle_deg: 10.0
-      corner_min_angle_deg: 80.0
+      corner_min_angle_deg: 85.0
+      s_curve_reentry_angle_deg: 100.0
 
     # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle
     # 각 모드의 speed와 LD는 여기서 독립적으로 조정한다.

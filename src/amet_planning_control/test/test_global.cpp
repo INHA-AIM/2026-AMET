@@ -138,30 +138,43 @@ TEST(GlobalCalculation, KeepsStraightPathOutOfCornerMode)
 TEST(GlobalCalculation, SelectsDrivingModeFromUpcomingHeadingChange)
 {
   const float64 s_curve_threshold = 10.0 * c_PI / 180.0;
-  const float64 corner_threshold = 80.0 * c_PI / 180.0;
+  const float64 corner_threshold = 85.0 * c_PI / 180.0;
+  const float64 s_curve_reentry_threshold = 100.0 * c_PI / 180.0;
 
   const auto straight = SelectDrivingMode(
     {{0.2, 0.0}, {1.0, 0.0}, {2.0, 0.0}}, false, 2.0,
-    s_curve_threshold, corner_threshold);
+    s_curve_threshold, corner_threshold, s_curve_reentry_threshold);
   const auto s_curve = SelectDrivingMode(
     {{0.2, 0.0}, {0.7, 0.0}, {1.2, 0.5}}, false, 2.0,
-    s_curve_threshold, corner_threshold);
+    s_curve_threshold, corner_threshold, s_curve_reentry_threshold);
   const auto corner = SelectDrivingMode(
     {{0.2, 0.0}, {0.7, 0.0}, {0.7, 1.0}}, false, 2.0,
-    s_curve_threshold, corner_threshold);
+    s_curve_threshold, corner_threshold, s_curve_reentry_threshold);
 
   EXPECT_EQ(straight.mode, DrivingMode::kStraight);
   EXPECT_EQ(s_curve.mode, DrivingMode::kSCurve);
   EXPECT_EQ(corner.mode, DrivingMode::kCorner);
-  EXPECT_NEAR(s_curve.maximum_heading_change_rad, c_PI / 4.0, 1e-12);
+  EXPECT_NEAR(s_curve.maximum_heading_change_rad, 45.0 * c_PI / 180.0, 1e-12);
   EXPECT_NEAR(corner.maximum_heading_change_rad, c_PI / 2.0, 1e-12);
+}
+
+TEST(GlobalCalculation, ReentersSCurveModeAtHundredDegrees)
+{
+  const float64 heading = 100.0 * c_PI / 180.0;
+  const auto selected = SelectDrivingMode(
+    {{0.2, 0.0}, {0.7, 0.0},
+      {0.7 + 0.5 * std::cos(heading), 0.5 * std::sin(heading)}}, false, 2.0,
+    10.0 * c_PI / 180.0, 85.0 * c_PI / 180.0, 100.0 * c_PI / 180.0);
+
+  EXPECT_EQ(selected.mode, DrivingMode::kSCurve);
+  EXPECT_NEAR(selected.maximum_heading_change_rad, heading, 1e-12);
 }
 
 TEST(GlobalCalculation, ObstacleModeOverridesPathShape)
 {
   const auto selected = SelectDrivingMode(
     {{0.2, 0.0}, {1.0, 0.0}, {2.0, 0.0}}, true, 2.0,
-    10.0 * c_PI / 180.0, 80.0 * c_PI / 180.0);
+    10.0 * c_PI / 180.0, 85.0 * c_PI / 180.0, 100.0 * c_PI / 180.0);
 
   EXPECT_EQ(selected.mode, DrivingMode::kObstacle);
   EXPECT_EQ(DrivingModeName(selected.mode), "obstacle");
@@ -178,8 +191,9 @@ TEST(GlobalCalculation, SmoothNinetyDegreeBendAccumulatesIntoCornerMode)
   }
 
   const auto selected = SelectDrivingMode(
-    path, false, 2.0, 10.0 * c_PI / 180.0, 80.0 * c_PI / 180.0);
+    path, false, 2.0, 10.0 * c_PI / 180.0,
+    85.0 * c_PI / 180.0, 100.0 * c_PI / 180.0);
 
   EXPECT_EQ(selected.mode, DrivingMode::kCorner);
-  EXPECT_GE(selected.maximum_heading_change_rad, 80.0 * c_PI / 180.0);
+  EXPECT_GE(selected.maximum_heading_change_rad, 85.0 * c_PI / 180.0);
 }

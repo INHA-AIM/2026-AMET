@@ -47,9 +47,12 @@ public:
     const float64 s_curve_min_angle_deg = declare_parameter<float64>(
       "driving_mode_selection.s_curve_min_angle_deg", 10.0);
     const float64 corner_min_angle_deg = declare_parameter<float64>(
-      "driving_mode_selection.corner_min_angle_deg", 80.0);
+      "driving_mode_selection.corner_min_angle_deg", 85.0);
+    const float64 s_curve_reentry_angle_deg = declare_parameter<float64>(
+      "driving_mode_selection.s_curve_reentry_angle_deg", 100.0);
     s_curve_min_heading_change_rad_ = s_curve_min_angle_deg * c_PI / 180.0;
     corner_min_heading_change_rad_ = corner_min_angle_deg * c_PI / 180.0;
+    s_curve_reentry_heading_change_rad_ = s_curve_reentry_angle_deg * c_PI / 180.0;
     const auto route_file = declare_parameter<std::string>("route_file", "");
 
     const int candidate_count = declare_parameter<int>("local_planner.candidate_path_count", 11);
@@ -164,6 +167,9 @@ public:
       !IsFinite(corner_min_heading_change_rad_) ||
       corner_min_heading_change_rad_ <= s_curve_min_heading_change_rad_ ||
       corner_min_heading_change_rad_ > c_PI ||
+      !IsFinite(s_curve_reentry_heading_change_rad_) ||
+      s_curve_reentry_heading_change_rad_ <= corner_min_heading_change_rad_ ||
+      s_curve_reentry_heading_change_rad_ > c_PI ||
       !IsFinite(corner_candidate_min_heading_change_rad_) ||
       corner_candidate_min_heading_change_rad_ <= 0.0 ||
       corner_candidate_min_heading_change_rad_ > c_PI)
@@ -245,7 +251,8 @@ private:
     state_.reference_lane.heading_rad = global_path.heading_rad;
     const DrivingModeSelection route_mode = SelectDrivingMode(
       global_path.path, false, driving_mode_preview_distance_m_,
-      s_curve_min_heading_change_rad_, corner_min_heading_change_rad_);
+      s_curve_min_heading_change_rad_, corner_min_heading_change_rad_,
+      s_curve_reentry_heading_change_rad_);
     state_.reference_lane.has_corner = route_mode.mode == DrivingMode::kCorner;
     state_.reference_lane.distance_to_corner_m = 0.0;
     state_.reference_lane.drivable_grid = DrivableGrid{};
@@ -442,7 +449,7 @@ private:
     const DrivingModeSelection geometric_mode = SelectDrivingMode(
       snapshot.reference_lane.path, false,
       driving_mode_preview_distance_m_, s_curve_min_heading_change_rad_,
-      corner_min_heading_change_rad_);
+      corner_min_heading_change_rad_, s_curve_reentry_heading_change_rad_);
     const bool extended_corner_preview =
       geometric_mode.maximum_heading_change_rad >= corner_candidate_min_heading_change_rad_;
     PlanningResult long_preview_plan;
@@ -470,7 +477,7 @@ private:
     const DrivingModeSelection driving_mode = SelectDrivingMode(
       snapshot.reference_lane.path, local_planner_active,
       driving_mode_preview_distance_m_, s_curve_min_heading_change_rad_,
-      corner_min_heading_change_rad_);
+      corner_min_heading_change_rad_, s_curve_reentry_heading_change_rad_);
     PlanningResult plan;
     if (local_planner_active) {
       plan = PlanLocalPathWithPreviewCosts(
@@ -539,7 +546,8 @@ private:
   float64 maximum_route_distance_m_{1.0};
   float64 driving_mode_preview_distance_m_{2.0};
   float64 s_curve_min_heading_change_rad_{10.0 * c_PI / 180.0};
-  float64 corner_min_heading_change_rad_{80.0 * c_PI / 180.0};
+  float64 corner_min_heading_change_rad_{85.0 * c_PI / 180.0};
+  float64 s_curve_reentry_heading_change_rad_{100.0 * c_PI / 180.0};
   float64 corner_candidate_min_heading_change_rad_{60.0 * c_PI / 180.0};
   std::string global_frame_id_{"map"};
   std::vector<Point2D> map_route_;

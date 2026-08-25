@@ -215,7 +215,8 @@ struct PathTarget
   bool obstacle_detected,
   float64 preview_distance_m,
   float64 s_curve_min_heading_change_rad,
-  float64 corner_min_heading_change_rad);
+  float64 corner_min_heading_change_rad,
+  float64 s_curve_reentry_heading_change_rad);
 [[nodiscard]] PathProjection FindClosestPathProjection(
   const std::vector<Point2D> & path, float64 control_point_x);
 [[nodiscard]] PathTarget FindLookaheadPathTarget(
