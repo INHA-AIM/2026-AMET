@@ -7,7 +7,6 @@ _amet_run() (
   repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   local workspace_root="${repository_root}"
   local system_config="${repository_root}/config/system.yaml"
-  local control_config="${repository_root}/config/control.yaml"
   local -a amet_child_pids=()
 
   _amet_cleanup() {
@@ -26,8 +25,8 @@ _amet_run() (
     echo "ROS 2 Jazzy setup not found: /opt/ros/jazzy/setup.bash" >&2
     return 1
   fi
-  if [[ ! -f "${system_config}" || ! -f "${control_config}" ]]; then
-    echo "AMET configuration not found under: ${repository_root}/config" >&2
+  if [[ ! -f "${system_config}" ]]; then
+    echo "AMET system configuration not found: ${system_config}" >&2
     return 1
   fi
 
@@ -67,7 +66,7 @@ _amet_run() (
   amet_child_pids+=("$!")
 
   ros2 run amet_planning_control control_node \
-    --ros-args --params-file "${control_config}"
+    --ros-args --params-file "${system_config}"
 )
 
 _amet_run "$@"
