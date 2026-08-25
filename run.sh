@@ -52,7 +52,7 @@ _amet_run() (
     return 1
   fi
   local -a stale_pids=()
-  mapfile -t stale_pids < <(pgrep -f "amet_perception/(bev_node|road_sem_node|detector_node|camera_pose_hold)|amet_lidar_perception/lidar_obstacle_node|amet_planning_control/control_node" 2>/dev/null || true)
+  mapfile -t stale_pids < <(pgrep -f "amet_perception/(bev_node|road_sem_node|detector_node|traffic_light_roi_node|camera_pose_hold)|amet_lidar_perception/lidar_obstacle_node|amet_planning_control/control_node" 2>/dev/null || true)
   if ((${#stale_pids[@]} > 0)); then
     if [[ "${FORCE_RESTART:-0}" == "1" ]]; then
       echo "[0/3] AMET stack already running (${stale_pids[*]}); FORCE_RESTART=1 -> terminating it first."
@@ -87,7 +87,7 @@ _amet_run() (
     echo "AMET_REQUIRE_GREEN_START must be true or false, got: ${require_green_start}" >&2
     return 1
   fi
-  if [[ "${start_detector}" == "true" && ! -d "${detector_model_path}" ]]; then
+  if [[ "${start_detector}" == "true" && "${profile}" == "sim" && ! -d "${detector_model_path}" ]]; then
     echo "Detector NCNN model directory not found: ${detector_model_path}" >&2
     return 1
   fi
@@ -147,11 +147,18 @@ _amet_run() (
   fi
 
   if [[ "${start_detector}" == "true" ]]; then
-    echo "[2/3] Starting traffic-light detector..."
-    ros2 launch amet_bringup detector.launch.py \
-      profile:="${profile}" \
-      model_path:="${detector_model_path}" \
-      debug_image:=false &
+    if [[ "${profile}" == "vehicle" ]]; then
+      echo "[2/3] Starting race ROI+HSV traffic-light detector..."
+      ros2 launch amet_bringup traffic_light_roi.launch.py \
+        green_flag_topic:=/traffic_light/green_flag \
+        publish_debug:=true &
+    else
+      echo "[2/3] Starting model traffic-light detector for simulation..."
+      ros2 launch amet_bringup detector.launch.py \
+        profile:="${profile}" \
+        model_path:="${detector_model_path}" \
+        debug_image:=false &
+    fi
     child_pids+=("$!")
 
     sleep "${detector_wait_sec}"
@@ -169,7 +176,8 @@ _amet_run() (
     road_model_path:="${road_model_path}" \
     enable_motion:="${enable_motion}" \
     require_green_start:="${require_green_start}" &
-  child_pids+=("$!")
+  local pipeline_pid="$!"
+  child_pids+=("${pipeline_pid}")
 
   echo
   echo "All processes started: profile=${profile}, motion=${enable_motion}, green_gate=${require_green_start}, ROS_DOMAIN_ID=${ROS_DOMAIN_ID}."
@@ -180,8 +188,10 @@ _amet_run() (
   fi
   echo "Press Ctrl+C once to stop the complete pipeline."
 
-  wait -n "${child_pids[@]}" || true
-  echo "A launch process exited; stopping the remaining processes." >&2
+  # The race HSV detector intentionally exits after broadcasting GREEN for
+  # five seconds.  That is normal and must not tear down the driving stack.
+  wait "${pipeline_pid}" || true
+  echo "The AMET driving launch exited; stopping the remaining processes." >&2
 )
 
 _amet_run "$@"
