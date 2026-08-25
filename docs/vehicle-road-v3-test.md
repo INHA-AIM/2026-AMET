@@ -109,12 +109,32 @@ ros2 topic echo /traffic_light/green_flag
 
 | 항목 | 기본값 | **실측** | 날짜 |
 |---|---|---|---|
-| `ncnn_threads` | 2 | | |
-| `total_ms_median` | — | | |
-| `max_gap_ms` | — | | |
-| `fallback_rate` | — | | |
+| `ncnn_threads` | 2 | **1** (4코어 보드, 2 이상은 급격히 느려짐 — 아래 참고) | 2026-08-25 |
+| `total_ms_median` | — | **40~46 ms** (threads=1, 예산 66.7ms 안) | 2026-08-25 |
+| `max_gap_ms` | — | **94~98 ms** (threads=1) | 2026-08-25 |
+| `fallback_rate` | — | **~1.0** (실내 측정 — 아래 ⚠ 참고, 트랙 재측정 필요) | 2026-08-25 |
 | `roi_x_start` | 300 | | |
-| 카메라 틸트 | 15° | | |
+| 카메라 틸트 | 15° | 15° (camera_pose_hold 자동 정합) | 2026-08-25 |
+
+**스레드 스윕 전체 결과** (`road_sem_thread_sweep.sh`, 4코어 보드, 회당 40초 2회):
+
+| threads | total_ms_median | processed_fps | keep_ratio | max_gap_ms |
+|---:|---:|---:|---:|---:|
+| **1** | **40~46** | **15.0** | 1.0 | 94~98 |
+| 2 | 52~114 | 8.7~11.5 | 1.0 | 205~232 |
+| 3 | 124~153 | 5.9~7.4 | 1.0 | 275~367 |
+| 4 | 140~158 | 5.6~6.4 | 1.0 | 411~473 |
+
+`threads=1`만 예산 안에 들고 나머지는 스레드 수에 비례해 급격히 나빠진다 —
+s2-runbook §6.6의 스핀 대기 경고가 이 보드에서도 그대로 재현됐다. **`ncnn_threads: 1`로
+`config/vehicle/road_sem.yaml`에 반영함.**
+
+> ⚠️ **`fallback_rate ≈ 1.0`은 이번 측정이 트랙이 아니라 실내에서 이뤄졌기 때문이다.**
+> `/amet_road_sem/diagnostics`의 `semantic_gate`를 직접 찍어 보면 `implausible_width`
+> (추정 폭이 0.4~1.1m 밖) / `insufficient_near_rows`(근거리 유효 행 부족)로 떨어진다 —
+> 코드 결함이 아니라 눈앞에 도로가 없어서 나는, 예상된 결과다. **모델이 실제로 쓸
+> 만한지는 이 값으로 판단할 수 없다.** 2번 항목(성능 자기진단)은 반드시 실제 대회
+> 트랙 위에서 한 바퀴 녹화해 다시 재라 — 연산량(1번)은 이미 통과했다.
 
 ---
 

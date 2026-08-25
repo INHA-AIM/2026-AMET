@@ -51,8 +51,17 @@ for threads in ${threads_list}; do
     sleep 1
   done
   sleep "${run_sec}"
+  # `ros2 run`은 래퍼(node_pid)가 실제 노드를 자식 프로세스로 띄운다. 래퍼만 kill하면
+  # 진짜 road_sem_node는 고아로 남아 다음 스레드 수 측정과 CPU를 나눠 써서 이후
+  # 결과를 전부 오염시킨다(실측 확인, 2026-08-25) — 자식부터 먼저 죽인다.
+  pkill -TERM -P "${node_pid}" 2>/dev/null || true
   kill "${node_pid}" 2>/dev/null || true
   wait "${node_pid}" 2>/dev/null || true
+  # 자식이 실제로 죽을 때까지 기다린다 — wait는 래퍼만 reap하므로 자식 종료를 보장하지 않는다.
+  for _ in $(seq 20); do
+    pgrep -f "lib/amet_perception/road_sem_node" > /dev/null || break
+    sleep 0.5
+  done
 
   # 마지막 요약 두 개를 남긴다 — 첫 구간은 적재 여파가 섞인다
   if grep -q "processed_fps" "${log}"; then
