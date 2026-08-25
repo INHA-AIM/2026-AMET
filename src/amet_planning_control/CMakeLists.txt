@@ -10,6 +10,7 @@ find_package(amet_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(std_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
 add_library(amet_planning_control_core STATIC
@@ -27,7 +28,7 @@ target_include_directories(amet_planning_control_core PUBLIC
 add_executable(control_node src/main.cpp)
 target_compile_features(control_node PUBLIC cxx_std_17)
 target_link_libraries(control_node amet_planning_control_core)
-ament_target_dependencies(control_node amet_msgs geometry_msgs nav_msgs rclcpp visualization_msgs)
+ament_target_dependencies(control_node amet_msgs geometry_msgs nav_msgs rclcpp std_msgs visualization_msgs)
 
 add_executable(collision_check_probe src/collision_check_probe.cpp)
 target_compile_features(collision_check_probe PUBLIC cxx_std_17)

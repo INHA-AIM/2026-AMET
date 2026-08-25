@@ -110,6 +110,18 @@ struct PlanningParameters
   float64 minimum_lateral_shift_length_m{0.25};
 };
 
+// ==================== 출발 신호 게이트 ====================
+class StartGate
+{
+public:
+  explicit StartGate(bool require_green = true) noexcept : released_(!require_green) {}
+  void Update(bool green) noexcept {released_ = released_ || green;}
+  [[nodiscard]] bool released() const noexcept {return released_;}
+
+private:
+  bool released_{false};
+};
+
 // ==================== 제어 구조체 ====================
 struct ControlParameters
 {

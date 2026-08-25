@@ -56,6 +56,30 @@ TEST(GlobalCalculation, LookaheadTargetFollowsPathAroundCorner)
   EXPECT_NEAR(target.tangent_y, 1.0, 1e-12);
 }
 
+TEST(StartGate, WaitsUntilTrueSignal)
+{
+  StartGate gate;
+  EXPECT_FALSE(gate.released());
+  gate.Update(false);
+  EXPECT_FALSE(gate.released());
+  gate.Update(true);
+  EXPECT_TRUE(gate.released());
+}
+
+TEST(StartGate, IgnoresFalseAfterRelease)
+{
+  StartGate gate;
+  gate.Update(true);
+  gate.Update(false);
+  EXPECT_TRUE(gate.released());
+}
+
+TEST(StartGate, CanBeBypassedForDevelopment)
+{
+  StartGate gate(false);
+  EXPECT_TRUE(gate.released());
+}
+
 TEST(GlobalCalculation, BicycleModelUsesConfiguredWheelbase)
 {
   EXPECT_NEAR(
