@@ -24,7 +24,7 @@ amet_planning_control:
       s_curve_min_angle_deg: 10.0
       corner_min_angle_deg: 85.0
 
-    # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle
+    # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle, 4=r_corner
     driving_modes:
       straight:
         speed_mps: 1.00
@@ -35,6 +35,9 @@ amet_planning_control:
       corner:
         speed_mps: 0.30
         lookahead_m: 1.00
+      r_corner:
+        speed_mps: 0.50
+        lookahead_m: 1.10
       obstacle:
         speed_mps: 0.30
         lookahead_m: 0.20

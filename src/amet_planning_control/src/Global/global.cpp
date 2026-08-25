@@ -376,9 +376,9 @@ DrivingModeSelection SelectDrivingMode(
   }
 
   if (result.maximum_heading_change_rad >= corner_min_heading_change_rad) {
-    // base_link에서 음의 헤딩 변화는 우회전이므로 S-curve 파라미터를 사용한다.
+    // base_link에서 음의 헤딩 변화는 우회전이므로 별도 R-corner 모드를 사용한다.
     result.mode = result.signed_maximum_heading_change_rad < 0.0 ?
-      DrivingMode::kSCurve : DrivingMode::kCorner;
+      DrivingMode::kRightCorner : DrivingMode::kCorner;
   } else if (result.maximum_heading_change_rad >= s_curve_min_heading_change_rad) {
     result.mode = DrivingMode::kSCurve;
   }
@@ -568,6 +568,8 @@ std::string_view DrivingModeName(DrivingMode mode) noexcept
       return "corner";
     case DrivingMode::kObstacle:
       return "obstacle";
+    case DrivingMode::kRightCorner:
+      return "r_corner";
   }
   return "unknown";
 }

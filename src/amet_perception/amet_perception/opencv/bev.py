@@ -1920,6 +1920,8 @@ def render_sim_global_path(
         mode_color = (100, 255, 100)
         if "OBSTACLE" in mode_text:
             mode_color = (80, 80, 255)
+        elif "R_CORNER" in mode_text:
+            mode_color = (255, 220, 0)
         elif "CORNER" in mode_text:
             mode_color = (0, 165, 255)
         elif "S_CURVE" in mode_text:

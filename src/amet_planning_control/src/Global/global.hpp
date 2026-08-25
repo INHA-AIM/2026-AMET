@@ -133,7 +133,8 @@ enum class DrivingMode : std::uint8_t
   kStraight = 0,
   kSCurve = 1,
   kCorner = 2,
-  kObstacle = 3
+  kObstacle = 3,
+  kRightCorner = 4
 };
 
 struct DrivingModeSelection

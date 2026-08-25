@@ -156,7 +156,7 @@ TEST(GlobalCalculation, SelectsDrivingModeFromUpcomingHeadingChange)
   EXPECT_EQ(straight.mode, DrivingMode::kStraight);
   EXPECT_EQ(s_curve.mode, DrivingMode::kSCurve);
   EXPECT_EQ(corner.mode, DrivingMode::kCorner);
-  EXPECT_EQ(right_corner.mode, DrivingMode::kSCurve);
+  EXPECT_EQ(right_corner.mode, DrivingMode::kRightCorner);
   EXPECT_NEAR(s_curve.maximum_heading_change_rad, 45.0 * c_PI / 180.0, 1e-12);
   EXPECT_NEAR(corner.maximum_heading_change_rad, c_PI / 2.0, 1e-12);
   EXPECT_NEAR(corner.signed_maximum_heading_change_rad, c_PI / 2.0, 1e-12);
@@ -176,7 +176,8 @@ TEST(GlobalCalculation, ClassifiesLargeTurnsByDirection)
     10.0 * c_PI / 180.0, 85.0 * c_PI / 180.0);
 
   EXPECT_EQ(left.mode, DrivingMode::kCorner);
-  EXPECT_EQ(right.mode, DrivingMode::kSCurve);
+  EXPECT_EQ(right.mode, DrivingMode::kRightCorner);
+  EXPECT_EQ(DrivingModeName(right.mode), "r_corner");
   EXPECT_NEAR(left.signed_maximum_heading_change_rad, heading, 1e-12);
   EXPECT_NEAR(right.signed_maximum_heading_change_rad, -heading, 1e-12);
 }

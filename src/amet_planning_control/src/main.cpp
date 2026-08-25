@@ -124,6 +124,7 @@ public:
     configure_mode(s_curve_control_parameters_, "s_curve", 0.50, 1.10);
     configure_mode(corner_control_parameters_, "corner", 0.30, 1.00);
     configure_mode(obstacle_control_parameters_, "obstacle", 0.30, 0.20);
+    configure_mode(right_corner_control_parameters_, "r_corner", 0.50, 1.10);
 
     if (!IsFinite(rate) || rate <= 0.0 || obstacle_timeout_sec_ <= 0.0 ||
       odom_timeout_sec_ <= 0.0 ||
@@ -136,11 +137,13 @@ public:
     ValidateControlParameters(s_curve_control_parameters_);
     ValidateControlParameters(corner_control_parameters_);
     ValidateControlParameters(obstacle_control_parameters_);
+    ValidateControlParameters(right_corner_control_parameters_);
     const float64 maximum_mode_lookahead_m = std::max({
       straight_control_parameters_.lookahead_max_m,
       s_curve_control_parameters_.lookahead_max_m,
       corner_control_parameters_.lookahead_max_m,
-      obstacle_control_parameters_.lookahead_max_m});
+      obstacle_control_parameters_.lookahead_max_m,
+      right_corner_control_parameters_.lookahead_max_m});
     if (!IsFinite(global_path_horizon_m_) ||
       global_path_horizon_m_ < planning_parameters_.planning_horizon_m ||
       global_path_horizon_m_ < planning_parameters_.corner_candidate_horizon_m ||
@@ -246,7 +249,9 @@ private:
     const DrivingModeSelection route_mode = SelectDrivingMode(
       global_path.path, false, driving_mode_preview_distance_m_,
       s_curve_min_heading_change_rad_, corner_min_heading_change_rad_);
-    state_.reference_lane.has_corner = route_mode.mode == DrivingMode::kCorner;
+    state_.reference_lane.has_corner =
+      route_mode.mode == DrivingMode::kCorner ||
+      route_mode.mode == DrivingMode::kRightCorner;
     state_.reference_lane.distance_to_corner_m = 0.0;
     state_.reference_lane.drivable_grid = DrivableGrid{};
     state_.reference_lane.path = global_path.path;
@@ -400,6 +405,8 @@ private:
         return corner_control_parameters_;
       case DrivingMode::kObstacle:
         return obstacle_control_parameters_;
+      case DrivingMode::kRightCorner:
+        return right_corner_control_parameters_;
     }
     return straight_control_parameters_;
   }
@@ -533,6 +540,7 @@ private:
   ControlParameters s_curve_control_parameters_;
   ControlParameters corner_control_parameters_;
   ControlParameters obstacle_control_parameters_;
+  ControlParameters right_corner_control_parameters_;
   bool enable_motion_{false}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 pose_timeout_sec_{0.5};
   float64 local_planner_hold_sec_{0.50};

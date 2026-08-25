@@ -86,7 +86,7 @@ amet_planning_control:
       s_curve_min_angle_deg: 10.0
       corner_min_angle_deg: 80.0
 
-    # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle
+    # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle, 4=r_corner
     # 각 모드의 speed와 LD는 여기서 독립적으로 조정한다.
     driving_modes:
       straight:
@@ -98,6 +98,9 @@ amet_planning_control:
       corner:
         speed_mps: 0.50
         lookahead_m: 0.80
+      r_corner:
+        speed_mps: 0.30
+        lookahead_m: 0.4
       obstacle:
         speed_mps: 0.30
         lookahead_m: 0.20
