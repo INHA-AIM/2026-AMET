@@ -31,6 +31,33 @@ TEST(Planning, ChoosesCenterPathWhenItIsSafe)
   const auto r = PlanLocalPath(StraightReference(), {}, PlanningParameters{});
   ASSERT_TRUE(r.valid()); EXPECT_DOUBLE_EQ(r.selected_lateral_offset_m, 0.0);
 }
+TEST(Planning, LongPreviewCostMovesShortPathAwayFromFutureCollision)
+{
+  PlanningParameters parameters;
+  parameters.candidate_path_count = 3U;
+  parameters.preview_cost_spread_candidates = 0U;
+  const auto result = PlanLocalPathWithPreviewCosts(
+    StraightReference(), LaneGeometry(), {}, parameters, {0.0, 100.0, 0.0}, 0);
+
+  ASSERT_TRUE(result.valid());
+  EXPECT_NE(result.selected_lateral_offset_m, 0.0);
+  EXPECT_FALSE(result.candidates[0].collision);
+  EXPECT_FALSE(result.candidates[1].collision);
+  EXPECT_FALSE(result.candidates[2].collision);
+}
+
+TEST(Planning, HeldAvoidanceDirectionBiasesOnlySafeCandidates)
+{
+  PlanningParameters parameters;
+  parameters.candidate_path_count = 3U;
+  const auto result = PlanLocalPathWithPreviewCosts(
+    StraightReference(), LaneGeometry(), {}, parameters, {}, -1);
+
+  ASSERT_TRUE(result.valid());
+  EXPECT_EQ(result.preferred_avoidance_direction, -1);
+  EXPECT_LT(result.selected_lateral_offset_m, 0.0);
+}
+
 TEST(Planning, SelectsMinimumCostPathWhenObstacleCoversLattice)
 {
   const Obstacle2D o{0U, 0.5, 0.0, 1.0};

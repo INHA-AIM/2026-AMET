@@ -59,7 +59,7 @@ lidar_obstacle_detector:
     min_cluster_points: 2
     max_cluster_points: 20
     physical_cone_radius: 0.12
-    obstacle_radius: 0.17
+    obstacle_radius: 0.13
     lidar_x_offset: -0.027
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00
@@ -104,6 +104,10 @@ amet_planning_control:
     obstacle_path_influence_m: 0.25
     obstacle_preparation_distance_m: 0.15
     minimum_lateral_shift_length_m: 0.40
+    long_preview_horizon_m: 1.80
+    preview_cost_spread_candidates: 2
+    preview_cost_spread_decay: 0.65
+    avoidance_direction_hold_sec: 0.80
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18

@@ -108,6 +108,9 @@ struct PlanningParameters
   float64 obstacle_path_influence_m{0.25};
   float64 obstacle_preparation_distance_m{0.15};
   float64 minimum_lateral_shift_length_m{0.40};
+  float64 long_preview_horizon_m{1.80};
+  std::size_t preview_cost_spread_candidates{2U};
+  float64 preview_cost_spread_decay{0.65};
 };
 
 // ==================== 출발 신호 게이트 ====================

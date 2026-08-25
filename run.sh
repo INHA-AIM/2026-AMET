@@ -3,7 +3,39 @@
 _amet_run() (
   set -euo pipefail
 
-  local workspace_root="/home/physicar/physicar_ws"
+  local workspace_root
+  workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  local model_path="${MODEL_PATH:-${workspace_root}/models/object_detection/v15_refined/best_ncnn_model}"
+  local ros_domain_id="${ROS_DOMAIN_ID:-0}"
+  local simulator_wait_sec="${SIMULATOR_WAIT_SEC:-5}"
+  local detector_wait_sec="${DETECTOR_WAIT_SEC:-2}"
+  local cleanup_started=false
+  local -a child_pids=()
+
+  # Invoked indirectly by the EXIT/INT/TERM trap.
+  # shellcheck disable=SC2317
+  cleanup() {
+    trap - EXIT INT TERM
+    if [[ "${cleanup_started:-false}" == true ]]; then
+      return
+    fi
+    cleanup_started=true
+
+    if ((${#child_pids[@]} == 0)); then
+      return
+    fi
+
+    echo
+    echo "Stopping simulator, detector, and AMET nodes..."
+    for pid in "${child_pids[@]}"; do
+      if kill -0 "${pid}" 2>/dev/null; then
+        kill -INT "${pid}" 2>/dev/null || true
+      fi
+    done
+    wait "${child_pids[@]}" 2>/dev/null || true
+  }
+
+  trap cleanup EXIT INT TERM
 
   if [[ ! -f /opt/ros/jazzy/setup.bash ]]; then
     echo "ROS 2 Jazzy setup not found: /opt/ros/jazzy/setup.bash" >&2
@@ -11,6 +43,33 @@ _amet_run() (
   fi
   if [[ ! -f "${workspace_root}/install/setup.bash" ]]; then
     echo "AMET workspace setup not found: ${workspace_root}/install/setup.bash" >&2
+    echo "Build the workspace before running this script." >&2
+    return 1
+  fi
+  local -a stale_pids=()
+  mapfile -t stale_pids < <(pgrep -f "amet_perception/bev_node|amet_perception/detector_node|amet_lidar_perception/lidar_obstacle_node|amet_planning_control/control_node" 2>/dev/null || true)
+  if ((${#stale_pids[@]} > 0)); then
+    if [[ "${FORCE_RESTART:-0}" == "1" ]]; then
+      echo "[0/3] AMET stack already running (${stale_pids[*]}); FORCE_RESTART=1 -> terminating it first."
+      kill -TERM "${stale_pids[@]}" 2>/dev/null || true
+      sleep 3
+      kill -KILL "${stale_pids[@]}" 2>/dev/null || true
+      sleep 1
+    else
+      echo "AMET nodes are already running (pids: ${stale_pids[*]})." >&2
+      echo "Running a second stack breaks it: bev_node cannot bind port 5000 and dies," >&2
+      echo "so control_node never receives a lane and the vehicle stays stopped." >&2
+      echo >&2
+      echo "Stop the other run (Ctrl+C in its terminal), or restart automatically:" >&2
+      echo "  FORCE_RESTART=1 ./run.sh" >&2
+      return 1
+    fi
+  fi
+
+  if [[ ! -d "${model_path}" ]]; then
+    echo "NCNN model directory not found: ${model_path}" >&2
+    echo "Set it explicitly, for example:" >&2
+    echo "  MODEL_PATH=${workspace_root}/models/object_detection/v12_refined/best_ncnn_model ./run.sh" >&2
     return 1
   fi
 
@@ -19,12 +78,64 @@ _amet_run() (
   source /opt/ros/jazzy/setup.bash
   # shellcheck disable=SC1091
   source "${workspace_root}/install/setup.bash"
+  if [[ -f /opt/physicar/install/setup.bash ]]; then
+    # shellcheck disable=SC1091
+    source /opt/physicar/install/setup.bash
+  fi
   set -u
 
-  echo "Starting AMET competition pipeline: camera BEV + lidar + planning/control"
-  echo "Motion control: ENABLED"
-  ros2 launch amet_bringup amet.launch.py enable_motion:=true
+  export ROS_DOMAIN_ID="${ros_domain_id}"
+
+  if ! ros2 pkg prefix physicar_bringup >/dev/null 2>&1 \
+     && ! pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1; then
+    echo "ROS package not found: physicar_bringup" >&2
+    echo "Make sure the simulator package is installed and its setup.bash is sourced." >&2
+    return 1
+  fi
+
+  if pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1 \
+     || pgrep -x "gz" >/dev/null 2>&1 || pgrep -f "^gz sim" >/dev/null 2>&1; then
+    echo "[1/3] Simulator already running (started outside this script); skipping launch."
+  else
+    echo "[1/3] Starting simulator and ROS-GZ bridge..."
+    ros2 launch physicar_bringup sim.launch.py &
+    child_pids+=("$!")
+
+    sleep "${simulator_wait_sec}"
+    if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
+      echo "Simulator launch exited before initialization completed." >&2
+      return 1
+    fi
+  fi
+
+  echo "[2/3] Starting traffic-light detector..."
+  ros2 launch amet_bringup detector.launch.py \
+    profile:=sim \
+    model_path:="${model_path}" &
+  child_pids+=("$!")
+
+  sleep "${detector_wait_sec}"
+  if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
+    echo "Traffic-light detector exited before initialization completed." >&2
+    return 1
+  fi
+
+  echo "[3/3] Starting AMET perception, planning, and control..."
+  ros2 launch amet_bringup amet.launch.py \
+    profile:=sim \
+    enable_motion:=true &
+  child_pids+=("$!")
+
+  echo
+  echo "All processes started with ROS_DOMAIN_ID=${ROS_DOMAIN_ID}."
+  echo "The vehicle will wait until confirmed GREEN is published."
+  echo "Press Ctrl+C once to stop the complete pipeline."
+
+  wait -n "${child_pids[@]}" || true
+  echo "A launch process exited; stopping the remaining processes." >&2
 )
 
 _amet_run "$@"
+_amet_status=$?
 unset -f _amet_run
+exit "${_amet_status}"
