@@ -28,6 +28,9 @@ def _launch_nodes(context):
     enable_motion = ParameterValue(
         LaunchConfiguration("enable_motion"), value_type=bool
     )
+    require_green_start = ParameterValue(
+        LaunchConfiguration("require_green_start"), value_type=bool
+    )
     mock_stop_after = ParameterValue(
         LaunchConfiguration("mock_stop_after_sec"), value_type=float
     )
@@ -85,7 +88,13 @@ def _launch_nodes(context):
             executable="control_node",
             name="amet_planning_control",
             output="screen",
-            parameters=[str(config), {"enable_motion": enable_motion}],
+            parameters=[
+                str(config),
+                {
+                    "enable_motion": enable_motion,
+                    "require_green_start": require_green_start,
+                },
+            ],
         ),
     ]
 
@@ -118,6 +127,12 @@ def generate_launch_description():
                 default_value="false",
                 choices=["true", "false"],
                 description="Explicit motion safety gate",
+            ),
+            DeclareLaunchArgument(
+                "require_green_start",
+                default_value="true",
+                choices=["true", "false"],
+                description="Wait for /traffic_light/green_flag before motion",
             ),
             DeclareLaunchArgument(
                 "mock_stop_after_sec",

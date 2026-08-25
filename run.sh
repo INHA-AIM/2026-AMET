@@ -7,6 +7,8 @@ _amet_run() (
   workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   local profile="${AMET_PROFILE:-vehicle}"
   local enable_motion="${AMET_ENABLE_MOTION:-true}"
+  local start_detector="${AMET_START_DETECTOR:-true}"
+  local require_green_start="${AMET_REQUIRE_GREEN_START:-true}"
   local detector_model_path="${DETECTOR_MODEL_PATH:-${MODEL_PATH:-${workspace_root}/models/object_detection/v15_refined/best_ncnn_model}}"
   local road_model_path="${ROAD_MODEL_PATH:-${workspace_root}/models/road_segmentation/real_mix_v1/best_ncnn_model}"
   local ros_domain_id="${ROS_DOMAIN_ID:-0}"
@@ -77,7 +79,15 @@ _amet_run() (
     echo "AMET_ENABLE_MOTION must be true or false, got: ${enable_motion}" >&2
     return 1
   fi
-  if [[ ! -d "${detector_model_path}" ]]; then
+  if [[ "${start_detector}" != "true" && "${start_detector}" != "false" ]]; then
+    echo "AMET_START_DETECTOR must be true or false, got: ${start_detector}" >&2
+    return 1
+  fi
+  if [[ "${require_green_start}" != "true" && "${require_green_start}" != "false" ]]; then
+    echo "AMET_REQUIRE_GREEN_START must be true or false, got: ${require_green_start}" >&2
+    return 1
+  fi
+  if [[ "${start_detector}" == "true" && ! -d "${detector_model_path}" ]]; then
     echo "Detector NCNN model directory not found: ${detector_model_path}" >&2
     return 1
   fi
@@ -136,29 +146,38 @@ _amet_run() (
     echo "[1/3] Vehicle profile selected; using real camera, LiDAR, and odometry topics."
   fi
 
-  echo "[2/3] Starting traffic-light detector..."
-  ros2 launch amet_bringup detector.launch.py \
-    profile:="${profile}" \
-    model_path:="${detector_model_path}" \
-    debug_image:=false &
-  child_pids+=("$!")
+  if [[ "${start_detector}" == "true" ]]; then
+    echo "[2/3] Starting traffic-light detector..."
+    ros2 launch amet_bringup detector.launch.py \
+      profile:="${profile}" \
+      model_path:="${detector_model_path}" \
+      debug_image:=false &
+    child_pids+=("$!")
 
-  sleep "${detector_wait_sec}"
-  if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
-    echo "Traffic-light detector exited before initialization completed." >&2
-    return 1
+    sleep "${detector_wait_sec}"
+    if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
+      echo "Traffic-light detector exited before initialization completed." >&2
+      return 1
+    fi
+  else
+    echo "[2/3] Traffic-light detector disabled."
   fi
 
   echo "[3/3] Starting AMET perception, planning, and control..."
   ros2 launch amet_bringup amet.launch.py \
     profile:="${profile}" \
     road_model_path:="${road_model_path}" \
-    enable_motion:="${enable_motion}" &
+    enable_motion:="${enable_motion}" \
+    require_green_start:="${require_green_start}" &
   child_pids+=("$!")
 
   echo
-  echo "All processes started: profile=${profile}, motion=${enable_motion}, ROS_DOMAIN_ID=${ROS_DOMAIN_ID}."
-  echo "The vehicle will wait until confirmed GREEN is published."
+  echo "All processes started: profile=${profile}, motion=${enable_motion}, green_gate=${require_green_start}, ROS_DOMAIN_ID=${ROS_DOMAIN_ID}."
+  if [[ "${require_green_start}" == "true" ]]; then
+    echo "The vehicle will wait until confirmed GREEN is published."
+  else
+    echo "WARNING: GREEN start gate is bypassed; motion may begin as soon as sensor inputs are valid."
+  fi
   echo "Press Ctrl+C once to stop the complete pipeline."
 
   wait -n "${child_pids[@]}" || true
