@@ -25,6 +25,41 @@ class BevGeometry:
         return int(round((self.y_max_m - self.y_min_m) / self.resolution_m))
 
 
+#: 코리도를 표본하는 전방 거리. 0.9 m 아래에서는 87 도 화각으로 양쪽 도로
+#: 경계를 물리적으로 볼 수 없으므로(0.4 m 에서 ±0.38 m), 가까운 표본은 폭이
+#: 아니라 절두체를 말한다. 그래도 남겨 두는 것은 한쪽 경계만으로도 중심을
+#: 복원할 수 있기 때문이다.
+CORRIDOR_SAMPLE_DISTANCES_M = (0.20, 0.35, 0.50, 0.70, 0.95, 1.20)
+ROAD_WIDTH_M = 0.70
+SOURCE_ROAD = 1
+SOURCE_YELLOW = 2
+SOURCE_CV_FALLBACK = 4
+
+
+@dataclass(frozen=True)
+class CorridorPoint:
+    """중심 한 점과 **측정된** 좌·우 여유.
+
+    공칭 폭의 절반이 아니라 점마다 잰 값이다. 차가 도로 가운데 있지 않을 때
+    좌우가 다르고, 그 비대칭이 파생 경로를 경계 안에 유지해 준다.
+    """
+
+    x: float
+    y: float
+    left_clearance_m: float
+    right_clearance_m: float
+
+
+@dataclass(frozen=True)
+class RoadCorridorResult:
+    valid: bool
+    points: tuple[CorridorPoint, ...]
+    confidence: float
+    source_flags: int
+    surface_target_valid: bool
+    surface_target: tuple[float, float]
+
+
 def restore_crop_mask(mask: np.ndarray, crop_top: int, full_shape=(360, 480)) -> np.ndarray:
     """Resize model class-map to the cropped camera region and restore full frame."""
 
