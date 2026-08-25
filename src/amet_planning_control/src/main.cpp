@@ -205,6 +205,20 @@ private:
     for (const auto & point : message->white_center_path) {
       state_.reference_lane.path.push_back(Point2D{point.x, point.y});
     }
+    state_.perception_left_boundary.clear();
+    if (message->white_left_valid) {
+      state_.perception_left_boundary.reserve(message->white_left_path.size());
+      for (const auto & point : message->white_left_path) {
+        state_.perception_left_boundary.push_back(Point2D{point.x, point.y});
+      }
+    }
+    state_.perception_right_boundary.clear();
+    if (message->white_right_valid) {
+      state_.perception_right_boundary.reserve(message->white_right_path.size());
+      for (const auto & point : message->white_right_path) {
+        state_.perception_right_boundary.push_back(Point2D{point.x, point.y});
+      }
+    }
     const DrivingModeSelection route_mode = SelectDrivingMode(
       state_.reference_lane.path, false, driving_mode_preview_distance_m_,
       s_curve_min_heading_change_rad_, corner_min_heading_change_rad_);
@@ -257,6 +271,7 @@ private:
   // 기준·후보·선택 경로와 실제 LD waypoint를 base_link 디버그 마커로 발행한다.
   void PublishPlanningDebug(
     const PlanningLane & reference, const PlanningResult & plan,
+    const vector<Point2D> & left_boundary, const vector<Point2D> & right_boundary,
     const PlanningResult * long_preview, const ControlCommand * command,
     DrivingMode driving_mode)
   {
@@ -285,8 +300,12 @@ private:
         message.markers.push_back(marker);
       };
 
+    add_path(left_boundary, "00_road_edge_left", 0,
+      0.15F, 0.47F, 1.0F, 0.014F, 0.01F);
+    add_path(right_boundary, "00_road_edge_right", 0,
+      0.0F, 0.85F, 0.2F, 0.014F, 0.01F);
     add_path(reference.path, "01_reference_perception", 0,
-      0.0F, 0.65F, 1.0F, 0.018F, 0.02F);
+      1.0F, 1.0F, 0.0F, 0.018F, 0.02F);
     if (long_preview != nullptr) {
       for (size_t index = 0; index < long_preview->candidates.size(); ++index) {
         add_path(long_preview->candidates[index].path, "02_long_preview_orange",
@@ -523,6 +542,7 @@ private:
     if (!plan.valid()) {
       PublishPlanningDebug(
         snapshot.reference_lane, plan,
+        snapshot.perception_left_boundary, snapshot.perception_right_boundary,
         extended_corner_preview ? &long_preview_plan : nullptr,
         nullptr, driving_mode.mode);
       return PublishStop(std::string(PlanningStatusMessage(plan.status)));
@@ -537,6 +557,7 @@ private:
       active_control_parameters);
     PublishPlanningDebug(
       snapshot.reference_lane, plan,
+      snapshot.perception_left_boundary, snapshot.perception_right_boundary,
       extended_corner_preview ? &long_preview_plan : nullptr,
       command.valid() ? &command : nullptr,
       driving_mode.mode);

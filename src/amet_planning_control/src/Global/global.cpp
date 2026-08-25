@@ -469,8 +469,11 @@ PathTarget FindLookaheadPathTarget(
     segment_start = segment_end;
   }
 
+  // ld가 감지된 중앙선 길이보다 길면 마지막 점에서 멈추지 않고, 마지막 유효 구간의
+  // 방향으로 남은 거리(remaining_distance)만큼 외삽한다.
   target.valid = true;
-  target.point = path.back();
+  target.point.x = path.back().x + remaining_distance * last_tangent_x;
+  target.point.y = path.back().y + remaining_distance * last_tangent_y;
   target.tangent_x = last_tangent_x;
   target.tangent_y = last_tangent_y;
   return target;

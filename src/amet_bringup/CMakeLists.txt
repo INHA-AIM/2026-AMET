@@ -21,6 +21,10 @@ install(
   DESTINATION share/${PROJECT_NAME}/models/road_segmentation
 )
 install(
+  DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../models/object_detection/"
+  DESTINATION share/${PROJECT_NAME}/models/object_detection
+)
+install(
   DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../config/"
   DESTINATION share/${PROJECT_NAME}/config
 )

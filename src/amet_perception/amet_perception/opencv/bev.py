@@ -296,6 +296,8 @@ VISUALIZATION_MODE_GUI = "gui"
 VISUALIZATION_SOURCE_CAMERA = "camera"
 VISUALIZATION_SOURCE_PLANNING_DEBUG = "planning_debug"
 PLANNING_DEBUG_TOPIC = "/amet/planning/debug_markers"
+LEFT_BOUNDARY_MARKER_NAMESPACE = "00_road_edge_left"
+RIGHT_BOUNDARY_MARKER_NAMESPACE = "00_road_edge_right"
 REFERENCE_PATH_MARKER_NAMESPACE = "01_reference_perception"
 LOOKAHEAD_TARGET_MARKER_NAMESPACE = "05_lookahead_target"
 DRIVING_MODE_MARKER_NAMESPACE = "06_driving_mode"
@@ -1797,9 +1799,11 @@ def sim_path_to_pixel(point):
 def render_planning_reference_path(
     path,
     lookahead_target=None,
-    driving_mode_label=None
+    driving_mode_label=None,
+    left_boundary=None,
+    right_boundary=None
 ):
-    """Render the perception centreline, actual LD waypoint, and driving mode."""
+    """Render road edges, derived centreline, LD waypoint, and drive mode."""
 
     image = np.full(
         (SIM_PATH_VIEW_HEIGHT, SIM_PATH_VIEW_WIDTH, 3),
@@ -1839,16 +1843,70 @@ def render_planning_reference_path(
                 1
             )
 
-    pixels = []
-    for point in path:
-        if not math.isfinite(point.x) or not math.isfinite(point.y):
-            continue
-        column, row = sim_path_to_pixel(point)
-        if (
-            0 <= column < SIM_PATH_VIEW_WIDTH
-            and 0 <= row < SIM_PATH_VIEW_HEIGHT
-        ):
-            pixels.append((column, row))
+    def path_pixels(metric_path):
+        pixels = []
+        for point in metric_path or []:
+            if not math.isfinite(point.x) or not math.isfinite(point.y):
+                continue
+            column, row = sim_path_to_pixel(point)
+            if (
+                0 <= column < SIM_PATH_VIEW_WIDTH
+                and 0 <= row < SIM_PATH_VIEW_HEIGHT
+            ):
+                pixels.append((column, row))
+        return pixels
+
+    for boundary, color in (
+        (left_boundary, (255, 120, 40)),
+        (right_boundary, (40, 200, 80))
+    ):
+        boundary_pixels = path_pixels(boundary)
+        if len(boundary_pixels) >= 2:
+            cv2.polylines(
+                image,
+                [np.asarray(boundary_pixels, dtype=np.int32)],
+                False,
+                color,
+                2,
+                cv2.LINE_AA
+            )
+
+    pixels = path_pixels(path)
+
+    def perpendicular_distance(metric_point, metric_line):
+        if metric_point is None or metric_line is None or len(metric_line) < 2:
+            return None
+        start = metric_line[0]
+        end = metric_line[-1]
+        dx = end.x - start.x
+        dy = end.y - start.y
+        length = math.hypot(dx, dy)
+        if length <= 1.0e-6:
+            return None
+        return abs(
+            dx * (start.y - metric_point.y)
+            - (start.x - metric_point.x) * dy
+        ) / length
+
+    center_midpoint = path[len(path) // 2] if path else None
+    edge_offsets = [
+        (name, distance)
+        for name, distance in (
+            ("LEFT", perpendicular_distance(center_midpoint, left_boundary)),
+            ("RIGHT", perpendicular_distance(center_midpoint, right_boundary))
+        )
+        if distance is not None
+    ]
+    derived_text = "CENTER SOURCE: WAITING FOR ROAD EDGE"
+    if edge_offsets:
+        source_name, source_offset = min(
+            edge_offsets,
+            key=lambda item: abs(item[1] - WHITE_ROAD_HALF_WIDTH_M)
+        )
+        derived_text = (
+            f"CENTER FROM {source_name} EDGE: {source_offset:.3f} m "
+            f"(target {WHITE_ROAD_HALF_WIDTH_M:.2f} m)"
+        )
 
     if len(pixels) >= 2:
         cv2.polylines(
@@ -1906,7 +1964,7 @@ def render_planning_reference_path(
     cv2.putText(
         image,
         "X: ACTUAL LD WAYPOINT",
-        (5, 48),
+        (5, 64),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.35,
         (255, 0, 255),
@@ -1927,7 +1985,7 @@ def render_planning_reference_path(
         cv2.putText(
             image,
             mode_text,
-            (5, 64),
+            (5, 80),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.38,
             mode_color,
@@ -1936,18 +1994,28 @@ def render_planning_reference_path(
         )
     cv2.putText(
         image,
-        "PERCEPTION CENTERLINE",
+        "ROAD EDGES -> CENTER (+/- 0.35 m)",
         (5, 16),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.38,
-        (0, 255, 255),
+        (230, 230, 230),
         1,
         cv2.LINE_AA
     )
     cv2.putText(
         image,
-        f"points: {len(path)}",
+        derived_text,
         (5, 32),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.35,
+        (210, 210, 210),
+        1,
+        cv2.LINE_AA
+    )
+    cv2.putText(
+        image,
+        f"BLUE:LEFT GREEN:RIGHT YELLOW:CENTER ({len(path)} pts)",
+        (5, 48),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.35,
         (210, 210, 210),
@@ -3787,6 +3855,13 @@ class SimulatorCameraCapture(Node):
                 self.on_planning_debug,
                 10
             )
+            # Viewer-only mode must not command the camera or subscribe to its
+            # frames. The semantic node remains the sole lane publisher.
+            self.tilt_publisher = None
+            self.image_subscription = None
+            self.initial_tilt_timer = None
+            self.tilt_timer = None
+            return
 
         self.tilt_publisher = (
             self.create_publisher(
@@ -3827,10 +3902,14 @@ class SimulatorCameraCapture(Node):
             return
 
         path = None
+        left_boundary = None
+        right_boundary = None
         lookahead_target = None
         driving_mode_label = None
         for marker in message.markers:
             if marker.ns not in (
+                LEFT_BOUNDARY_MARKER_NAMESPACE,
+                RIGHT_BOUNDARY_MARKER_NAMESPACE,
                 REFERENCE_PATH_MARKER_NAMESPACE,
                 LOOKAHEAD_TARGET_MARKER_NAMESPACE,
                 DRIVING_MODE_MARKER_NAMESPACE
@@ -3842,11 +3921,16 @@ class SimulatorCameraCapture(Node):
                     f"{marker.header.frame_id}"
                 )
                 return
-            if marker.ns == REFERENCE_PATH_MARKER_NAMESPACE:
-                path = [
-                    MetricPoint(float(point.x), float(point.y))
-                    for point in marker.points
-                ]
+            marker_path = [
+                MetricPoint(float(point.x), float(point.y))
+                for point in marker.points
+            ]
+            if marker.ns == LEFT_BOUNDARY_MARKER_NAMESPACE:
+                left_boundary = marker_path
+            elif marker.ns == RIGHT_BOUNDARY_MARKER_NAMESPACE:
+                right_boundary = marker_path
+            elif marker.ns == REFERENCE_PATH_MARKER_NAMESPACE:
+                path = marker_path
             elif marker.ns == LOOKAHEAD_TARGET_MARKER_NAMESPACE and marker.points:
                 point = marker.points[0]
                 lookahead_target = MetricPoint(
@@ -3861,7 +3945,9 @@ class SimulatorCameraCapture(Node):
                 render_planning_reference_path(
                     path,
                     lookahead_target,
-                    driving_mode_label
+                    driving_mode_label,
+                    left_boundary,
+                    right_boundary
                 )
             )
 
@@ -4282,15 +4368,18 @@ def main():
     node = SimulatorCameraCapture()
     # GUI가 planning debug를 표시하더라도 카메라 인지와 중심선 발행은
     # 중단하지 않는다. visualization_source는 화면에 그릴 소스만 선택한다.
-    planning_lane_topic = node.declare_parameter(
-        "planning_lane_topic",
-        PLANNING_LANE_TOPIC
-    ).value
-    planning_lane_publisher = node.create_publisher(
-        PlanningLaneResult,
-        planning_lane_topic,
-        PLANNING_QOS
-    )
+    planning_lane_topic = None
+    planning_lane_publisher = None
+    if node.visualization_source == VISUALIZATION_SOURCE_CAMERA:
+        planning_lane_topic = node.declare_parameter(
+            "planning_lane_topic",
+            PLANNING_LANE_TOPIC
+        ).value
+        planning_lane_publisher = node.create_publisher(
+            PlanningLaneResult,
+            planning_lane_topic,
+            PLANNING_QOS
+        )
     visualization_mode = str(
         node.declare_parameter(
             "visualization_mode",
@@ -4345,11 +4434,19 @@ def main():
                 "planning_debug visualization requires visualization_mode=gui"
             )
         node.get_logger().info(
-            "Visualizing perception reference path from "
-            f"{node.planning_debug_topic} while publishing "
-            f"{planning_lane_topic}; "
-            f"web GUI port={web_gui_port}"
+            "Viewer-only mode: visualizing road edges and the controller's "
+            f"base_link reference from {node.planning_debug_topic}; "
+            f"web GUI=http://localhost:{web_gui_port}"
         )
+        try:
+            rclpy.spin(node)
+        except KeyboardInterrupt:
+            node.get_logger().info("Ctrl+C detected")
+        finally:
+            web_viewer.close()
+            node.destroy_node()
+            rclpy.shutdown()
+        return
 
     detector = YellowCenterlineDetector()
     deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC

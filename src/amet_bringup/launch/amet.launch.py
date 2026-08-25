@@ -1,20 +1,22 @@
-"""Launch camera BEV, lidar perception, and planning-control from one config."""
+"""Launch camera perception, lidar perception, and planning-control."""
 
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
-from launch_ros.substitutions import FindPackageShare
 from launch_ros.parameter_descriptions import ParameterValue
+from launch_ros.substitutions import FindPackageShare
 
 
 def _launch_nodes(context):
     profile = LaunchConfiguration("profile").perform(context)
     road_source = LaunchConfiguration("road_source").perform(context)
     road_model_path = LaunchConfiguration("road_model_path").perform(context)
+    detector_model_path = LaunchConfiguration("detector_model_path").perform(context)
     if profile not in {"mock", "sim", "vehicle"}:
         raise RuntimeError(f"unsupported AMET profile: {profile}")
 
@@ -26,6 +28,9 @@ def _launch_nodes(context):
     if not config.is_file():
         raise RuntimeError(f"integrated configuration not found: {config}")
 
+    profile_config = config.parent / profile
+    road_config = profile_config / "road_sem.yaml"
+    detector_config = profile_config / "detector.yaml"
     enable_motion = ParameterValue(
         LaunchConfiguration("enable_motion"), value_type=bool
     )
@@ -33,15 +38,6 @@ def _launch_nodes(context):
         LaunchConfiguration("mock_stop_after_sec"), value_type=float
     )
 
-    # road_source 로 **정확히 하나만** 띄운다. 둘 다 띄우면 같은 planning_lane 토픽에
-    # 두 발행자가 붙어 판제가 두 소스의 메시지를 번갈아 받는다 — 어느 쪽보다도 나쁘다.
-    #
-    #   cv  : bev_node (HSV 흰선·노란선). 지금까지의 동작
-    #   sem : road_sem_node (학습 마스크). 같은 계약에 다섯 경로까지 채운다
-    #
-    # bev_node 는 planning_lane 말고 **/camera/tilt 도 발행**한다. sem 으로 바꾸면
-    # 그게 사라지므로 camera_pose_hold 를 대신 띄운다 — 카메라 각도가 안 잡히면
-    # 지면 투영과 BEV 가 통째로 어긋난다.
     if road_source == "sem":
         camera_nodes = [
             Node(
@@ -50,6 +46,7 @@ def _launch_nodes(context):
                 name="amet_road_sem",
                 output="screen",
                 parameters=[
+                    str(road_config),
                     str(config),
                     {
                         "output_topic": "/amet/perception/planning_lane",
@@ -75,12 +72,8 @@ def _launch_nodes(context):
                 parameters=[str(config)],
             )
         ]
+
     if profile == "mock":
-        # mock 은 센서를 흉내 내는 것이지 인지를 대신하는 게 아니다. 두 노드를 **함께**
-        # 띄운다 — mock_sensors 가 카메라/스캔/odom/lane 을 내고, perception_node 가
-        # 그걸 받아 `/amet/perception/state` 를 낸다.
-        # 한때 교체로 바뀌면서 state 를 낼 노드가 사라져 mock_e2e 가 깨졌다
-        # (2026-08-25: e2e_probe 가 `state=False` 로 잡았다).
         camera_nodes = [
             Node(
                 package="amet_bringup",
@@ -98,8 +91,30 @@ def _launch_nodes(context):
             ),
         ]
 
+    detector_nodes = []
+    if profile != "mock":
+        detector_nodes.append(
+            Node(
+                package="amet_perception",
+                executable="detector_node",
+                name="amet_detector",
+                output="screen",
+                condition=IfCondition(LaunchConfiguration("enable_detector")),
+                parameters=[
+                    str(detector_config),
+                    {
+                        "model_path": detector_model_path,
+                        "ncnn_threads": ParameterValue(
+                            LaunchConfiguration("detector_threads"), value_type=int
+                        ),
+                    },
+                ],
+            )
+        )
+
     return [
         *camera_nodes,
+        *detector_nodes,
         Node(
             package="amet_lidar_perception",
             executable="lidar_obstacle_node",
@@ -124,7 +139,7 @@ def generate_launch_description():
                 "road_source",
                 default_value="cv",
                 choices=["cv", "sem"],
-                description="planning_lane 을 낼 소스. sem 은 학습 마스크에서 다섯 경로까지 채운다",
+                description="Source for /amet/perception/planning_lane",
             ),
             DeclareLaunchArgument(
                 "road_model_path",
@@ -132,13 +147,32 @@ def generate_launch_description():
                     FindPackageShare("amet_bringup"),
                     "models", "road_segmentation", "real_mix_v1", "best_ncnn_model",
                 ]),
-                description="road_source:=sem 일 때 쓸 NCNN 디렉터리",
+                description="NCNN directory used by semantic road perception",
+            ),
+            DeclareLaunchArgument(
+                "enable_detector",
+                default_value="true",
+                choices=["true", "false"],
+                description="Run the camera object detector",
+            ),
+            DeclareLaunchArgument(
+                "detector_model_path",
+                default_value=PathJoinSubstitution([
+                    FindPackageShare("amet_bringup"),
+                    "models", "object_detection", "v15_refined", "best_ncnn_model",
+                ]),
+                description="NCNN directory used by the object detector",
+            ),
+            DeclareLaunchArgument(
+                "detector_threads",
+                default_value="2",
+                description="NCNN worker threads for the object detector",
             ),
             DeclareLaunchArgument(
                 "profile",
                 default_value="sim",
                 choices=["mock", "sim", "vehicle"],
-                description="Optional compatibility mode; all modes use config/system.yaml",
+                description="Configuration profile",
             ),
             DeclareLaunchArgument(
                 "enable_motion",

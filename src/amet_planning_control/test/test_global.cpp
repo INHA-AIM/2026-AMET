@@ -58,6 +58,25 @@ TEST(GlobalCalculation, LookaheadTargetFollowsPathAroundCorner)
   EXPECT_NEAR(target.tangent_y, 1.0, 1e-12);
 }
 
+TEST(GlobalCalculation, LookaheadTargetExtrapolatesPastShortPath)
+{
+  const std::vector<Point2D> path = {
+    {0.20, 0.0},
+    {0.23, 0.0},
+    {0.23, 0.10},
+  };
+  const auto projection = FindClosestPathProjection(path, 0.0);
+  // 경로 총 길이(0.03 + 0.10 = 0.13m)보다 ld(0.20m)가 더 길다 — 마지막 구간 방향으로
+  // 부족한 0.07m 만큼 마지막 점 너머로 목표점을 외삽해야 한다.
+  const auto target = FindLookaheadPathTarget(path, projection, 0.20);
+
+  ASSERT_TRUE(target.valid);
+  EXPECT_NEAR(target.point.x, 0.23, 1e-12);
+  EXPECT_NEAR(target.point.y, 0.17, 1e-12);
+  EXPECT_NEAR(target.tangent_x, 0.0, 1e-12);
+  EXPECT_NEAR(target.tangent_y, 1.0, 1e-12);
+}
+
 TEST(GlobalCalculation, BicycleModelUsesConfiguredWheelbase)
 {
   EXPECT_NEAR(

@@ -79,6 +79,8 @@ struct SharedDrivingState
 {
   PlanningLane reference_lane;
   PlanningLane selected_lane;
+  std::vector<Point2D> perception_left_boundary;
+  std::vector<Point2D> perception_right_boundary;
   std::vector<Obstacle2D> obstacles;
   float64 measured_speed_mps{0.0};
 };

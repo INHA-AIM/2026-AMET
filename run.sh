@@ -16,6 +16,9 @@ _amet_run() (
     return 1
   fi
   local system_config="${repository_root}/config/system.yaml"
+  local profile="${AMET_PROFILE:-vehicle}"
+  local enable_motion="${AMET_ENABLE_MOTION:-true}"
+  local enable_detector="${AMET_ENABLE_DETECTOR:-true}"
   local -a amet_child_pids=()
 
   _amet_cleanup() {
@@ -63,13 +66,17 @@ _amet_run() (
   set -u
 
   echo "Starting AMET competition pipeline: semantic road path + lidar + planning/control"
-  echo "Motion control: ENABLED"
+  echo "Profile: ${profile}"
+  echo "Motion control: ${enable_motion}"
+  echo "Camera detector: ${enable_detector}"
+  echo "Road Sem viewer: configured by config/system.yaml"
 
   export OMP_WAIT_POLICY=passive
   ros2 launch amet_bringup amet.launch.py \
-    profile:=vehicle \
+    profile:="${profile}" \
     road_source:=sem \
-    enable_motion:=true
+    enable_motion:="${enable_motion}" \
+    enable_detector:="${enable_detector}"
 )
 
 _amet_run "$@"
