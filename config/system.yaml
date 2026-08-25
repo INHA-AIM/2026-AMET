@@ -55,9 +55,13 @@ lidar_obstacle_detector:
     roi_x_max: 2.00
     roi_y_half_width: 0.60
     cone_diameter_min: 0.00
-    cone_diameter_max: 0.40
+    cone_diameter_max: 0.10
     min_cluster_points: 2
     max_cluster_points: 20
+    # 벽이 여러 짧은 클러스터로 끊겨도, 조각 간격이 이 값 이하로 이어지고
+    # 합친 전체 폭이 cone_diameter_max를 넘으면 그 조각 묶음을 모두 제외한다.
+    wall_fragment_gap_max: 0.12
+    wall_fragment_min_count: 2
     physical_cone_radius: 0.13
     obstacle_radius: 0.17
     lidar_x_offset: -0.027

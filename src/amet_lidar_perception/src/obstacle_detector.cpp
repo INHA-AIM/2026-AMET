@@ -8,11 +8,80 @@
 
 namespace amet_lidar_perception
 {
+namespace
+{
+
+double MinimumDistance(
+  const std::vector<Point2D> & first, const std::vector<Point2D> & second)
+{
+  double minimum_squared = std::numeric_limits<double>::infinity();
+  for (const auto & a : first) {
+    for (const auto & b : second) {
+      const double dx = a.x - b.x;
+      const double dy = a.y - b.y;
+      minimum_squared = std::min(minimum_squared, dx * dx + dy * dy);
+    }
+  }
+  return std::sqrt(minimum_squared);
+}
+
+std::vector<std::vector<Point2D>> RejectFragmentedWalls(
+  const std::vector<std::vector<Point2D>> & candidates,
+  double diameter_max, double gap_max, std::size_t minimum_fragment_count)
+{
+  if (gap_max <= 0.0 || candidates.size() < minimum_fragment_count) {
+    return candidates;
+  }
+
+  std::vector<bool> visited(candidates.size(), false);
+  std::vector<bool> rejected(candidates.size(), false);
+  for (std::size_t start = 0; start < candidates.size(); ++start) {
+    if (visited[start]) {
+      continue;
+    }
+    std::vector<std::size_t> component{start};
+    visited[start] = true;
+    for (std::size_t cursor = 0; cursor < component.size(); ++cursor) {
+      const std::size_t current = component[cursor];
+      for (std::size_t other = 0; other < candidates.size(); ++other) {
+        if (!visited[other] && MinimumDistance(candidates[current], candidates[other]) <= gap_max) {
+          visited[other] = true;
+          component.push_back(other);
+        }
+      }
+    }
+
+    if (component.size() < minimum_fragment_count) {
+      continue;
+    }
+    std::vector<Point2D> combined;
+    for (const std::size_t index : component) {
+      combined.insert(combined.end(), candidates[index].begin(), candidates[index].end());
+    }
+    if (ClusterWidth(combined) > diameter_max) {
+      for (const std::size_t index : component) {
+        rejected[index] = true;
+      }
+    }
+  }
+
+  std::vector<std::vector<Point2D>> filtered;
+  filtered.reserve(candidates.size());
+  for (std::size_t index = 0; index < candidates.size(); ++index) {
+    if (!rejected[index]) {
+      filtered.push_back(candidates[index]);
+    }
+  }
+  return filtered;
+}
+
+}  // namespace
 
 std::vector<std::vector<Point2D>> FilterObstacleCandidates(
   const std::vector<std::vector<Point2D>> & clusters,
   double diameter_min, double diameter_max, std::size_t min_cluster_points,
-  std::size_t max_cluster_points)
+  std::size_t max_cluster_points, double wall_fragment_gap_max,
+  std::size_t wall_fragment_min_count)
 {
   std::vector<std::vector<Point2D>> candidates;
   for (const auto & cluster : clusters) {
@@ -24,17 +93,20 @@ std::vector<std::vector<Point2D>> FilterObstacleCandidates(
       candidates.push_back(cluster);
     }
   }
-  return candidates;
+  return RejectFragmentedWalls(
+    candidates, diameter_max, wall_fragment_gap_max, wall_fragment_min_count);
 }
 
 std::vector<DetectedObstacle> DetectObstacles(
   const std::vector<std::vector<Point2D>> & clusters,
   const Point2D & lidar_origin, double physical_radius, double safety_radius,
   double diameter_min, double diameter_max, std::size_t min_cluster_points,
-  std::size_t max_cluster_points)
+  std::size_t max_cluster_points, double wall_fragment_gap_max,
+  std::size_t wall_fragment_min_count)
 {
   const auto candidates = FilterObstacleCandidates(
-    clusters, diameter_min, diameter_max, min_cluster_points, max_cluster_points);
+    clusters, diameter_min, diameter_max, min_cluster_points, max_cluster_points,
+    wall_fragment_gap_max, wall_fragment_min_count);
   std::vector<DetectedObstacle> obstacles;
   obstacles.reserve(candidates.size());
   for (const auto & candidate : candidates) {

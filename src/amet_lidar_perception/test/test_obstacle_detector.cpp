@@ -60,4 +60,31 @@ TEST(ObstacleDetector, IsStatelessForRepeatedInput)
   EXPECT_DOUBLE_EQ(first.front().radius, second.front().radius);
 }
 
+TEST(ObstacleDetector, RejectsNearbyFragmentsThatFormALongWall)
+{
+  const std::vector<std::vector<Point2D>> clusters{
+    {Point2D{1.0, 0.0}, Point2D{1.15, 0.0}},
+    {Point2D{1.20, 0.0}, Point2D{1.35, 0.0}},
+    {Point2D{1.40, 0.0}, Point2D{1.55, 0.0}}};
+  EXPECT_TRUE(FilterObstacleCandidates(clusters, 0.0, 0.4, 2U, 20U, 0.1, 2U).empty());
+}
+
+TEST(ObstacleDetector, KeepsNearbyFragmentsWithinConeDiameter)
+{
+  const std::vector<std::vector<Point2D>> clusters{
+    {Point2D{1.0, 0.0}, Point2D{1.10, 0.0}},
+    {Point2D{1.15, 0.0}, Point2D{1.30, 0.0}}};
+  const auto candidates = FilterObstacleCandidates(clusters, 0.0, 0.4, 2U, 20U, 0.1, 2U);
+  EXPECT_EQ(candidates.size(), 2U);
+}
+
+TEST(ObstacleDetector, KeepsSeparatedConeSizedClusters)
+{
+  const std::vector<std::vector<Point2D>> clusters{
+    {Point2D{1.0, -0.3}, Point2D{1.10, -0.3}},
+    {Point2D{1.0, 0.3}, Point2D{1.10, 0.3}}};
+  const auto candidates = FilterObstacleCandidates(clusters, 0.0, 0.4, 2U, 20U, 0.1, 2U);
+  EXPECT_EQ(candidates.size(), 2U);
+}
+
 }  // namespace
