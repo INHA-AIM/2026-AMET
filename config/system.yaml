@@ -36,7 +36,7 @@ amet_perception:
 amet_bev_sim_capture:
   ros__parameters:
     planning_lane_topic: /amet/perception/planning_lane
-    visualization_mode: off
+    visualization_mode: "off"
     web_gui_port: 5000
 
 lidar_obstacle_detector:
@@ -48,11 +48,16 @@ lidar_obstacle_detector:
     debug_marker_lifetime_sec: 0.25
     range_threshold: 0.10
     min_valid_range: 0.01
-    max_valid_range: 1.70
-    max_obstacle_center_range: 1.70
-    cone_diameter_min: 0.10
+    max_valid_range: 2.20
+    # 자차(base_link) 기준 사각형 ROI: 전방 +2.0m, 후방 -0.2m(총 2.2m),
+    # 좌우 ±0.6m(총 1.2m). 이 상자 밖 포인트는 클러스터링 전에 걸러진다.
+    roi_x_min: -0.20
+    roi_x_max: 2.00
+    roi_y_half_width: 0.80
+    cone_diameter_min: 0.01
     cone_diameter_max: 0.40
-    min_cluster_points: 20
+    min_cluster_points: 2
+    max_cluster_points: 20
     physical_cone_radius: 0.12
     obstacle_radius: 0.17
     lidar_x_offset: -0.027
@@ -60,6 +65,12 @@ lidar_obstacle_detector:
     lidar_yaw_offset: 0.00
     hold_match_distance: 0.30
     hold_frames: 1
+    # 실환경에서는 2D LiDAR 형상만으로 라바콘과 작은 주변 물체를 구분할 수 없다.
+    # YOLO가 base_link 좌표로 낸 cone 후보와 가까운 LiDAR 클러스터만 사용한다.
+    require_camera_confirmation: true
+    camera_obstacle_topic: /amet_detector/camera_obstacles
+    camera_match_distance: 0.50
+    camera_max_age_sec: 0.25
 
 amet_planning_control:
   ros__parameters:

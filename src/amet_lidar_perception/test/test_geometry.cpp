@@ -1,4 +1,5 @@
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "amet_lidar_perception/geometry.hpp"
@@ -8,6 +9,7 @@ namespace
 {
 using amet_lidar_perception::ClusterWidth;
 using amet_lidar_perception::EstimateClusterCenter;
+using amet_lidar_perception::FilterRangesByRectangle;
 using amet_lidar_perception::Point2D;
 using amet_lidar_perception::PolarToCartesian;
 
@@ -36,5 +38,29 @@ TEST(Geometry, EstimatesCenterAwayFromLidar)
 TEST(Geometry, RejectsEmptyCluster)
 {
   EXPECT_THROW(EstimateClusterCenter({}, Point2D{}, 0.12), std::invalid_argument);
+}
+
+TEST(Geometry, FilterRangesByRectangleKeepsOnlyPointsInsideRoi)
+{
+  constexpr double kHalfPi = 1.5707963267948966;
+  // Four readings at 0, 90, 180, 270 degrees around the origin.
+  const std::vector<float> ranges{1.0F, 1.0F, 1.0F, 0.5F};
+  const auto filtered = FilterRangesByRectangle(
+    ranges, 0.0, kHalfPi, 0.0, 0.0, 0.0, -0.2, 2.0, 0.6);
+  ASSERT_EQ(filtered.size(), 4U);
+  EXPECT_FLOAT_EQ(filtered[0], 1.0F);   // (1.0, 0.0): inside
+  EXPECT_TRUE(std::isnan(filtered[1]));  // (0.0, 1.0): outside lateral half-width
+  EXPECT_TRUE(std::isnan(filtered[2]));  // (-1.0, 0.0): outside rear bound
+  EXPECT_FLOAT_EQ(filtered[3], 0.5F);   // (0.0, -0.5): inside
+}
+
+TEST(Geometry, FilterRangesByRectanglePreservesNonFiniteReadings)
+{
+  const std::vector<float> ranges{
+    std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()};
+  const auto filtered = FilterRangesByRectangle(
+    ranges, 0.0, 1.0, 0.0, 0.0, 0.0, -0.2, 2.0, 0.6);
+  EXPECT_TRUE(std::isnan(filtered[0]));
+  EXPECT_TRUE(std::isinf(filtered[1]));
 }
 }  // namespace
