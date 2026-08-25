@@ -55,7 +55,13 @@ WHEELBASE_M = 0.18
 MIN_TURN_RADIUS_M = 0.4945
 MAX_CURVATURE = 1.0 / MIN_TURN_RADIUS_M
 MAX_STEER_RAD = math.radians(20.0)
-NOMINAL_ROAD_WIDTH_M = 0.724
+#: Width used to rebuild a hidden edge.  This is the width the **mask** has in
+#: BEV (0.62-0.64 m, flat across distance), not the 0.70 m the track is specified
+#: at.  The 6 cm gap is either the mask leaving the white lines out or a scale
+#: residual in the IPM, and the bags do not separate those -- a BEV that is not
+#: tilted proves the pitch, not the scale.  Reconstructing with 0.70 would inject
+#: that 6 cm every time an edge is out of frame, which is a third of the rows.
+NOMINAL_ROAD_WIDTH_M = 0.64
 
 # -- estimator ----------------------------------------------------------------
 PRIMARY_LOOKAHEAD_M = 0.80
