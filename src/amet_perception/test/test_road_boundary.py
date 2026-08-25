@@ -1,8 +1,11 @@
 """road_boundary 의 기하와 강건성 테스트. ROS 노드 없이 돈다."""
 
+import unittest
+
 import numpy as np
 
 from amet_perception import road_boundary as rb
+from amet_perception import road_sem_core as rc
 from amet_perception.opencv import bev
 
 
@@ -355,3 +358,65 @@ def test_degree_steps_down_when_data_is_thin():
     _c, _r, detail = rb.fit_corridor_centre(
         [(points, 0.0, "y")], min_points=5, min_span_m=0.10)
     assert detail["order"] == 1, detail
+
+
+class CorridorToFiveLinesTest(unittest.TestCase):
+    """Filling five paths must not change the three that already existed."""
+
+    @staticmethod
+    def _corridor(count=6):
+        points = tuple(
+            rc.CorridorPoint(x=0.20 + 0.20 * index, y=0.0,
+                             left_clearance_m=0.36, right_clearance_m=0.34)
+            for index in range(count)
+        )
+        return rc.RoadCorridorResult(True, points, 0.9, (), True, (0.8, 0.0))
+
+    def test_centre_and_boundaries_match_the_three_line_mapping(self):
+        corridor = self._corridor()
+        lane3, white3 = rb.corridor_to_three_lines(corridor, 1)
+        lane5, white5 = rb.corridor_to_five_lines(corridor, 1)
+        self.assertEqual(lane5.valid, lane3.valid)
+        for a, b in zip(lane3.path, lane5.path):
+            self.assertAlmostEqual(a.x, b.x, places=9)
+            self.assertAlmostEqual(a.y, b.y, places=9)
+        for side in ("left", "right"):
+            for a, b in zip(getattr(white3, side).path, getattr(white5, side).path):
+                self.assertAlmostEqual(a.x, b.x, places=9)
+                self.assertAlmostEqual(a.y, b.y, places=9)
+
+    def test_three_line_mapping_leaves_the_other_paths_invalid(self):
+        _lane, white = rb.corridor_to_three_lines(self._corridor(), 1)
+        for field in ("center", "line1", "line2"):
+            self.assertFalse(getattr(white, field).valid)
+
+    def test_five_line_mapping_fills_every_path(self):
+        _lane, white = rb.corridor_to_five_lines(self._corridor(), 1)
+        for field in ("left", "right", "center", "line1", "line2"):
+            self.assertTrue(getattr(white, field).valid, field)
+
+    def test_derived_lanes_sit_inside_the_boundaries(self):
+        """Planning checks containment with left/right before using a rung."""
+
+        _lane, white = rb.corridor_to_five_lines(self._corridor(), 1)
+        for index in range(len(white.center.path)):
+            left = white.left.path[index].y
+            right = white.right.path[index].y
+            for field in ("center", "line1", "line2"):
+                y = getattr(white, field).path[index].y
+                self.assertLessEqual(y, left + 1e-9, field)
+                self.assertGreaterEqual(y, right - 1e-9, field)
+
+    def test_lane_centres_use_the_measured_clearance_not_a_nominal_width(self):
+        """The road is not symmetric under the car, so the halves differ."""
+
+        _lane, white = rb.corridor_to_five_lines(self._corridor(), 1)
+        self.assertAlmostEqual(white.line1.path[0].y, +0.18, places=6)
+        self.assertAlmostEqual(white.line2.path[0].y, -0.17, places=6)
+
+    def test_invalid_corridor_yields_no_paths(self):
+        corridor = rc.RoadCorridorResult(False, (), 0.0, (), False, (0.0, 0.0))
+        lane, white = rb.corridor_to_five_lines(corridor, 1)
+        self.assertFalse(lane.valid)
+        for field in ("left", "right", "center", "line1", "line2"):
+            self.assertFalse(getattr(white, field).valid)

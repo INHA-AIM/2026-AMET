@@ -72,6 +72,14 @@ class RoadSemNode(Node):
         self._min_width = float(parameter("min_road_width_m", 0.4).value)
         self._max_width = float(parameter("max_road_width_m", 1.1).value)
         self._boundary_source = str(parameter("boundary_source", "white").value).strip().lower()
+        # How many of the five white paths the corridor fills.  "three" leaves
+        # centre/line1/line2 invalid, which is right for a planner that reads
+        # the boundaries; "five" fills them as rigid offsets of the same curve,
+        # for a planner that still walks yellow -> centre -> line1/line2 ->
+        # boundaries.  Both are the same corridor, so the two can be A/B'd on
+        # one drive without changing anything upstream.
+        self._corridor_line_mode = str(
+            parameter("corridor_line_mode", "three").value).strip().lower()
         self._camera_model = lane_cv.CameraModel(
             fx=float(parameter("bev_fx", lane_cv.FX).value),
             fy=float(parameter("bev_fy", lane_cv.FY).value),
@@ -90,6 +98,8 @@ class RoadSemNode(Node):
             raise SystemExit("crop_top_px must be in [0, 359]")
         if self._boundary_source not in {"white", "semantic"}:
             raise SystemExit("boundary_source must be 'white' or 'semantic'")
+        if self._corridor_line_mode not in {"three", "five"}:
+            raise SystemExit("corridor_line_mode must be 'three' or 'five'")
 
         threads = int(parameter("ncnn_threads", 2).value)
         available, detail = cpu_budget.effective_cpus()
@@ -195,6 +205,7 @@ class RoadSemNode(Node):
             f"{self._output_topic if self._publisher is not None else 'visualization-only'}; "
             f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, "
             f"threads={threads}, boundary_source={self._boundary_source}"
+            f", corridor_line_mode={self._corridor_line_mode}"
             f", bev=(fx={self._camera_model.fx:.3f}, fy={self._camera_model.fy:.3f}, "
             f"cx={self._camera_model.cx:.3f}, cy={self._camera_model.cy:.3f}, "
             f"pitch={math.degrees(self._camera_model.pitch_down_rad):.3f}deg)"
@@ -381,10 +392,13 @@ class RoadSemNode(Node):
                 # primary path=center, plus the two normal-offset road edges.
                 # white_center/line1/line2 are explicitly invalid so planning
                 # cannot select one of the old independently jumping fits.
-                planning_lane_result, boundary_result = (
-                    road_boundary.corridor_to_three_lines(
-                        corridor, lane_result.frame_sequence
-                    )
+                to_lines = (
+                    road_boundary.corridor_to_five_lines
+                    if self._corridor_line_mode == "five"
+                    else road_boundary.corridor_to_three_lines
+                )
+                planning_lane_result, boundary_result = to_lines(
+                    corridor, lane_result.frame_sequence
                 )
             elif self._boundary_source == "white":
                 _white_bev, boundary_result = lane_cv.process_white_lanes(

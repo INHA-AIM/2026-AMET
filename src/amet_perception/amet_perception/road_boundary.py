@@ -777,6 +777,79 @@ def build_three_line_corridor(
     ), detail
 
 
+def _corridor_normals(corridor):
+    """Centre points and their local left normals, shared by both mappings."""
+
+    centre_xy = np.asarray([(point.x, point.y) for point in corridor.points], np.float64)
+    normals = []
+    for index in range(len(centre_xy)):
+        before = centre_xy[max(0, index - 1)]
+        after = centre_xy[min(len(centre_xy) - 1, index + 1)]
+        tangent = after - before
+        tangent = tangent / max(float(np.linalg.norm(tangent)), 1.0e-9)
+        normals.append(np.asarray((-tangent[1], tangent[0])))
+    heading = math.atan2(
+        centre_xy[min(2, len(centre_xy) - 1), 1] - centre_xy[0, 1],
+        centre_xy[min(2, len(centre_xy) - 1), 0] - centre_xy[0, 0],
+    )
+    return centre_xy, normals, bev.normalize_angle(heading)
+
+
+def corridor_to_five_lines(corridor, frame_sequence):
+    """Fill all five white paths from the one corridor curve.
+
+    Planning in ``merge_logic`` picks a reference in the order yellow ->
+    white_center -> line1/line2 -> left/right, and checks containment with
+    left/right.  ``corridor_to_three_lines`` leaves centre and line1/line2
+    invalid on purpose, so a planner built around five paths falls straight
+    through to the boundaries.  This fills them from the same curve instead, so
+    every rung of that ladder describes the same road:
+
+        white_center      the corridor centre itself
+        line1 / line2     lane centres, half of each measured clearance out
+
+    The offsets use ``left_clearance_m`` / ``right_clearance_m`` per point, not a
+    fixed quarter of a nominal width -- the clearances are measured, and on a
+    road that is not symmetric under the car they are what keeps line1/line2
+    inside the boundaries the containment check uses.
+
+    Every path here is a rigid offset of one curve, so none of them can jump
+    independently of the others.  That is the whole point: the old five fits
+    moved separately, and planning could select a rung that disagreed with the
+    boundaries it was checked against.
+    """
+
+    empty = bev.empty_white_path_result()
+    if not corridor.valid or len(corridor.points) < 2:
+        return bev.LaneResult(
+            False, int(frame_sequence), [], False, None, None,
+            float(corridor.confidence), 0, 0,
+        ), bev.empty_white_lane_result()
+
+    centre_xy, normals, heading = _corridor_normals(corridor)
+    left, right, centre, line1, line2 = [], [], [], [], []
+    for index, (xy_value, point) in enumerate(zip(centre_xy, corridor.points)):
+        normal = normals[index]
+        left.append(bev.MetricPoint(*(xy_value + point.left_clearance_m * normal)))
+        right.append(bev.MetricPoint(*(xy_value - point.right_clearance_m * normal)))
+        centre.append(bev.MetricPoint(*xy_value))
+        line1.append(bev.MetricPoint(*(xy_value + 0.5 * point.left_clearance_m * normal)))
+        line2.append(bev.MetricPoint(*(xy_value - 0.5 * point.right_clearance_m * normal)))
+
+    lane = bev.LaneResult(
+        True, int(frame_sequence), list(centre), False, None, heading,
+        float(corridor.confidence), len(centre), len(centre),
+    )
+    boundary = bev.WhiteLaneResult(
+        bev.WhitePathResult(True, left, heading),
+        bev.WhitePathResult(True, right, heading),
+        bev.WhitePathResult(True, list(centre), heading),
+        bev.WhitePathResult(True, line1, heading),
+        bev.WhitePathResult(True, line2, heading),
+    )
+    return lane, boundary
+
+
 def corridor_to_three_lines(corridor, frame_sequence):
     """Map one shared corridor to exactly centre + left/right planning paths."""
 
