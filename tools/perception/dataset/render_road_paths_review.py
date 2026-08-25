@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -140,14 +141,32 @@ def main(argv=None):
     from amet_perception import road_boundary
     from amet_perception.opencv import bev
 
-    if args.pitch or args.height:
-        pose = bev.apply_camera_pose(args.pitch, args.height)
-        print(f"자세 적용 pitch,height = {pose}")
+    # 보정 주입은 **개인 브랜치(race-seunghyun)에만** 있다. race 의 bev.py 는
+    # 팀 공통 파일이라 손대지 않았다. 그래서 여기서는 전역을 직접 바꾼다 —
+    # 이 도구는 분석 전용이고 발행되는 토픽에 영향을 주지 않는다.
     if args.fx:
-        applied = bev.apply_camera_intrinsics(args.fx, args.fy, args.cx, args.cy)
-        print(f"내참 적용 fx,fy,cx,cy = {applied}")
+        bev.FX = float(args.fx)
+        bev.FY = float(args.fy if args.fy else args.fx)
+        if args.cx:
+            bev.CX = float(args.cx)
+        if args.cy:
+            bev.CY = float(args.cy)
+        print(f"내참 적용 fx,fy,cx,cy = {(bev.FX, bev.FY, bev.CX, bev.CY)}")
     else:
         print("내참 미지정 — bev.py 기본(시뮬) 값을 쓴다")
+    if args.pitch or args.height:
+        # 회전 행렬과 카메라 위치를 다시 만든다. bev 의 build_optical_to_base_rotation
+        # 이 CAMERA_PITCH_DOWN_RAD 를 읽으므로 그것부터 바꾼다.
+        if args.pitch:
+            bev.CAMERA_PITCH_DOWN_DEG = float(args.pitch)
+            bev.CAMERA_PITCH_DOWN_RAD = math.radians(bev.CAMERA_PITCH_DOWN_DEG)
+            bev.R_BASE_FROM_OPTICAL = bev.build_optical_to_base_rotation()
+        if args.height:
+            bev.CAMERA_Z = float(args.height)
+            bev.CAMERA_POSITION = np.array(
+                [bev.CAMERA_X, bev.CAMERA_Y, bev.CAMERA_Z], dtype=np.float64)
+        print(f"자세 적용 pitch,height = "
+              f"{(bev.CAMERA_PITCH_DOWN_DEG, float(bev.CAMERA_POSITION[2]))}")
 
     model = YOLO(str(args.model), task="semantic")
     args.out.mkdir(parents=True, exist_ok=True)
