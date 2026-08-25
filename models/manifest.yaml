@@ -537,3 +537,67 @@ artifacts:
   not_adopted_because: connected_ge_099 와 empty_zero 두 gate 가 false 다. connected 는
     라벨 자신도 0.58 로 떨어지는 BEV 창(y +-0.5 m) 통계라 모델 결함이 아니고, empty 40/1714 는 트랙을 벗어난 프레임이다.
     그래도 gate 를 통과하지 못했으므로 CV road 가 정본이다.
+- id: road-sem_v4_real-mix
+  created_at: '2026-08-25T23:40:00+09:00'
+  git_commit: 7b2f2a9
+  task: semantic
+  classes:
+  - road
+  architecture: yolo26n-sem
+  source_model: road_sim2real_v1/weights/last.pt
+  dataset: road_real_mix_20260825_v1
+  dataset_composition:
+    sim_unique: 5381
+    real_unique: 1592
+    batch_exposure_sim: 0.60002
+    batch_exposure_real: 0.39998
+    real_holdout_session: '20260825_171345'
+  training:
+    epochs: 40
+    best_epoch: 8
+    optimizer: AdamW
+    imgsz: 320
+    seed: 9
+  export:
+    format: ncnn
+    imgsz:
+    - 192
+    - 320
+    batch: 1
+    ncnn_fp16: false
+  metrics:
+    real_holdout_frames: 19
+    real_holdout_miou_pt: 0.97109
+    real_holdout_miou_ncnn: 0.9716251583946187
+    real_holdout_pixel_accuracy_pt: 0.99071
+    pt_ncnn_class_map_iou: 1.0
+    sim_holdout_frames: 1714
+    sim_holdout_miou: 0.9925832748
+    sim_holdout_relative_change: -0.000698
+    catastrophic_forgetting_gate: pass
+  acceptance:
+    user_reviewed_raw_vehicle_bag_videos: 9
+    user_reviewed_raw_vehicle_bag_frames: 10791
+    temporal_or_ensemble_postprocess_used: false
+    note: PT 순수 추론 영상을 사용자가 실차 주행용으로 채택했고 NCNN class-map parity 1.0을 확인했다.
+  legacy_bev_gates:
+    boundary_p95_le_003: false
+    outward_over_005_lt_0005: false
+    connected_ge_099: false
+    empty_zero: false
+    safer_than_cv: false
+    pt_ncnn_iou_ge_099: true
+    note: 실차 human holdout의 순수 mask IoU는 0.9716이지만, 시뮯 카메라 기하를 전제한 legacy BEV gate는 실차 캘리브레이션 평가로 사용하지 않는다.
+  artifact_path: models/road_segmentation/v4_real_mix
+  deploy_path: models/road_segmentation/v4_real_mix/best_ncnn_model
+  evaluation: models/road_segmentation/v4_real_mix/evaluation.json
+  checksums:
+    best_ncnn_model/metadata.yaml: 78387b0076e2d3d3b68c87978ef29e03ce8525822df5f62b77251d0b0e40aadd
+    best_ncnn_model/model.ncnn.bin: 86bf568696970235ccd87848451bd96c5ea9a3280b5bb714b84450c3150cf423
+    best_ncnn_model/model.ncnn.param: 078ba4d95b251bd5bf753a14f6c695dcee1e798c1d33892d87748011f1e1ff18
+    best_ncnn_model/model_ncnn.py: c9aa18da2be6629b2c50413ae0c6dd7c19c9863e1c0735c1d1d586085cb398cd
+    evaluation.json: 627595afc643a6c7d1a59fc6825d018dcb21720fbab657b314851a4779f9eea4
+    weights/best.pt: 7202ad7fdcdbc901c0ca9622709807b1eccff737e6bd05a35c5984e5f0d87ad5
+  selected: true
+  status: 현재 실차 road semantic 배포본
+  supersedes: road-sem_v3_binary
