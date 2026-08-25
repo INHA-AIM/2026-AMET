@@ -20,6 +20,7 @@ from rclpy.qos import (
 )
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Float64
+from visualization_msgs.msg import MarkerArray
 
 
 # ============================================================
@@ -292,6 +293,25 @@ DRIVABLE_MIN_COVERAGE = 0.5
 
 VISUALIZATION_MODE_OFF = "off"
 VISUALIZATION_MODE_GUI = "gui"
+VISUALIZATION_SOURCE_CAMERA = "camera"
+VISUALIZATION_SOURCE_PLANNING_DEBUG = "planning_debug"
+PLANNING_DEBUG_TOPIC = "/amet/planning/debug_markers"
+REFERENCE_PATH_MARKER_NAMESPACE = "01_reference_perception"
+LOOKAHEAD_TARGET_MARKER_NAMESPACE = "05_lookahead_target"
+DRIVING_MODE_MARKER_NAMESPACE = "06_driving_mode"
+SIM_PATH_VIEW_X_MIN = -0.25
+SIM_PATH_VIEW_X_MAX = 4.00
+SIM_PATH_VIEW_Y_MIN = -4.00
+SIM_PATH_VIEW_Y_MAX = 4.00
+SIM_PATH_VIEW_RESOLUTION = 0.02
+SIM_PATH_VIEW_WIDTH = int(round(
+    (SIM_PATH_VIEW_Y_MAX - SIM_PATH_VIEW_Y_MIN)
+    / SIM_PATH_VIEW_RESOLUTION
+))
+SIM_PATH_VIEW_HEIGHT = int(round(
+    (SIM_PATH_VIEW_X_MAX - SIM_PATH_VIEW_X_MIN)
+    / SIM_PATH_VIEW_RESOLUTION
+))
 WEB_GUI_HOST = "0.0.0.0"
 WEB_GUI_PORT = 5000
 WEB_GUI_JPEG_QUALITY = 80
@@ -1757,6 +1777,184 @@ def render_color_bev_path(
             white_geometry_view
         ]
     )
+
+
+def sim_path_to_pixel(point):
+    """Convert base_link metres to the wider simulator-path GUI viewport."""
+
+    return (
+        int(round(
+            (SIM_PATH_VIEW_Y_MAX - point.y)
+            / SIM_PATH_VIEW_RESOLUTION
+        )),
+        int(round(
+            (SIM_PATH_VIEW_X_MAX - point.x)
+            / SIM_PATH_VIEW_RESOLUTION
+        ))
+    )
+
+
+def render_planning_reference_path(
+    path,
+    lookahead_target=None,
+    driving_mode_label=None
+):
+    """Render the perception centreline, actual LD waypoint, and driving mode."""
+
+    image = np.full(
+        (SIM_PATH_VIEW_HEIGHT, SIM_PATH_VIEW_WIDTH, 3),
+        (24, 24, 24),
+        dtype=np.uint8
+    )
+
+    # 25 cm grid: top is forward, left is vehicle-left, matching camera BEV.
+    for x_m in np.arange(
+        SIM_PATH_VIEW_X_MIN,
+        SIM_PATH_VIEW_X_MAX + 0.001,
+        0.25
+    ):
+        _column, row = sim_path_to_pixel(MetricPoint(float(x_m), 0.0))
+        if 0 <= row < SIM_PATH_VIEW_HEIGHT:
+            cv2.line(
+                image,
+                (0, row),
+                (SIM_PATH_VIEW_WIDTH - 1, row),
+                (48, 48, 48),
+                1
+            )
+    for y_m in np.arange(
+        SIM_PATH_VIEW_Y_MIN,
+        SIM_PATH_VIEW_Y_MAX + 0.001,
+        0.25
+    ):
+        column, _row = sim_path_to_pixel(
+            MetricPoint(SIM_PATH_VIEW_X_MIN, float(y_m))
+        )
+        if 0 <= column < SIM_PATH_VIEW_WIDTH:
+            cv2.line(
+                image,
+                (column, 0),
+                (column, SIM_PATH_VIEW_HEIGHT - 1),
+                (48, 48, 48),
+                1
+            )
+
+    pixels = []
+    for point in path:
+        if not math.isfinite(point.x) or not math.isfinite(point.y):
+            continue
+        column, row = sim_path_to_pixel(point)
+        if (
+            0 <= column < SIM_PATH_VIEW_WIDTH
+            and 0 <= row < SIM_PATH_VIEW_HEIGHT
+        ):
+            pixels.append((column, row))
+
+    if len(pixels) >= 2:
+        cv2.polylines(
+            image,
+            [np.asarray(pixels, dtype=np.int32)],
+            False,
+            (0, 255, 255),
+            3,
+            cv2.LINE_AA
+        )
+        cv2.circle(image, pixels[-1], 4, (0, 80, 255), -1, cv2.LINE_AA)
+
+    if (
+        lookahead_target is not None
+        and math.isfinite(lookahead_target.x)
+        and math.isfinite(lookahead_target.y)
+    ):
+        target_column, target_row = sim_path_to_pixel(lookahead_target)
+        if (
+            0 <= target_column < SIM_PATH_VIEW_WIDTH
+            and 0 <= target_row < SIM_PATH_VIEW_HEIGHT
+        ):
+            cross_radius = 7
+            cv2.line(
+                image,
+                (target_column - cross_radius, target_row - cross_radius),
+                (target_column + cross_radius, target_row + cross_radius),
+                (255, 0, 255),
+                3,
+                cv2.LINE_AA
+            )
+            cv2.line(
+                image,
+                (target_column - cross_radius, target_row + cross_radius),
+                (target_column + cross_radius, target_row - cross_radius),
+                (255, 0, 255),
+                3,
+                cv2.LINE_AA
+            )
+
+    vehicle_x, vehicle_row = sim_path_to_pixel(MetricPoint(0.0, 0.0))
+    cv2.fillConvexPoly(
+        image,
+        np.asarray(
+            [
+                (vehicle_x, vehicle_row - 11),
+                (vehicle_x - 7, vehicle_row + 2),
+                (vehicle_x + 7, vehicle_row + 2)
+            ],
+            dtype=np.int32
+        ),
+        (255, 180, 0),
+        cv2.LINE_AA
+    )
+    cv2.putText(
+        image,
+        "X: ACTUAL LD WAYPOINT",
+        (5, 48),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.35,
+        (255, 0, 255),
+        1,
+        cv2.LINE_AA
+    )
+    if driving_mode_label:
+        mode_text = str(driving_mode_label).upper()
+        mode_color = (100, 255, 100)
+        if "OBSTACLE" in mode_text:
+            mode_color = (80, 80, 255)
+        elif "R_CORNER" in mode_text:
+            mode_color = (255, 220, 0)
+        elif "CORNER" in mode_text:
+            mode_color = (0, 165, 255)
+        elif "S_CURVE" in mode_text:
+            mode_color = (0, 220, 255)
+        cv2.putText(
+            image,
+            mode_text,
+            (5, 64),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.38,
+            mode_color,
+            1,
+            cv2.LINE_AA
+        )
+    cv2.putText(
+        image,
+        "PERCEPTION CENTERLINE",
+        (5, 16),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.38,
+        (0, 255, 255),
+        1,
+        cv2.LINE_AA
+    )
+    cv2.putText(
+        image,
+        f"points: {len(path)}",
+        (5, 32),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.35,
+        (210, 210, 210),
+        1,
+        cv2.LINE_AA
+    )
+    return image
 
 
 WEB_GUI_HTML = b"""<!doctype html>
@@ -3520,7 +3718,7 @@ def append_segment(
 # ============================================================
 
 class SimulatorCameraCapture(Node):
-    """Keep the PhysiCar camera tilted and retain the latest JPEG frame."""
+    """Capture camera frames and optionally render controller debug output."""
 
     def __init__(self, node_name="amet_bev_sim_capture"):
         super().__init__(
@@ -3531,6 +3729,38 @@ class SimulatorCameraCapture(Node):
         self.frame_sequence = 0
         self.tilt_sent = False
         self.camera_ready_at = float("inf")
+        self.web_viewer = None
+        self.visualization_source = str(
+            self.declare_parameter(
+                "visualization_source",
+                VISUALIZATION_SOURCE_CAMERA
+            ).value
+        ).strip().lower()
+
+        if self.visualization_source not in (
+            VISUALIZATION_SOURCE_CAMERA,
+            VISUALIZATION_SOURCE_PLANNING_DEBUG
+        ):
+            raise RuntimeError(
+                "visualization_source must be 'camera' or 'planning_debug'"
+            )
+
+        if (
+            self.visualization_source
+            == VISUALIZATION_SOURCE_PLANNING_DEBUG
+        ):
+            self.planning_debug_topic = str(
+                self.declare_parameter(
+                    "planning_debug_topic",
+                    PLANNING_DEBUG_TOPIC
+                ).value
+            )
+            self.planning_debug_subscription = self.create_subscription(
+                MarkerArray,
+                self.planning_debug_topic,
+                self.on_planning_debug,
+                10
+            )
 
         self.tilt_publisher = (
             self.create_publisher(
@@ -3563,6 +3793,51 @@ class SimulatorCameraCapture(Node):
                 self.publish_tilt
             )
         )
+
+    def on_planning_debug(self, message):
+        """Draw the controller reference path, actual LD target, and mode."""
+
+        if self.web_viewer is None:
+            return
+
+        path = None
+        lookahead_target = None
+        driving_mode_label = None
+        for marker in message.markers:
+            if marker.ns not in (
+                REFERENCE_PATH_MARKER_NAMESPACE,
+                LOOKAHEAD_TARGET_MARKER_NAMESPACE,
+                DRIVING_MODE_MARKER_NAMESPACE
+            ):
+                continue
+            if marker.header.frame_id != "base_link":
+                self.get_logger().warning(
+                    "Ignoring planning marker outside base_link: "
+                    f"{marker.header.frame_id}"
+                )
+                return
+            if marker.ns == REFERENCE_PATH_MARKER_NAMESPACE:
+                path = [
+                    MetricPoint(float(point.x), float(point.y))
+                    for point in marker.points
+                ]
+            elif marker.ns == LOOKAHEAD_TARGET_MARKER_NAMESPACE and marker.points:
+                point = marker.points[0]
+                lookahead_target = MetricPoint(
+                    float(point.x),
+                    float(point.y)
+                )
+            elif marker.ns == DRIVING_MODE_MARKER_NAMESPACE:
+                driving_mode_label = str(marker.text)
+
+        if path is not None and len(path) >= 2:
+            self.web_viewer.publish(
+                render_planning_reference_path(
+                    path,
+                    lookahead_target,
+                    driving_mode_label
+                )
+            )
 
     def publish_initial_tilt(self):
 
@@ -3976,11 +4251,11 @@ def consume_cli_visualization_mode():
 
 
 def main():
-    detector = YellowCenterlineDetector()
-
     cli_visualization_mode = consume_cli_visualization_mode()
     rclpy.init()
     node = SimulatorCameraCapture()
+    # GUI가 planning debug를 표시하더라도 카메라 인지와 중심선 발행은
+    # 중단하지 않는다. visualization_source는 화면에 그릴 소스만 선택한다.
     planning_lane_topic = node.declare_parameter(
         "planning_lane_topic",
         PLANNING_LANE_TOPIC
@@ -4033,6 +4308,26 @@ def main():
                 f"Cannot start BEV web GUI on port {web_gui_port}: "
                 f"{error}"
             ) from error
+
+    node.web_viewer = web_viewer
+    if (
+        node.visualization_source
+        == VISUALIZATION_SOURCE_PLANNING_DEBUG
+    ):
+        if not show_gui:
+            raise RuntimeError(
+                "planning_debug visualization requires visualization_mode=gui"
+            )
+        node.get_logger().info(
+            "Visualizing perception reference path from "
+            f"{node.planning_debug_topic} while publishing "
+            f"{planning_lane_topic}; "
+            f"web GUI port={web_gui_port}"
+        )
+
+    detector = YellowCenterlineDetector()
+    drivable_mask_persistence = MaskPersistence(2)
+    white_mask_persistence = MaskPersistence(2)
     deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
     last_sequence = 0
     processed_frames = 0
@@ -4138,7 +4433,11 @@ def main():
                 planning_message
             )
 
-            if show_gui:
+            if (
+                show_gui
+                and node.visualization_source
+                == VISUALIZATION_SOURCE_CAMERA
+            ):
                 visualization_started_at = time.perf_counter()
                 color_bev = render_color_bev_path(
                     frame,

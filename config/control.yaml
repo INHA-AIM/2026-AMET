@@ -1,49 +1,3 @@
-amet_control:
-  ros__parameters:
-    # Camera lane path -> Advanced Stanley controller (no local planner/obstacles)
-    input_topic: /amet/perception/planning_lane
-    odom_topic: /odom
-    output_topic: /cmd_vel
-    publish_rate_hz: 20.0
-    input_timeout_sec: 0.75
-    odom_timeout_sec: 0.3
-    enable_motion: true
-
-    # Vehicle geometry
-    wheelbase_m: 0.18
-    control_point_offset_m: 0.0
-
-    # Speed
-    cruise_speed_mps: 0.3
-    corner_speed_mps: 0.1
-    corner_slow_distance_m: 0.65
-    maximum_speed_mps: 2.0
-    maximum_acceleration_mps2: 0.25
-    maximum_deceleration_mps2: 0.50
-    maximum_lateral_acceleration_mps2: 0.40
-
-    # Lane acceptance
-    minimum_confidence: 0.0
-
-    # Path preview / waypoint
-    lookahead_m: 0.12
-
-    # Corner handling changes the target heading and CTE gain, but not LD.
-    enable_corner_shortcut: true
-    corner_shortcut_stanley_gain_scale: 0.40
-
-    # Advanced Stanley
-    stanley_gain_low_speed: 1.4
-    stanley_gain_high_speed: 0.1
-    gain_speed_min_mps: 0.0
-    gain_speed_max_mps: 1.0
-    stanley_softening_mps: 0.3
-
-    # Steering / yaw limits
-    maximum_steering_angle_rad: 0.349066
-    maximum_steering_rate_rps: 1.5
-    maximum_yaw_rate_rps: 0.40
-
 amet_planning_control:
   ros__parameters:
     # ROS interfaces
@@ -54,43 +8,57 @@ amet_planning_control:
     planning_debug_topic: /amet/planning/debug_markers
     publish_planning_debug: true
     publish_rate_hz: 20.0
-    input_timeout_sec: 0.75
+    input_timeout_sec: 0.5
     obstacle_timeout_sec: 0.3
     odom_timeout_sec: 0.3
     enable_motion: true
 
-    # Local planning
-    candidate_path_count: 11
-    lateral_sample_spacing_m: 0.06
-    planning_horizon_m: 0.80
-    path_sample_spacing_m: 0.04
-    center_offset_weight: 1.0
-    smoothness_weight: 0.15
-    drivable_area_weight: 5.0
-    obstacle_collision_weight: 100.0
+    driving_mode_selection:
+      preview_distance_m: 2.0
+      s_curve_min_angle_deg: 10.0
+      corner_min_angle_deg: 85.0
+
+    # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle, 4=r_corner
+    driving_modes:
+      straight:
+        speed_mps: 1.00
+        lookahead_m: 1.30
+      s_curve:
+        speed_mps: 0.50
+        lookahead_m: 1.10
+      corner:
+        speed_mps: 0.30
+        lookahead_m: 1.00
+      r_corner:
+        speed_mps: 0.50
+        lookahead_m: 1.10
+      obstacle:
+        speed_mps: 0.30
+        lookahead_m: 0.20
+
+    # Used only while LiDAR reports one or more obstacles.
+    local_planner:
+      candidate_path_count: 11
+      lateral_sample_spacing_m: 0.06
+      planning_horizon_m: 0.80
+      path_sample_spacing_m: 0.04
+      center_offset_weight: 1.0
+      smoothness_weight: 0.15
+      drivable_area_weight: 0.0
+      obstacle_collision_weight: 100.0
 
     # Vehicle geometry
     wheelbase_m: 0.18
     control_point_offset_m: 0.0
 
-    # Speed
-    cruise_speed_mps: 0.3
-    corner_speed_mps: 0.1
-    corner_slow_distance_m: 0.65
-    maximum_speed_mps: 2.0
+    # Shared speed limits
+    maximum_speed_mps: 0.50
     maximum_acceleration_mps2: 0.25
     maximum_deceleration_mps2: 0.50
     maximum_lateral_acceleration_mps2: 0.40
 
     # Lane acceptance
     minimum_confidence: 0.0
-
-    # Path preview / waypoint
-    lookahead_min_m: 0.12
-    lookahead_max_m: 0.40
-    lookahead_speed_gain_sec: 0.0
-    # 0.006 m = 6 mm. Increase this if steering becomes noisy.
-    corner_lookahead_m: 0.006
 
     # Advanced Stanley
     stanley_gain_low_speed: 1.4

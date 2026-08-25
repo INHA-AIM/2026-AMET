@@ -38,10 +38,72 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   if (!IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
     !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
     !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
-    !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0)
+    !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0 ||
+    !IsFinite(parameters.obstacle_preview_horizon_m) ||
+    parameters.obstacle_preview_horizon_m <= 0.0 ||
+    !IsFinite(parameters.corner_candidate_horizon_m) ||
+    parameters.corner_candidate_horizon_m < parameters.planning_horizon_m ||
+    !IsFinite(parameters.preview_cost_spread_decay) ||
+    parameters.preview_cost_spread_decay < 0.0 || parameters.preview_cost_spread_decay > 1.0)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
+}
+
+bool ShouldRunLocalPlanner(
+  const std::vector<Point2D> & reference_path,
+  const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters)
+{
+  if (reference_path.size() < 2U || obstacles.empty()) return false;
+  PlanningParameters preview_parameters = parameters;
+  preview_parameters.planning_horizon_m = parameters.obstacle_preview_horizon_m;
+  const std::vector<Point2D> preview_path = SampleReferencePath(
+    reference_path, preview_parameters);
+  return CountCollidingPathPoints(preview_path, obstacles) > 0U;
+}
+
+bool HasCenteredObstacle(
+  const std::vector<Point2D> & reference_path,
+  const std::vector<Obstacle2D> & obstacles,
+  float64 horizon_m,
+  float64 lateral_threshold_m)
+{
+  if (reference_path.size() < 2U || !IsFinite(horizon_m) || horizon_m <= 0.0 ||
+    !IsFinite(lateral_threshold_m) || lateral_threshold_m < 0.0)
+  {
+    return false;
+  }
+
+  float64 traversed = 0.0;
+  for (std::size_t index = 0U; index + 1U < reference_path.size(); ++index) {
+    const Point2D & start = reference_path[index];
+    const Point2D & end = reference_path[index + 1U];
+    const float64 segment_x = end.x - start.x;
+    const float64 segment_y = end.y - start.y;
+    const float64 segment_length_squared = segment_x * segment_x + segment_y * segment_y;
+    if (segment_length_squared <= c_MIN_SEGMENT_LENGTH_SQUARED) continue;
+    const float64 segment_length = std::sqrt(segment_length_squared);
+
+    for (const auto & obstacle : obstacles) {
+      if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y) || obstacle.x <= 0.0) continue;
+      const float64 projection = std::clamp(
+        ((obstacle.x - start.x) * segment_x + (obstacle.y - start.y) * segment_y) /
+        segment_length_squared, 0.0, 1.0);
+      const float64 station = traversed + projection * segment_length;
+      if (station > horizon_m) continue;
+      const float64 projected_x = start.x + projection * segment_x;
+      const float64 projected_y = start.y + projection * segment_y;
+      const float64 signed_lateral_distance =
+        (segment_x * (obstacle.y - projected_y) -
+        segment_y * (obstacle.x - projected_x)) / segment_length;
+      if (std::abs(signed_lateral_distance) <= lateral_threshold_m) return true;
+    }
+
+    traversed += segment_length;
+    if (traversed >= horizon_m) break;
+  }
+  return false;
 }
 
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
@@ -100,7 +162,7 @@ float64 CalculateDrivableAreaCost(
          static_cast<float64>(path.size());
 }
 
-// 인지 기준 경로를 계획 거리 안에서 일정한 호 길이 간격의 점으로 다시 샘플링한다.
+// 차량 최근접 투영점부터 시작하는 전역 기준 경로를 일정한 호 길이 간격으로 샘플링한다.
 // ==================== 후보 경로 생성 ====================
 std::vector<Point2D> SampleReferencePath(
   const std::vector<Point2D> & reference_path, const PlanningParameters & parameters)
@@ -260,9 +322,12 @@ float64 CalculatePathCost(
 }
 
 // 횡방향 후보마다 비용을 계산하고 충돌 후보도 폐기하지 않은 채 최소비용 경로를 선택한다.
-PlanningResult PlanLocalPath(
+PlanningResult PlanLocalPathWithPreviewCosts(
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters)
+  const PlanningParameters & parameters,
+  const std::vector<float64> & preview_collision_costs,
+  int preferred_side,
+  float64 side_switch_penalty)
 {
   PlanningResult result;
   result.candidate_count = parameters.candidate_path_count;
@@ -297,6 +362,27 @@ PlanningResult PlanLocalPath(
     candidate_debug.cost = CalculatePathCost(
       candidate, offset, candidate_debug.drivable_area_cost,
       candidate_debug.obstacle_collision_cost, parameters);
+    const std::size_t candidate_index = static_cast<std::size_t>(sample + half);
+    float64 spread_preview_cost = 0.0;
+    for (std::size_t preview_index = 0U;
+      preview_index < preview_collision_costs.size(); ++preview_index)
+    {
+      if (!IsFinite(preview_collision_costs[preview_index]) ||
+        preview_collision_costs[preview_index] <= 0.0)
+      {
+        continue;
+      }
+      const std::size_t index_distance = candidate_index > preview_index ?
+        candidate_index - preview_index : preview_index - candidate_index;
+      if (index_distance > parameters.preview_cost_spread_candidates) continue;
+      const float64 propagated_cost = preview_collision_costs[preview_index] *
+        std::pow(parameters.preview_cost_spread_decay, static_cast<float64>(index_distance));
+      spread_preview_cost = std::max(spread_preview_cost, propagated_cost);
+    }
+    candidate_debug.cost += spread_preview_cost;
+    if ((preferred_side > 0 && offset <= 0.0) || (preferred_side < 0 && offset >= 0.0)) {
+      candidate_debug.cost += side_switch_penalty;
+    }
     result.candidates.push_back(candidate_debug);
     if (!candidate_debug.collision) ++result.collision_free_count;
     const float64 cost = candidate_debug.cost;
@@ -313,4 +399,28 @@ PlanningResult PlanLocalPath(
     result.status = PlanningStatus::kNoSafePath;
   }
   return result;
+}
+
+int SelectLowerCostAvoidanceSide(const PlanningResult & long_preview_plan)
+{
+  float64 left_cost = std::numeric_limits<float64>::infinity();
+  float64 right_cost = std::numeric_limits<float64>::infinity();
+  for (const auto & candidate : long_preview_plan.candidates) {
+    if (candidate.lateral_offset_m > 0.0) {
+      left_cost = std::min(left_cost, candidate.cost);
+    } else if (candidate.lateral_offset_m < 0.0) {
+      right_cost = std::min(right_cost, candidate.cost);
+    }
+  }
+  if (!IsFinite(left_cost) && !IsFinite(right_cost)) return 0;
+  if (!IsFinite(left_cost)) return -1;
+  if (!IsFinite(right_cost)) return 1;
+  return left_cost < right_cost ? 1 : -1;
+}
+
+PlanningResult PlanLocalPath(
+  const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters)
+{
+  return PlanLocalPathWithPreviewCosts(reference_lane, obstacles, parameters, {});
 }

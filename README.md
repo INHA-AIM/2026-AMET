@@ -7,14 +7,17 @@ AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크�
 ## 아키텍처
 
 ```text
-카메라 -> amet_perception -> /amet/perception/planning_lane
-                                      |
-/odom --------------------------------+
-                                      v
-                                amet_control -> /cmd_vel
+/camera/image_raw/compressed
+            |
+            v
+amet_perception -> /amet/perception/planning_lane
+                              |
+             /odom + /obstacles
+                              v
+                  amet_planning_control -> /cmd_vel
 ```
 
-주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_control`만 발행합니다. 시뮬레이터와
+주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_planning_control`만 발행합니다. 시뮬레이터와
 실차 프로필을 포함한 모든 환경에서 차량 동작은 기본적으로 비활성화되어 있습니다.
 
 ## Docker로 빠르게 시작하기
@@ -187,8 +190,28 @@ source ~/physicar_ws/install/setup.bash
 
 python3 -m amet_perception.opencv.bev
 
-## 전역 경로 추종 코드
+## 인지 중심선 추종 코드
 
+`amet_perception`은 카메라 결과를 차량 좌표계의 `PlanningLaneResult.path`로
+발행합니다. `amet_planning_control`은 `/amet/perception/planning_lane`을
+구독해 평상시에는 해당 중심선을 직접 추종하고, LiDAR 장애물이 활성화될 때만
+같은 중심선에서 로컬 후보 경로를 샘플링합니다. 시뮬레이터 map pose나
+`route.json` 전역 경로는 제어 입력으로 사용하지 않습니다.
+
+GT에서 구현한 모드별 속도·LD, 장거리 장애물 미리보기, 회피 방향 유지,
+실제 LD waypoint 및 디버그 마커 발행은 동일하게 유지됩니다. 기준 중심선은
+`/amet/planning/debug_markers`의 `01_reference_perception` 마커로 확인할 수
+있습니다.
+
+주행 파라미터는 `config/system.yaml`의 `driving_modes`에서 모드별로 조정합니다.
+전방 `driving_mode_selection.preview_distance_m` 구간의 최대 헤딩 변화가 10도
+이상 `corner_min_angle_deg` 미만이면 `s_curve(1)`입니다. 코너 기준 이상에서는
+좌회전을 `corner(2)`, 우회전을 `r_corner(4)`로 처리합니다. 10도 미만은
+`straight(0)`이며, LiDAR 장애물이 활성 영역에 들어오면 `obstacle(3)`이
+우선합니다.
+각 모드는 독립적인 `speed_mps`와 `lookahead_m`를 사용합니다.
+
+```bash
 source /opt/ros/jazzy/setup.bash
 
 colcon build --symlink-install \
@@ -199,4 +222,5 @@ source ~/physicar_ws/install/setup.bash
 
 ros2 run amet_planning_control control_node \
  --ros-args \
- --params-file config/control.yaml
+ --params-file config/system.yaml
+```
