@@ -106,6 +106,11 @@ class _RosbagsHandle:
         wanted = set(topics) if topics else None
         conns = [c for c in self._reader.connections
                  if wanted is None or c.topic in wanted]
+        # rosbags 는 connections=[] 를 "전부" 로 해석한다. 없는 토픽을 물어보면
+        # 빈 결과가 아니라 bag 전체가 돌아오고, 부르는 쪽은 그걸 그 토픽으로 믿는다.
+        # rosbag2_py 백엔드는 조용히 빈 결과를 주므로 여기서 맞춰 둔다.
+        if wanted is not None and not conns:
+            return
         for conn, stamp_ns, raw in self._reader.messages(connections=conns):
             msg = self._reader.deserialize(raw, conn.msgtype)
             yield conn.topic, _normalize(conn.msgtype, msg), stamp_ns

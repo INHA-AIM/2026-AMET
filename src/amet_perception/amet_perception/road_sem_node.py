@@ -353,7 +353,19 @@ class RoadSemNode(Node):
             )
 
         if self._publisher is not None:
-            if self._boundary_source == "white":
+            drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
+            boundary_detail = {}
+            if self._publish_boundary_paths:
+                # race 브랜치에서 실차 bag으로 검증한 경로를 우선한다.
+                # BEV 창으로 잘리기 전의 이미지 road mask와 노란 중앙선을
+                # 같이 사용해 0.7 m 도로폭의 평행 5개 경로를 생성한다.
+                centre_points = lane_result.path if lane_result.valid else None
+                boundary_result, boundary_detail = (
+                    road_boundary.build_lane_result_from_corridor(
+                        road_mask, centre_points=centre_points
+                    )
+                )
+            elif self._boundary_source == "white":
                 _white_bev, boundary_result = lane_cv.process_white_lanes(
                     hsv_roi,
                     self._map_x,
@@ -362,7 +374,6 @@ class RoadSemNode(Node):
                 )
             else:
                 boundary_result = self._make_semantic_lane_result(drivable_bev)
-            drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
             planning_message = lane_cv.make_planning_lane_message(
                 lane_result,
                 drivable_data,
@@ -405,6 +416,14 @@ class RoadSemNode(Node):
                     boundary_result.line2,
                 )
             )
+            diagnostic["boundary"] = {
+                "left": bool(planning_message.white_left_valid),
+                "right": bool(planning_message.white_right_valid),
+                "center": bool(planning_message.white_center_valid),
+                "line1": bool(planning_message.white_line1_valid),
+                "line2": bool(planning_message.white_line2_valid),
+                **boundary_detail,
+            }
         self._diagnostics.publish(String(data=json.dumps(diagnostic)))
         if self._debug is not None:
             self._publish_debug(frame, road_mask, yellow, lane_result, source, reason, message)
@@ -511,8 +530,20 @@ class RoadSemNode(Node):
             or summary.get("inter_publish_p95_ms", 0.0) > 100.0
             or summary.get("max_gap_ms", 0.0) >= 200.0
         )
-        log = self.get_logger().warning if unhealthy else self.get_logger().info
-        log(json.dumps(summary))
+        # 심각도를 변수에 담아 **한 호출 지점**에서 부르면 rclpy 가
+        # "Logger severity cannot be changed between calls" 로 예외를 던진다.
+        # 그 예외가 아래 _last_report 갱신 전에 나기 때문에, 한 번 건강 상태가
+        # 뒤집히면 **이후 모든 프레임이 계속 실패한다** (실측 18 초에 469 건).
+        # 호출 지점을 severity 마다 따로 두고, 보고 실패가 프레임 처리를 죽이지
+        # 않도록 격리한다.
+        report = json.dumps(summary)
+        try:
+            if unhealthy:
+                self.get_logger().warning(report)
+            else:
+                self.get_logger().info(report)
+        except Exception:
+            pass
         self._times.clear()
         self._publish_gaps_ms.clear()
         self._received = self._processed = self._dropped = self._fallbacks = 0
