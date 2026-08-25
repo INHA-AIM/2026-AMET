@@ -5,7 +5,10 @@ _amet_run() (
 
   local workspace_root
   workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  local model_path="${MODEL_PATH:-${workspace_root}/models/object_detection/v15_refined/best_ncnn_model}"
+  local profile="${AMET_PROFILE:-vehicle}"
+  local enable_motion="${AMET_ENABLE_MOTION:-true}"
+  local detector_model_path="${DETECTOR_MODEL_PATH:-${MODEL_PATH:-${workspace_root}/models/object_detection/v15_refined/best_ncnn_model}}"
+  local road_model_path="${ROAD_MODEL_PATH:-${workspace_root}/models/road_segmentation/real_mix_v1/best_ncnn_model}"
   local ros_domain_id="${ROS_DOMAIN_ID:-0}"
   local simulator_wait_sec="${SIMULATOR_WAIT_SEC:-5}"
   local detector_wait_sec="${DETECTOR_WAIT_SEC:-2}"
@@ -26,7 +29,7 @@ _amet_run() (
     fi
 
     echo
-    echo "Stopping simulator, detector, and AMET nodes..."
+    echo "Stopping AMET pipeline..."
     for pid in "${child_pids[@]}"; do
       if kill -0 "${pid}" 2>/dev/null; then
         kill -INT "${pid}" 2>/dev/null || true
@@ -47,7 +50,7 @@ _amet_run() (
     return 1
   fi
   local -a stale_pids=()
-  mapfile -t stale_pids < <(pgrep -f "amet_perception/bev_node|amet_perception/detector_node|amet_lidar_perception/lidar_obstacle_node|amet_planning_control/control_node" 2>/dev/null || true)
+  mapfile -t stale_pids < <(pgrep -f "amet_perception/(bev_node|road_sem_node|detector_node|camera_pose_hold)|amet_lidar_perception/lidar_obstacle_node|amet_planning_control/control_node" 2>/dev/null || true)
   if ((${#stale_pids[@]} > 0)); then
     if [[ "${FORCE_RESTART:-0}" == "1" ]]; then
       echo "[0/3] AMET stack already running (${stale_pids[*]}); FORCE_RESTART=1 -> terminating it first."
@@ -66,10 +69,20 @@ _amet_run() (
     fi
   fi
 
-  if [[ ! -d "${model_path}" ]]; then
-    echo "NCNN model directory not found: ${model_path}" >&2
-    echo "Set it explicitly, for example:" >&2
-    echo "  MODEL_PATH=${workspace_root}/models/object_detection/v12_refined/best_ncnn_model ./run.sh" >&2
+  if [[ "${profile}" != "vehicle" && "${profile}" != "sim" ]]; then
+    echo "AMET_PROFILE must be vehicle or sim, got: ${profile}" >&2
+    return 1
+  fi
+  if [[ "${enable_motion}" != "true" && "${enable_motion}" != "false" ]]; then
+    echo "AMET_ENABLE_MOTION must be true or false, got: ${enable_motion}" >&2
+    return 1
+  fi
+  if [[ ! -d "${detector_model_path}" ]]; then
+    echo "Detector NCNN model directory not found: ${detector_model_path}" >&2
+    return 1
+  fi
+  if [[ ! -d "${road_model_path}" ]]; then
+    echo "Road-semantic NCNN model directory not found: ${road_model_path}" >&2
     return 1
   fi
 
@@ -86,32 +99,37 @@ _amet_run() (
 
   export ROS_DOMAIN_ID="${ros_domain_id}"
 
-  if ! ros2 pkg prefix physicar_bringup >/dev/null 2>&1 \
-     && ! pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1; then
-    echo "ROS package not found: physicar_bringup" >&2
-    echo "Make sure the simulator package is installed and its setup.bash is sourced." >&2
-    return 1
-  fi
-
-  if pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1 \
-     || pgrep -x "gz" >/dev/null 2>&1 || pgrep -f "^gz sim" >/dev/null 2>&1; then
-    echo "[1/3] Simulator already running (started outside this script); skipping launch."
-  else
-    echo "[1/3] Starting simulator and ROS-GZ bridge..."
-    ros2 launch physicar_bringup sim.launch.py &
-    child_pids+=("$!")
-
-    sleep "${simulator_wait_sec}"
-    if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
-      echo "Simulator launch exited before initialization completed." >&2
+  if [[ "${profile}" == "sim" ]]; then
+    if ! ros2 pkg prefix physicar_bringup >/dev/null 2>&1 \
+       && ! pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1; then
+      echo "ROS package not found: physicar_bringup" >&2
+      echo "Make sure the simulator package is installed and its setup.bash is sourced." >&2
       return 1
     fi
+
+    if pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1 \
+       || pgrep -x "gz" >/dev/null 2>&1 || pgrep -f "^gz sim" >/dev/null 2>&1; then
+      echo "[1/3] Simulator already running; skipping launch."
+    else
+      echo "[1/3] Starting simulator and ROS-GZ bridge..."
+      ros2 launch physicar_bringup sim.launch.py &
+      child_pids+=("$!")
+
+      sleep "${simulator_wait_sec}"
+      if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
+        echo "Simulator launch exited before initialization completed." >&2
+        return 1
+      fi
+    fi
+  else
+    echo "[1/3] Vehicle profile selected; using real camera, LiDAR, and odometry topics."
   fi
 
   echo "[2/3] Starting traffic-light detector..."
   ros2 launch amet_bringup detector.launch.py \
-    profile:=sim \
-    model_path:="${model_path}" &
+    profile:="${profile}" \
+    model_path:="${detector_model_path}" \
+    debug_image:=false &
   child_pids+=("$!")
 
   sleep "${detector_wait_sec}"
@@ -122,12 +140,13 @@ _amet_run() (
 
   echo "[3/3] Starting AMET perception, planning, and control..."
   ros2 launch amet_bringup amet.launch.py \
-    profile:=sim \
-    enable_motion:=true &
+    profile:="${profile}" \
+    road_model_path:="${road_model_path}" \
+    enable_motion:="${enable_motion}" &
   child_pids+=("$!")
 
   echo
-  echo "All processes started with ROS_DOMAIN_ID=${ROS_DOMAIN_ID}."
+  echo "All processes started: profile=${profile}, motion=${enable_motion}, ROS_DOMAIN_ID=${ROS_DOMAIN_ID}."
   echo "The vehicle will wait until confirmed GREEN is published."
   echo "Press Ctrl+C once to stop the complete pipeline."
 
