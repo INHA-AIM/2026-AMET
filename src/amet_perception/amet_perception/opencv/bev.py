@@ -2001,17 +2001,35 @@ class BevWebViewer:
                     return
 
                 if path in ("/", "/myapp", "/myapp/"):
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Content-Length", str(len(WEB_GUI_HTML)))
-                    self.end_headers()
+                    self._send_page_headers()
                     self.wfile.write(WEB_GUI_HTML)
                     return
 
                 self.send_error(404)
 
-            def _serve_stream(self):
+            def do_HEAD(self):
+                # BaseHTTPRequestHandler 는 HEAD 를 구현하지 않아 501 을 낸다.
+                # `curl -sI` 같은 상태 점검이 그걸로 실패하므로 헤더만 돌려준다.
+                path = self.path.partition("?")[0]
+
+                if path.endswith("/stream.mjpg"):
+                    self._send_stream_headers()
+                    return
+
+                if path in ("/", "/myapp", "/myapp/"):
+                    self._send_page_headers()
+                    return
+
+                self.send_error(404)
+
+            def _send_page_headers(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(WEB_GUI_HTML)))
+                self.end_headers()
+
+            def _send_stream_headers(self):
                 self.send_response(200)
                 self.send_header(
                     "Content-Type",
@@ -2019,6 +2037,9 @@ class BevWebViewer:
                 )
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
+
+            def _serve_stream(self):
+                self._send_stream_headers()
 
                 last_sequence = -1
                 try:
@@ -2071,8 +2092,13 @@ class BevWebViewer:
         if not success:
             return False
 
+        return self.publish_jpeg(encoded.tobytes())
+
+    def publish_jpeg(self, jpeg):
+        """Publish an already encoded JPEG without performing a second encode."""
+
         with self._condition:
-            self._jpeg = encoded.tobytes()
+            self._jpeg = bytes(jpeg)
             self._sequence += 1
             self._condition.notify_all()
         return True

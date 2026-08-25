@@ -41,6 +41,14 @@ class RoadSemNode(Node):
         self._input_width = int(parameter("input_width", 320).value)
         self._fallback_enabled = bool(parameter("cv_fallback_enabled", True).value)
         self._publish_debug_enabled = bool(parameter("publish_debug_image", False).value)
+        self._web_gui_enabled = bool(parameter("web_gui_enabled", False).value)
+        self._web_gui_port = int(parameter("web_gui_port", lane_cv.WEB_GUI_PORT).value)
+        # 오버레이 렌더 + JPEG 인코딩은 실측 프레임당 +6.5 ms 다(2 ms -> 8.5 ms).
+        # 15 fps 전부 그리면 total p95 가 프레임 예산 66.7 ms 를 넘본다. N 프레임마다
+        # 한 장만 그려서 사람이 보기엔 충분한 rate 를 유지하면서 비용을 1/N 로 줄인다.
+        self._debug_frame_interval = int(parameter("debug_frame_interval", 1).value)
+        if self._debug_frame_interval < 1:
+            raise SystemExit("debug_frame_interval must be >= 1")
         self._publish_planning_output = bool(
             parameter("publish_planning_output", True).value
         )
@@ -100,6 +108,24 @@ class RoadSemNode(Node):
             if self._publish_debug_enabled
             else None
         )
+        self._web_viewer = None
+        if self._web_gui_enabled:
+            try:
+                self._web_viewer = lane_cv.BevWebViewer(
+                    lane_cv.WEB_GUI_HOST,
+                    self._web_gui_port,
+                )
+                self.get_logger().info(
+                    "road Sem web GUI ready: "
+                    f"http://0.0.0.0:{self._web_gui_port}/myapp/ "
+                    f"(every {self._debug_frame_interval} frame(s))"
+                )
+            except OSError as exc:
+                self.get_logger().warning(
+                    f"cannot start road Sem web GUI on port {self._web_gui_port}: "
+                    f"{exc}; continuing without web visualization"
+                )
+        self._debug_render_enabled = self._debug is not None or self._web_viewer is not None
         self.create_subscription(
             CompressedImage, self._camera_topic, self._on_image, qos_profile_sensor_data
         )
@@ -221,18 +247,6 @@ class RoadSemNode(Node):
                 lane_result, drivable_data, white_result
             )
             self._publisher.publish(planning_message)
-        finished = time.perf_counter()
-        if self._last_publish_time is not None:
-            self._publish_gaps_ms.append((finished - self._last_publish_time) * 1e3)
-        self._last_publish_time = finished
-        self._processed += 1
-        timing = (
-            (decoded - started) * 1e3,
-            (inference_done - inference_started) * 1e3,
-            (finished - inference_done) * 1e3,
-            (finished - started) * 1e3,
-        )
-        self._times.append(timing)
         diagnostic = {
             "frame_sequence": int(lane_result.frame_sequence),
             "source": source,
@@ -250,8 +264,23 @@ class RoadSemNode(Node):
             **detail,
         }
         self._diagnostics.publish(String(data=json.dumps(diagnostic)))
-        if self._debug is not None:
+        if (
+            self._debug_render_enabled
+            and self._frame_sequence % self._debug_frame_interval == 0
+        ):
             self._publish_debug(frame, road_mask, yellow, lane_result, source, reason, message)
+        finished = time.perf_counter()
+        if self._last_publish_time is not None:
+            self._publish_gaps_ms.append((finished - self._last_publish_time) * 1e3)
+        self._last_publish_time = finished
+        self._processed += 1
+        timing = (
+            (decoded - started) * 1e3,
+            (inference_done - inference_started) * 1e3,
+            (finished - inference_done) * 1e3,
+            (finished - started) * 1e3,
+        )
+        self._times.append(timing)
         self._report_if_due()
 
     def _publish_debug(self, frame, road, yellow, lane_result, source, reason, message) -> None:
@@ -278,7 +307,15 @@ class RoadSemNode(Node):
         output.header = message.header
         output.format = "jpeg"
         output.data = encoded.tobytes()
-        self._debug.publish(output)
+        if self._debug is not None:
+            self._debug.publish(output)
+        if self._web_viewer is not None:
+            self._web_viewer.publish_jpeg(output.data)
+
+    def close(self) -> None:
+        if self._web_viewer is not None:
+            self._web_viewer.close()
+            self._web_viewer = None
 
     def _report_if_due(self) -> None:
         now = time.monotonic()
@@ -341,6 +378,7 @@ def main(args=None) -> None:
         pass
     finally:
         with suppress(KeyboardInterrupt):
+            node.close()
             node.destroy_node()
             rclpy.try_shutdown()
 
