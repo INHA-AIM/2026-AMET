@@ -107,3 +107,51 @@ ros2 launch ... input_topic:=/amet/perception/planning_lane_sem   # 시맨틱
 > `left` 50% / `right` 61% 라 절반 가까이가 한쪽만 있는 상태다. 그 경우
 > `bev.build_white_lane_result` 가 관측된 쪽에서 0.35 m 안으로 밀어 중심을 만드는데,
 > 반대쪽이 실제로 어디인지는 모르는 채로 만든 값이다.
+
+---
+
+## 학습 모델로 주행해 보기 (2026-08-26)
+
+```bash
+ros2 launch amet_bringup amet.launch.py enable_motion:=true road_source:=sem
+```
+
+`road_sem_node` 가 **`/amet/perception/planning_lane` 에 직접** 낸다. 판제는 그대로
+그 토픽을 구독하므로 **제어기 쪽 변경이 없다.** 모델 인자도 필요 없다 —
+기본이 `v4_real_mix` 이고 `models/road_segmentation/` 이 패키지 share 로 설치된다.
+
+| 인자 | 기본 | 동작 |
+|---|---|---|
+| `road_source:=cv` | **기본값** | `bev_node`. **지금까지와 완전히 같다** |
+| `road_source:=sem` | | `road_sem_node` + `camera_pose_hold` |
+
+**정확히 하나만 뜬다.** 둘 다 띄우면 같은 토픽에 발행자가 둘 붙어 판제가 두 소스를
+번갈아 받는다 — 어느 쪽보다도 나쁘다.
+
+`bev_node` 는 `planning_lane` 말고 **`/camera/tilt` 도 발행한다.** `sem` 에서는 그게
+사라지므로 launch 가 `camera_pose_hold` 를 대신 띄운다. 카메라 각도가 안 잡히면
+지면 투영과 BEV 가 통째로 어긋난다.
+
+### 실차 bag 재생으로 확인한 것
+
+| | `cv` (기본) | `sem` |
+|---|---|---|
+| `planning_lane` | 15.1 Hz | 30.9 Hz |
+| `cmd_vel` | 39.5 Hz | 30.5 Hz |
+| `obstacles` | 19.9 Hz | 14.5 Hz |
+| 다섯 경로 | 전부 `false` | `center`/`left`/`line1` **true** |
+| 스택 오류 | (기존과 동일) | **0** |
+
+`cv` 에서 다섯 경로가 전부 `false` 인 것은 `bev_node` 가
+`RuntimeError: No subscriber found on /camera/tilt` 로 죽기 때문이다. 시뮬의
+`ros_gz_bridge` 가 그 구독자인데 bag 재생만으로는 없다. **실차에서도 차량
+드라이버가 그 토픽을 구독하지 않으면 같은 이유로 죽는다** — 확인이 필요하다.
+
+판제(`main.cpp`)가 `white_center` 를 기준경로로 쓰므로, `cv` 로 돌리면서
+`bev_node` 가 죽으면 **판제는 기준경로 없이 도는 상태**가 된다.
+
+### 남은 것
+
+여전히 **미검증**이다. 위 수치는 bag 재생이고, 실제 주행에서 조향이 어떻게
+되는지는 보지 않았다. 시각화(`render_road_paths_review.py`)로 경로가 도로 위에
+있는지부터 눈으로 확인한다.

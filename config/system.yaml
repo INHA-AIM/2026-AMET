@@ -130,3 +130,23 @@ amet_mock_sensors:
     planning_lane_topic: /amet/perception/planning_lane
     publish_rate_hz: 10.0
     stop_after_sec: 0.0
+
+# road_source:=sem 으로 주행할 때 쓰는 값. cv(기본)로 돌 때는 이 노드가 뜨지 않으므로
+# 아무 영향이 없다. 값 근거는 config/vehicle/road_sem.yaml 과 같다.
+amet_road_sem:
+  ros__parameters:
+    camera_topic: /camera/image_raw/compressed
+    crop_top_px: 72
+    input_height: 192
+    input_width: 320
+    min_road_width_m: 0.4
+    max_road_width_m: 1.1
+    # 실차 실측: threads=1 만 예산(66.7ms) 안에 든다. 2 이상은 스핀 대기로
+    # 급격히 느려진다(2: 52~114ms, 3~4: 120~160ms) — docs/vehicle-road-v3-test.md §4.
+    ncnn_threads: 1
+    # 모델이 gate 를 못 넘는 프레임에서 CV 로 떨어진다. 주행 중에는 켜 둔다 —
+    # 경로가 통째로 비는 것보다 낫다.
+    cv_fallback_enabled: true
+    publish_debug_image: false
+    # 시맨틱 마스크에서 다섯 경로(white_*)를 만들어 채운다.
+    publish_boundary_paths: true

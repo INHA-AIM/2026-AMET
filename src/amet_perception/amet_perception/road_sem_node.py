@@ -310,8 +310,20 @@ class RoadSemNode(Node):
             or summary.get("inter_publish_p95_ms", 0.0) > 100.0
             or summary.get("max_gap_ms", 0.0) >= 200.0
         )
-        log = self.get_logger().warning if unhealthy else self.get_logger().info
-        log(json.dumps(summary))
+        # 심각도를 변수에 담아 **한 호출 지점**에서 부르면 rclpy 가
+        # "Logger severity cannot be changed between calls" 로 예외를 던진다.
+        # 그 예외가 아래 _last_report 갱신 전에 나기 때문에, 한 번 건강 상태가
+        # 뒤집히면 **이후 모든 프레임이 계속 실패한다** (실측 18 초에 469 건).
+        # 호출 지점을 severity 마다 따로 두고, 보고 실패가 프레임 처리를 죽이지
+        # 않도록 격리한다.
+        report = json.dumps(summary)
+        try:
+            if unhealthy:
+                self.get_logger().warning(report)
+            else:
+                self.get_logger().info(report)
+        except Exception:
+            pass
         self._times.clear()
         self._publish_gaps_ms.clear()
         self._received = self._processed = self._dropped = self._fallbacks = 0
