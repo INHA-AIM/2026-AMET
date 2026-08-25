@@ -20,9 +20,12 @@ It reports the residual split by distance band, which identifies the cause:
     a camera-height error grows as you get closer      (1/d)
     a principal-point error is the same everywhere
 
-The 2026-08-24 run over 262 observations found +4.4 px at the measured pitch,
-flat across bands to within 0.6 px -- a principal-point-like constant, which is
-what ``camera_projection.ROW_OFFSET_MEASURED_PX`` encodes.
+The 2026-08-24 run over 262 observations found +4.4 px at the measured pitch.
+``camera_projection.ROW_OFFSET_MEASURED_PX`` records that measurement, but it is
+**not applied**: the label pipeline absorbs the same residual as an effective
+pitch instead, so that labels share a frame with the runtime BEV in
+``opencv/bev.py``.  Re-enabling the offset means reverting that angle to the
+physical one -- never both at once.
 
 Caveat: cone bases only occupy rows ~123-209, so pitch and principal point are
 not fully separable from this data alone.  They agree to well under a pixel over
