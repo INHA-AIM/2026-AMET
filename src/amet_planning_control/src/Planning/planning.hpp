@@ -27,6 +27,10 @@ void ValidatePlanningParameters(const PlanningParameters & parameters);  // 플�
 [[nodiscard]] std::vector<Point2D> CalculateCandidatePath(
   const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m,
   float64 lateral_shift_length_m);  // 중심선에서 횡오프셋 후보 하나를 생성한다.
+[[nodiscard]] std::vector<Point2D> CalculateEgoAnchoredCandidatePath(
+  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m,
+  float64 transition_length_m, float64 planning_horizon_m,
+  float64 sample_spacing_m);  // 차량 pose에서 시작해 횡오프셋 경로로 연속 연결한다.
 [[nodiscard]] bool IsPathCollision(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters);  // 후보 경로와 장애물의 충돌 여부를 검사한다.

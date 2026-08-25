@@ -46,7 +46,7 @@ public:
     if (candidate_count < 1) throw std::invalid_argument("candidate_path_count must be positive");
     planning_parameters_.candidate_path_count = static_cast<std::size_t>(candidate_count);
     planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>("lateral_sample_spacing_m", 0.06);
-    planning_parameters_.planning_horizon_m = declare_parameter<float64>("planning_horizon_m", 0.80);
+    planning_parameters_.planning_horizon_m = declare_parameter<float64>("planning_horizon_m", 1.20);
     planning_parameters_.path_sample_spacing_m = declare_parameter<float64>("path_sample_spacing_m", 0.04);
     planning_parameters_.center_offset_weight = declare_parameter<float64>("center_offset_weight", 1.0);
     planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
@@ -56,7 +56,7 @@ public:
     planning_parameters_.avoidance_direction_weight = declare_parameter<float64>("avoidance_direction_weight", 2.0);
     planning_parameters_.obstacle_path_influence_m = declare_parameter<float64>("obstacle_path_influence_m", 0.25);
     planning_parameters_.obstacle_preparation_distance_m = declare_parameter<float64>("obstacle_preparation_distance_m", 0.15);
-    planning_parameters_.minimum_lateral_shift_length_m = declare_parameter<float64>("minimum_lateral_shift_length_m", 0.25);
+    planning_parameters_.minimum_lateral_shift_length_m = declare_parameter<float64>("minimum_lateral_shift_length_m", 0.40);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);

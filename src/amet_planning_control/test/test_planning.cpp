@@ -1,3 +1,4 @@
+#include <cmath>
 #include <stdexcept>
 #include "CollisionCheck/collision_check.hpp"
 #include "Planning/planning.hpp"
@@ -91,6 +92,61 @@ TEST(Planning, CandidateCountMustBeOdd)
 {
   PlanningParameters p; p.candidate_path_count = 8;
   EXPECT_THROW(ValidatePlanningParameters(p), std::invalid_argument);
+}
+
+TEST(EgoAnchoredCandidate, StartsAtVehiclePoseWithForwardHeading)
+{
+  const std::vector<Point2D> reference{{0.30, 0.05}, {0.70, 0.05}, {1.50, 0.05}};
+  const auto candidate = CalculateEgoAnchoredCandidatePath(
+    reference, 0.30, 0.40, 1.20, 0.04);
+
+  ASSERT_GE(candidate.size(), 3U);
+  EXPECT_NEAR(candidate.front().x, 0.0, 1e-12);
+  EXPECT_NEAR(candidate.front().y, 0.0, 1e-12);
+  const double initial_heading = std::atan2(
+    candidate[1].y - candidate[0].y,
+    candidate[1].x - candidate[0].x);
+  EXPECT_NEAR(initial_heading, 0.0, 0.02);
+}
+
+TEST(EgoAnchoredCandidate, ReachesRequestedOffsetsOnBothSides)
+{
+  const std::vector<Point2D> reference{{0.30, 0.0}, {0.70, 0.0}, {1.50, 0.0}};
+  const auto left = CalculateEgoAnchoredCandidatePath(
+    reference, 0.30, 0.40, 1.20, 0.04);
+  const auto right = CalculateEgoAnchoredCandidatePath(
+    reference, -0.30, 0.40, 1.20, 0.04);
+
+  ASSERT_FALSE(left.empty());
+  ASSERT_FALSE(right.empty());
+  EXPECT_GT(left.back().y, 0.29);
+  EXPECT_LT(right.back().y, -0.29);
+}
+
+TEST(EgoAnchoredCandidate, LimitsLengthFromVehicleOrigin)
+{
+  const std::vector<Point2D> reference{{0.30, 0.0}, {0.70, 0.0}, {2.00, 0.0}};
+  const auto candidate = CalculateEgoAnchoredCandidatePath(
+    reference, 0.20, 0.40, 1.20, 0.04);
+
+  ASSERT_GE(candidate.size(), 2U);
+  double length = 0.0;
+  for (std::size_t index = 1U; index < candidate.size(); ++index) {
+    length += std::hypot(
+      candidate[index].x - candidate[index - 1U].x,
+      candidate[index].y - candidate[index - 1U].y);
+  }
+  EXPECT_NEAR(length, 1.20, 1e-9);
+}
+
+TEST(EgoAnchoredCandidate, PlanLocalPathReturnsVehicleAnchoredLane)
+{
+  const auto result = PlanLocalPath(StraightReference(), {}, PlanningParameters{});
+
+  ASSERT_TRUE(result.valid());
+  ASSERT_GE(result.selected_lane.path.size(), 2U);
+  EXPECT_NEAR(result.selected_lane.path.front().x, 0.0, 1e-12);
+  EXPECT_NEAR(result.selected_lane.path.front().y, 0.0, 1e-12);
 }
 
 TEST(ObstacleProjection, UsesPathNormalForLeftAndRight)

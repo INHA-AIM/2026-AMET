@@ -14,6 +14,13 @@ namespace
 {
 constexpr float64 kBoundaryClearanceM = 0.08;
 
+struct PathPose
+{
+  Point2D position;
+  float64 tangent_x{1.0};
+  float64 tangent_y{0.0};
+};
+
 void RequirePositive(float64 value, const char * name)
 {
   if (!IsFinite(value) || value <= 0.0) {
@@ -25,6 +32,78 @@ float64 SmoothStep(float64 ratio)
 {
   const float64 t = ClampValue(ratio, 0.0, 1.0);
   return t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
+}
+
+bool PathPoseAtDistance(
+  const std::vector<Point2D> & path, float64 distance_m, PathPose & pose)
+{
+  if (path.size() < 2U || !IsFinite(distance_m) || distance_m < 0.0) return false;
+  float64 traversed = 0.0;
+  for (std::size_t index = 0; index + 1U < path.size(); ++index) {
+    const float64 dx = path[index + 1U].x - path[index].x;
+    const float64 dy = path[index + 1U].y - path[index].y;
+    const float64 length = Normalize2D(dx, dy);
+    if (length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) continue;
+    if (distance_m <= traversed + length || index + 2U == path.size()) {
+      const float64 ratio = ClampValue((distance_m - traversed) / length, 0.0, 1.0);
+      pose.position = Point2D{
+        path[index].x + ratio * dx,
+        path[index].y + ratio * dy};
+      pose.tangent_x = dx / length;
+      pose.tangent_y = dy / length;
+      return true;
+    }
+    traversed += length;
+  }
+  return false;
+}
+
+Point2D OffsetPosePosition(const PathPose & pose, float64 lateral_offset_m)
+{
+  return Point2D{
+    pose.position.x - pose.tangent_y * lateral_offset_m,
+    pose.position.y + pose.tangent_x * lateral_offset_m};
+}
+
+Point2D QuinticHermitePoint(
+  const Point2D & end, float64 end_tangent_x, float64 end_tangent_y,
+  float64 tangent_scale, float64 ratio)
+{
+  const float64 t = ClampValue(ratio, 0.0, 1.0);
+  const float64 t2 = t * t;
+  const float64 t3 = t2 * t;
+  const float64 t4 = t3 * t;
+  const float64 t5 = t4 * t;
+  const float64 h10 = t - 6.0 * t3 + 8.0 * t4 - 3.0 * t5;
+  const float64 h01 = 10.0 * t3 - 15.0 * t4 + 6.0 * t5;
+  const float64 h11 = -4.0 * t3 + 7.0 * t4 - 3.0 * t5;
+  return Point2D{
+    h10 * tangent_scale + h01 * end.x + h11 * tangent_scale * end_tangent_x,
+    h01 * end.y + h11 * tangent_scale * end_tangent_y};
+}
+
+std::vector<Point2D> TrimPathToLength(
+  const std::vector<Point2D> & path, float64 maximum_length_m)
+{
+  if (path.empty() || !IsFinite(maximum_length_m) || maximum_length_m <= 0.0) return {};
+  std::vector<Point2D> trimmed{path.front()};
+  float64 traversed = 0.0;
+  for (std::size_t index = 0; index + 1U < path.size(); ++index) {
+    const float64 dx = path[index + 1U].x - path[index].x;
+    const float64 dy = path[index + 1U].y - path[index].y;
+    const float64 length = Normalize2D(dx, dy);
+    if (length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) continue;
+    if (traversed + length >= maximum_length_m) {
+      const float64 ratio = (maximum_length_m - traversed) / length;
+      trimmed.push_back(Point2D{
+        path[index].x + ratio * dx,
+        path[index].y + ratio * dy});
+      break;
+    }
+    trimmed.push_back(path[index + 1U]);
+    traversed += length;
+  }
+  return trimmed;
 }
 
 bool PathYAtX(const std::vector<Point2D> & path, float64 x, float64 & y)
@@ -446,6 +525,61 @@ std::vector<Point2D> CalculateCandidatePath(
     sampled_reference, lateral_offset_m, std::numeric_limits<float64>::max());
 }
 
+std::vector<Point2D> CalculateEgoAnchoredCandidatePath(
+  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m,
+  float64 transition_length_m, float64 planning_horizon_m,
+  float64 sample_spacing_m)
+{
+  if (sampled_reference.size() < 2U || !IsFinite(lateral_offset_m) ||
+    !IsFinite(transition_length_m) || transition_length_m <= 0.0 ||
+    !IsFinite(planning_horizon_m) || planning_horizon_m <= 0.0 ||
+    !IsFinite(sample_spacing_m) || sample_spacing_m <= 0.0)
+  {
+    return {};
+  }
+
+  float64 reference_length = 0.0;
+  std::vector<float64> accumulated(sampled_reference.size(), 0.0);
+  for (std::size_t index = 1U; index < sampled_reference.size(); ++index) {
+    reference_length += Normalize2D(
+      sampled_reference[index].x - sampled_reference[index - 1U].x,
+      sampled_reference[index].y - sampled_reference[index - 1U].y);
+    accumulated[index] = reference_length;
+  }
+  if (reference_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) return {};
+
+  const float64 effective_transition = std::min(transition_length_m, reference_length);
+  PathPose target_reference_pose;
+  if (!PathPoseAtDistance(sampled_reference, effective_transition, target_reference_pose)) return {};
+  const Point2D target = OffsetPosePosition(target_reference_pose, lateral_offset_m);
+  const float64 chord_length = Normalize2D(target.x, target.y);
+  if (chord_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) return {};
+
+  const std::size_t transition_segments = std::max<std::size_t>(
+    2U, static_cast<std::size_t>(std::ceil(chord_length / sample_spacing_m)));
+  std::vector<Point2D> candidate;
+  candidate.reserve(transition_segments + sampled_reference.size() + 1U);
+  for (std::size_t index = 0U; index <= transition_segments; ++index) {
+    candidate.push_back(QuinticHermitePoint(
+      target, target_reference_pose.tangent_x, target_reference_pose.tangent_y,
+      chord_length, static_cast<float64>(index) / static_cast<float64>(transition_segments)));
+  }
+
+  for (std::size_t index = 1U; index < sampled_reference.size(); ++index) {
+    if (accumulated[index] <= effective_transition + 1.0e-8) continue;
+    const std::size_t previous = index - 1U;
+    const std::size_t next = index + 1U < sampled_reference.size() ? index + 1U : index;
+    const float64 tangent_x = sampled_reference[next].x - sampled_reference[previous].x;
+    const float64 tangent_y = sampled_reference[next].y - sampled_reference[previous].y;
+    const float64 tangent_length = Normalize2D(tangent_x, tangent_y);
+    if (tangent_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) continue;
+    candidate.push_back(Point2D{
+      sampled_reference[index].x - tangent_y / tangent_length * lateral_offset_m,
+      sampled_reference[index].y + tangent_x / tangent_length * lateral_offset_m});
+  }
+  return TrimPathToLength(candidate, planning_horizon_m);
+}
+
 // 윤태 팀원의 IsCollision 함수를 각 후보 경로점에 호출해 충돌 후보를 폐기한다.
 // ==================== 후보 경로 평가·선택 ====================
 bool IsPathCollision(
@@ -549,7 +683,9 @@ PlanningResult PlanLocalPath(
 
   float64 closest_longitudinal = std::numeric_limits<float64>::infinity();
   for (const auto & obstacle : obstacles) {
-    const auto relation = ProjectObstacleToPath(obstacle, sampled);
+    auto relation = ProjectObstacleToPath(obstacle, sampled);
+    relation.longitudinal_m += Normalize2D(
+      sampled.front().x, sampled.front().y);
     if (!relation.valid || relation.longitudinal_m > parameters.planning_horizon_m ||
       std::abs(relation.lateral_m) > parameters.obstacle_path_influence_m + obstacle.radius)
     {
@@ -593,7 +729,9 @@ PlanningResult PlanLocalPath(
   float64 best_cost = std::numeric_limits<float64>::infinity();
   for (int sample = -half; sample <= half; ++sample) {
     const float64 offset = static_cast<float64>(sample) * parameters.lateral_sample_spacing_m;
-    const auto candidate = CalculateCandidatePath(sampled, offset, shift_length);
+    const auto candidate = CalculateEgoAnchoredCandidatePath(
+      sampled, offset, shift_length, parameters.planning_horizon_m,
+      parameters.path_sample_spacing_m);
     CandidatePath candidate_debug;
     candidate_debug.path = candidate;
     candidate_debug.lateral_offset_m = offset;

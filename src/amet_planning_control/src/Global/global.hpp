@@ -97,7 +97,7 @@ struct PlanningParameters
 {
   std::size_t candidate_path_count{11};
   float64 lateral_sample_spacing_m{0.06};
-  float64 planning_horizon_m{0.80};
+  float64 planning_horizon_m{1.20};
   float64 path_sample_spacing_m{0.04};
   float64 center_offset_weight{1.0};
   float64 smoothness_weight{0.15};
@@ -107,7 +107,7 @@ struct PlanningParameters
   float64 avoidance_direction_weight{2.0};
   float64 obstacle_path_influence_m{0.25};
   float64 obstacle_preparation_distance_m{0.15};
-  float64 minimum_lateral_shift_length_m{0.25};
+  float64 minimum_lateral_shift_length_m{0.40};
 };
 
 // ==================== 출발 신호 게이트 ====================
