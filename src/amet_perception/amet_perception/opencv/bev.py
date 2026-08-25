@@ -162,7 +162,7 @@ CAMERA_Z = 0.138362
 # ============================================================
 
 YELLOW_LOW = np.array(
-    [0, 53, 158],
+    [0, 69, 158],
     dtype=np.uint8
 )
 
@@ -175,12 +175,12 @@ YELLOW_HIGH = np.array(
 # 이 범위는 line1 검출에는 사용하지 않고, line1과 연결되는 line2 후보를
 # 찾을 때만 제한적으로 사용한다.
 DISTANT_YELLOW_LOW = np.array(
-    [0, 45, 55],
+    [0, 55, 100],
     dtype=np.uint8
 )
 
 DISTANT_YELLOW_HIGH = np.array(
-    [52, 255, 255],
+    [18, 255, 255],
     dtype=np.uint8
 )
 
@@ -405,6 +405,9 @@ PRIMARY_START_X_WINDOW_M = 0.12
 PRIMARY_MAX_POINT_GAP_M = 0.35
 PRIMARY_MIN_POINT_ADVANCE_M = 0.02
 PRIMARY_MIN_SPAN_M = 0.12
+# line1의 가장 가까운 시작점이 영상 상단에만 있으면 도로 밖 노란
+# 글자나 시설물일 가능성이 높으므로 원본 영상 y=0~180은 거부한다.
+PRIMARY_START_REJECT_MAX_IMAGE_Y_PX = 180.0
 # ㄱ자 도로의 코너 접근 중에는 화면의 정상 점선도 차량 전방 기준
 # 약 70도까지 기울 수 있다. 완전한 횡방향(90도)만 막는다.
 PRIMARY_MAX_HEADING_DEG = 85.0
@@ -2882,6 +2885,17 @@ def fit_primary_line(points):
         points
     )
     if len(primary_points) < MIN_LINE_INLIERS:
+        return LineModel(), []
+
+    start_pixel = ground_to_pixel(
+        primary_points[0].x,
+        primary_points[0].y
+    )
+    if (
+        start_pixel is None
+        or start_pixel[1]
+        <= PRIMARY_START_REJECT_MAX_IMAGE_Y_PX
+    ):
         return LineModel(), []
 
     line = refine_line(
