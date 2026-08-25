@@ -1,6 +1,6 @@
 {
-  "model": "/workspace/models/road_segmentation/v4_real_mix/best_ncnn_model",
-  "data": "/workspace/data/training/road_real_mix_20260825_v1/amet_road_binary_sim2real.yaml",
+  "model": "models/road_segmentation/v4_real_mix/best_ncnn_model",
+  "data": "data/training/road_real_mix_20260825_v1/amet_road_binary_sim2real.yaml",
   "frames": 19,
   "sem": {
     "iou": 0.9716251583946187,
@@ -21,7 +21,7 @@
     "boundary_sample_count": 16
   },
   "parity": {
-    "reference_model": "/workspace/models/road_segmentation/v4_real_mix/weights/best.pt",
+    "reference_model": "models/road_segmentation/v4_real_mix/weights/best.pt",
     "class_map_iou": 1.0
   },
   "gates": {

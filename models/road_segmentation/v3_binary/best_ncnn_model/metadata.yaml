@@ -1,5 +1,4 @@
-description: Ultralytics YOLO26n-sem model trained on /home/aim06/projects/2026-Autonomous
-  driving Mobility Expo hackaThon/2026-AMET/data/training/road_binary_v3/amet_road_binary.yaml
+description: Ultralytics YOLO26n-sem model trained on data/training/road_binary_v3/amet_road_binary.yaml
 author: Ultralytics
 date: '2026-08-25T04:07:12.454120+09:00'
 version: 8.4.126
