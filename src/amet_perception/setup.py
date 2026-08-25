@@ -24,6 +24,7 @@ setup(
             "detector_node = amet_perception.detector_node:main",
             "road_sem_node = amet_perception.road_sem_node:main",
             "traffic_light_node = amet_perception.opencv.traffic_light:main",
+            "traffic_light_roi_node = amet_perception.traffic_light_roi_node:main",
             "camera_pose_hold = amet_perception.camera_pose_hold:main",
             "sim_truth_publisher = amet_perception.sim_truth_publisher:main",
         ],

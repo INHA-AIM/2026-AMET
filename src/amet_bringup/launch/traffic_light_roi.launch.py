@@ -1,0 +1,52 @@
+"""Run the ROI traffic-light detector alongside 원태's, without replacing it.
+
+By default this publishes to /traffic_light/green_flag_roi, so it can be run at
+the same time as traffic_light_node and compared on the same drive.  Only pass
+green_flag_topic:=/traffic_light/green_flag once the two have been watched side
+by side, and only with 원태's node stopped -- two publishers on that topic would
+let either one launch the car.
+
+    ros2 launch amet_bringup traffic_light_roi.launch.py
+    ros2 topic echo /traffic_light/green_flag_roi
+    ros2 run rqt_image_view rqt_image_view /traffic_light/debug_roi/compressed
+
+Re-measure the ROI on a new start box before trusting the default:
+
+    python3 tools/perception/traffic_light/replay_traffic_light.py --locate
+"""
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description() -> LaunchDescription:
+    arguments = [
+        DeclareLaunchArgument(
+            "green_flag_topic", default_value="/traffic_light/green_flag_roi",
+            description="set to /traffic_light/green_flag to actually drive on this node"),
+        DeclareLaunchArgument(
+            "roi", default_value="[360, 85, 470, 165]",
+            description="x0, y0, x1, y1 in 480x360 pixels around the start-line lamp"),
+        DeclareLaunchArgument(
+            "confirm_frames", default_value="2",
+            description="green frames before the flag latches; 1 is faster, 2 is glitch-proof"),
+        DeclareLaunchArgument(
+            "publish_debug", default_value="true",
+            description="publish /traffic_light/debug_roi/compressed"),
+    ]
+    return LaunchDescription(arguments + [
+        Node(
+            package="amet_perception",
+            executable="traffic_light_roi_node",
+            name="traffic_light_roi",
+            output="screen",
+            parameters=[{
+                "green_flag_topic": LaunchConfiguration("green_flag_topic"),
+                "roi": LaunchConfiguration("roi"),
+                "confirm_frames": LaunchConfiguration("confirm_frames"),
+                "publish_debug": LaunchConfiguration("publish_debug"),
+            }],
+        ),
+    ])
