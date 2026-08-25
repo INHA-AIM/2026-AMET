@@ -36,6 +36,28 @@ def _launch_nodes(context):
         LaunchConfiguration("mock_stop_after_sec"), value_type=float
     )
 
+    # 판제 속도·회피 확인 파라미터는 시작 시 한 번만 읽고 콜백이 없어 ros2 param set이
+    # 안 먹는다 — 트랙에서 속도를 바꾸려면 재실행해야 하므로 매번 config를 고치고
+    # 재빌드하는 대신 여기서 바로 오버라이드한다. 값을 안 주면(기본 "") config/system.yaml
+    # 값 그대로 쓴다.
+    control_overrides = {}
+    for name, cast in (
+        ("cruise_speed_mps", float),
+        ("corner_speed_mps", float),
+        ("maximum_speed_mps", float),
+    ):
+        raw = LaunchConfiguration(name).perform(context)
+        if raw:
+            control_overrides[name] = cast(raw)
+    lidar_overrides = {}
+    raw_camera_confirmation = LaunchConfiguration("require_camera_confirmation").perform(context)
+    if raw_camera_confirmation:
+        if raw_camera_confirmation not in {"true", "false"}:
+            raise RuntimeError(
+                f"require_camera_confirmation must be true/false or empty, got: "
+                f"{raw_camera_confirmation}")
+        lidar_overrides["require_camera_confirmation"] = raw_camera_confirmation == "true"
+
     # road_source 로 **정확히 하나만** 띄운다. 둘 다 띄우면 같은 planning_lane 토픽에
     # 발행자가 둘 붙어 판제가 두 소스의 메시지를 번갈아 받는다 — 어느 쪽보다도 나쁘다.
     #
@@ -141,14 +163,14 @@ def _launch_nodes(context):
             executable="lidar_obstacle_node",
             name="lidar_obstacle_detector",
             output="screen",
-            parameters=[str(config)],
+            parameters=[str(config), lidar_overrides],
         ),
         Node(
             package="amet_planning_control",
             executable="control_node",
             name="amet_planning_control",
             output="screen",
-            parameters=[str(config), {"enable_motion": enable_motion}],
+            parameters=[str(config), {"enable_motion": enable_motion}, control_overrides],
         ),
     ]
 
@@ -200,6 +222,27 @@ def generate_launch_description():
                 "mock_stop_after_sec",
                 default_value="0.0",
                 description="Stop mock input after N seconds; zero means never",
+            ),
+            DeclareLaunchArgument(
+                "cruise_speed_mps", default_value="",
+                description="비우면 config/system.yaml 값 그대로. 트랙에서 속도만 바꿔 재실행할 때 씀",
+            ),
+            DeclareLaunchArgument(
+                "corner_speed_mps", default_value="",
+                description="비우면 config/system.yaml 값 그대로",
+            ),
+            DeclareLaunchArgument(
+                "maximum_speed_mps", default_value="",
+                description="비우면 config/system.yaml 값 그대로",
+            ),
+            DeclareLaunchArgument(
+                "require_camera_confirmation", default_value="",
+                choices=["", "true", "false"],
+                description=(
+                    "비우면 config/system.yaml 값(true) 그대로. false로 주면 카메라 "
+                    "검출기(detector.launch.py) 없이 LiDAR 단독 장애물 회피를 켠다 — "
+                    "실환경에서 라바콘과 다른 물체를 구분 못 하니 빠른 테스트용으로만"
+                ),
             ),
             OpaqueFunction(function=_launch_nodes),
         ]
