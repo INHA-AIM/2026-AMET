@@ -15,8 +15,11 @@ def _launch_nodes(context):
     profile = LaunchConfiguration("profile").perform(context)
     road_source = LaunchConfiguration("road_source").perform(context)
     road_model_path = LaunchConfiguration("road_model_path").perform(context)
+    traffic_light_source = LaunchConfiguration("traffic_light_source").perform(context)
     if profile not in {"mock", "sim", "vehicle"}:
         raise RuntimeError(f"unsupported AMET profile: {profile}")
+    if traffic_light_source not in {"off", "roi", "wontae"}:
+        raise RuntimeError(f"unsupported traffic_light_source: {traffic_light_source}")
 
     config = (
         Path(get_package_share_directory("amet_bringup"))
@@ -98,8 +101,41 @@ def _launch_nodes(context):
             ),
         ]
 
+    # 출발선 GO 신호. 두 후보를 2026-08-25 대회 트랙 bag(114331_practice3,
+    # 정지->녹색 전환 포함)으로 비교했다 — 둘 다 그 전환은 맞게 잡지만 roi(승현)
+    # 쪽을 기본으로 쓴다: 이 bag 들의 실측 픽셀값(H/S/V)으로 임계를 잡았고,
+    # 대회장에서 조명이 다르면 --locate 로 그 자리에서 재보정하는 도구
+    # (tools/perception/traffic_light/replay_traffic_light.py)가 딸려 있다.
+    # wontae 쪽 코드가 나쁘다는 뜻은 아니다 — 시간 안에 직접 비교해 고른 것뿐이니
+    # 대회 전 트랙에서 재확인 권장. output topic 이 기본 /traffic_light/green_flag
+    # 가 아니므로(다른 후보와 비교하려고 일부러 분리해 둔 것) 판제가 구독하는
+    # 이름으로 remap 한다.
+    traffic_light_nodes = []
+    if traffic_light_source == "roi":
+        traffic_light_nodes = [
+            Node(
+                package="amet_perception",
+                executable="traffic_light_roi_node",
+                name="traffic_light_roi",
+                output="screen",
+                remappings=[
+                    ("/traffic_light/green_flag_roi", "/traffic_light/green_flag"),
+                ],
+            ),
+        ]
+    elif traffic_light_source == "wontae":
+        traffic_light_nodes = [
+            Node(
+                package="amet_perception",
+                executable="traffic_light_node",
+                name="traffic_light_detector",
+                output="screen",
+            ),
+        ]
+
     return [
         *camera_nodes,
+        *traffic_light_nodes,
         Node(
             package="amet_lidar_perception",
             executable="lidar_obstacle_node",
@@ -133,6 +169,17 @@ def generate_launch_description():
                     "models", "road_segmentation", "real_mix_v1", "best_ncnn_model",
                 ]),
                 description="road_source:=sem 일 때 쓸 NCNN 디렉터리",
+            ),
+            DeclareLaunchArgument(
+                "traffic_light_source",
+                default_value="roi",
+                choices=["off", "roi", "wontae"],
+                description=(
+                    "출발선 GO 신호 소스. roi=승현의 고정 ROI 검출기(기본, "
+                    "green_flag_roi->green_flag로 remap), wontae=원태의 룰베 "
+                    "검출기, off=신호등 노드 없이(require_green_start:false와 "
+                    "같이 쓰지 않으면 판제가 GO를 영원히 못 받는다)"
+                ),
             ),
             DeclareLaunchArgument(
                 "profile",

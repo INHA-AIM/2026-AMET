@@ -25,13 +25,24 @@ import cv2
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool
 
 from amet_perception import traffic_light_roi as tlr
 
 CAMERA_TOPIC = "/camera/image_raw/compressed"
+
+# 판제(amet_planning_control)의 구독이 TRANSIENT_LOCAL 이라 이 QoS 가 아니면
+# DDS 가 "incompatible QoS" 로 조용히 버린다 — 이 노드가 GREEN 을 정확히
+# 잡아도 판제는 영원히 못 받는다(2026-08-26 통합 테스트로 실측). green_flag_topic
+# 을 /traffic_light/green_flag 로 돌려 쓸 때만 의미가 있지만, 비교용 기본
+# 토픽에서도 같은 QoS 를 쓰는 게 나중에 그대로 바꿔 꽂을 때 안전하다.
+GREEN_FLAG_QOS = QoSProfile(
+    depth=1,
+    reliability=ReliabilityPolicy.RELIABLE,
+    durability=DurabilityPolicy.TRANSIENT_LOCAL,
+)
 
 #: Frames of green needed before the flag latches.  The colour, shape and ROI
 #: gates together produced no false green on any of the twelve 2026-08-25 bags,
@@ -68,7 +79,7 @@ class TrafficLightRoiNode(Node):
         self._frames = 0
         self._first_green_stamp = None
 
-        self._flag_pub = self.create_publisher(Bool, flag_topic, 10)
+        self._flag_pub = self.create_publisher(Bool, flag_topic, GREEN_FLAG_QOS)
         self._debug_pub = (
             self.create_publisher(CompressedImage, "/traffic_light/debug_roi/compressed", 1)
             if self._publish_debug else None)
