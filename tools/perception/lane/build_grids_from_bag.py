@@ -45,17 +45,40 @@ sys.path.insert(0, str(REPO_ROOT / "src" / "amet_perception"))
 
 from amet_perception.road_sem_core import (  # noqa: E402
     BevGeometry,
+    bev_visibility,
     build_metric_bev_map,
     keep_vehicle_connected,
     mask_to_bev,
     restore_crop_mask,
 )
 
-CROP_TOP = 72
-#: Same effective pitch the label pipeline and opencv/bev.py share.  Never let
-#: this drift from them -- see docs/perception-road-sem-runbook.md 1.5.
-PITCH_DOWN_DEG = 17.0
-INTRINSICS = (201.38989331333283, 201.38989331333283, 240.0, 180.0, 0.107583, 0.138362)
+def vehicle_bev_calibration(profile: str = "vehicle") -> dict:
+    """IPM parameters from config, never the simulator's.
+
+    ``config/vehicle/road_sem.yaml`` carries the calibration that was fitted on
+    the real track and verified by eye, and it says in as many words not to mix
+    the simulator values in.  Hardcoding fx = 201.39 / cx = 240 / pitch = 17 here
+    would do exactly that: fx is 30% low, and 17 deg makes the real road measure
+    0.562 m against a 0.70 m spec.  Reading the file keeps every tool on the same
+    numbers the node runs with, and makes a recalibration land everywhere at once.
+    """
+
+    import yaml
+
+    path = REPO_ROOT / "config" / profile / "road_sem.yaml"
+    if not path.is_file():
+        raise SystemExit(f"missing {path}; pass --profile for a different one")
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))["amet_road_sem"]["ros__parameters"]
+    return {
+        "fx": float(values["bev_fx"]),
+        "fy": float(values["bev_fy"]),
+        "cx": float(values["bev_cx"]),
+        "cy": float(values["bev_cy"]),
+        "camera_x_m": float(values["bev_camera_x_m"]),
+        "camera_z_m": float(values["bev_camera_z_m"]),
+        "pitch_down_deg": float(values["bev_pitch_down_deg"]),
+        "crop_top_px": int(values.get("crop_top_px", 72)),
+    }
 
 #: How far ahead the reference path is sampled, and at what spacing.
 REFERENCE_RANGE_M = 2.0
@@ -102,6 +125,8 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--y-half-width", type=float, default=0.50,
                         help="BEV half width; the deployed value is 0.50 m")
+    parser.add_argument("--profile", default="vehicle",
+                        help="which config/<profile>/road_sem.yaml the IPM comes from")
     args = parser.parse_args()
 
     from rosbags.highlevel import AnyReader
@@ -133,10 +158,18 @@ def main() -> None:
 
     # 1 cm to match what PlanningLaneResult carries, so grids from this tool and
     # grids read out of a bag can be swept by the same code.
+    calibration = vehicle_bev_calibration(args.profile)
+    crop_top = calibration["crop_top_px"]
+    print(f"IPM from config/{args.profile}/road_sem.yaml: "
+          f"fx={calibration['fx']:.1f} cx={calibration['cx']:.1f} "
+          f"pitch={calibration['pitch_down_deg']:.1f} deg")
     geometry = BevGeometry(resolution_m=0.01,
                            y_min_m=-args.y_half_width, y_max_m=args.y_half_width)
-    maps = build_metric_bev_map(*INTRINSICS, math.radians(PITCH_DOWN_DEG),
-                                distortion_gain=0.0, geometry=geometry)
+    maps = build_metric_bev_map(
+        calibration["fx"], calibration["fy"], calibration["cx"], calibration["cy"],
+        calibration["camera_x_m"], calibration["camera_z_m"],
+        math.radians(calibration["pitch_down_deg"]),
+        distortion_gain=0.0, geometry=geometry)
 
     from ultralytics import YOLO
     model = YOLO(str(REPO_ROOT / args.model) if not Path(args.model).is_absolute()
@@ -156,8 +189,8 @@ def main() -> None:
         image = cv2.imdecode(np.frombuffer(payload, np.uint8), cv2.IMREAD_COLOR)
         if image is None:
             continue
-        result = model.predict(image[CROP_TOP:], imgsz=[192, 320], verbose=False)[0]
-        road = keep_vehicle_connected(restore_crop_mask(semantic_array(result), CROP_TOP))
+        result = model.predict(image[crop_top:], imgsz=[192, 320], verbose=False)[0]
+        road = keep_vehicle_connected(restore_crop_mask(semantic_array(result), crop_top))
         # build_metric_bev_map lays cells out with x and y both DESCENDING
         # (far at row 0, left at column 0).  The message convention -- and the
         # sweep that reads it -- is [y_index][x_index] with both ascending, so
@@ -179,7 +212,10 @@ def main() -> None:
     # calls them drivable_width and drivable_height the other way round.
     meta = np.array([geometry.resolution_m, geometry.x_min_m, geometry.y_min_m,
                      geometry.height, geometry.width], float)
+    # Which cells the camera can see at all.  Whatever reads these grids needs
+    # it to tell "outside the frame" from "not road" -- see bev_visibility.
     np.savez_compressed(args.out, meta=meta, grids=np.stack(grids),
+                        visible=bev_visibility(maps[0])[::-1, ::-1].T,
                         driven=padded, driven_step=REFERENCE_STEP_M,
                         poses=np.stack(kept_poses), moving=np.array(moving))
     usable = sum(1 for length in lengths if length > 1)

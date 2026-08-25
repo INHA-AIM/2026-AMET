@@ -47,9 +47,34 @@ from amet_perception.road_sem_core import (  # noqa: E402
 )
 import sweep_mask_center as smc  # noqa: E402
 
-CROP_TOP = 72
-PITCH_DOWN_DEG = 17.0
-INTRINSICS = (201.38989331333283, 201.38989331333283, 240.0, 180.0, 0.107583, 0.138362)
+def vehicle_bev_calibration(profile: str = "vehicle") -> dict:
+    """IPM parameters from config, never the simulator's.
+
+    ``config/vehicle/road_sem.yaml`` carries the calibration that was fitted on
+    the real track and verified by eye, and it says in as many words not to mix
+    the simulator values in.  Hardcoding fx = 201.39 / cx = 240 / pitch = 17 here
+    would do exactly that: fx is 30% low, and 17 deg makes the real road measure
+    0.562 m against a 0.70 m spec.  Reading the file keeps every tool on the same
+    numbers the node runs with, and makes a recalibration land everywhere at once.
+    """
+
+    import yaml
+
+    path = REPO_ROOT / "config" / profile / "road_sem.yaml"
+    if not path.is_file():
+        raise SystemExit(f"missing {path}; pass --profile for a different one")
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))["amet_road_sem"]["ros__parameters"]
+    return {
+        "fx": float(values["bev_fx"]),
+        "fy": float(values["bev_fy"]),
+        "cx": float(values["bev_cx"]),
+        "cy": float(values["bev_cy"]),
+        "camera_x_m": float(values["bev_camera_x_m"]),
+        "camera_z_m": float(values["bev_camera_z_m"]),
+        "pitch_down_deg": float(values["bev_pitch_down_deg"]),
+        "crop_top_px": int(values.get("crop_top_px", 72)),
+    }
+#: 87 deg horizontal field of view for the 480x360 publish image.
 FOV_HALF_RAD = math.radians(43.5)
 LOOKAHEAD_M = 0.80
 SCALE = 190          # px per metre in the top-down panels
@@ -63,10 +88,13 @@ def semantic_array(result) -> np.ndarray:
     return np.asarray(value, dtype=np.uint8)
 
 
-def make_maps(half_width: float):
+def make_maps(half_width: float, calibration: dict):
     geometry = BevGeometry(resolution_m=0.01, y_min_m=-half_width, y_max_m=half_width)
-    return geometry, build_metric_bev_map(*INTRINSICS, math.radians(PITCH_DOWN_DEG),
-                                          geometry=geometry, distortion_gain=0.0)
+    return geometry, build_metric_bev_map(
+        calibration["fx"], calibration["fy"], calibration["cx"], calibration["cy"],
+        calibration["camera_x_m"], calibration["camera_z_m"],
+        math.radians(calibration["pitch_down_deg"]),
+        geometry=geometry, distortion_gain=0.0)
 
 
 def panel(grid: np.ndarray, geometry, height_px: int, title: str):
@@ -146,6 +174,8 @@ def main() -> None:
     parser.add_argument("--worst", type=int, default=6,
                         help="frames where the two windows disagree most")
     parser.add_argument("--stride", type=int, default=3)
+    parser.add_argument("--profile", default="vehicle",
+                        help="which config/<profile>/road_sem.yaml the IPM comes from")
     parser.add_argument("--out", default="data/captures/bev_window_compare.png")
     args = parser.parse_args()
 
@@ -163,8 +193,12 @@ def main() -> None:
     frames = frames[::max(1, args.stride)]
     print(f"{session.name}: {len(frames)} frames sampled")
 
-    narrow_geometry, narrow_maps = make_maps(NARROW)
-    wide_geometry, wide_maps = make_maps(WIDE)
+    calibration = vehicle_bev_calibration(args.profile)
+    crop_top = calibration["crop_top_px"]
+    print(f"IPM from config/{args.profile}/road_sem.yaml: "
+          f"fx={calibration['fx']:.1f} pitch={calibration['pitch_down_deg']:.1f} deg")
+    narrow_geometry, narrow_maps = make_maps(NARROW, calibration)
+    wide_geometry, wide_maps = make_maps(WIDE, calibration)
     from ultralytics import YOLO
     model = YOLO(str(REPO_ROOT / args.model), task="semantic")
 
@@ -173,8 +207,8 @@ def main() -> None:
         image = cv2.imdecode(np.frombuffer(payload, np.uint8), cv2.IMREAD_COLOR)
         if image is None:
             continue
-        result = model.predict(image[CROP_TOP:], imgsz=[192, 320], verbose=False)[0]
-        road = keep_vehicle_connected(restore_crop_mask(semantic_array(result), CROP_TOP))
+        result = model.predict(image[crop_top:], imgsz=[192, 320], verbose=False)[0]
+        road = keep_vehicle_connected(restore_crop_mask(semantic_array(result), crop_top))
         narrow = (mask_to_bev(road, *narrow_maps) > 0)[::-1, ::-1].T
         wide = (mask_to_bev(road, *wide_maps) > 0)[::-1, ::-1].T
         n_ys = narrow_geometry.y_min_m + (np.arange(narrow.shape[0]) + 0.5) * 0.01
