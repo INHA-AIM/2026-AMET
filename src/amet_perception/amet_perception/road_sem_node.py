@@ -17,6 +17,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 
 from amet_perception import cpu_budget
+from amet_perception import road_boundary
 from amet_perception.opencv import bev as lane_cv
 from amet_perception.road_sem_core import (
     keep_vehicle_connected,
@@ -51,6 +52,12 @@ class RoadSemNode(Node):
         if not 0 <= self._crop_top < 360:
             raise SystemExit("crop_top_px must be in [0, 359]")
 
+        # 다섯 경로(white_left/right/center/line1/line2)를 **시맨틱 마스크에서** 만든다.
+        # 계약과 판제는 그대로다 — 근거만 HSV 흰선에서 학습 마스크로 바뀐다.
+        # 끄면 예전처럼 다섯 경로가 전부 invalid 로 나간다.
+        self._publish_boundary_paths = bool(
+            parameter("publish_boundary_paths", True).value
+        )
         threads = int(parameter("ncnn_threads", 2).value)
         available, detail = cpu_budget.effective_cpus()
         if threads <= 0:
@@ -202,7 +209,17 @@ class RoadSemNode(Node):
 
         if self._publisher is not None:
             drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
-            planning_message = lane_cv.make_planning_lane_message(lane_result, drivable_data)
+            white_result = None
+            boundary_detail = {}
+            if self._publish_boundary_paths:
+                # 마스크가 gate 를 못 넘었으면(drivable_bev 가 비었으면) 경로도 내지
+                # 않는다. 못 믿는 마스크에서 뽑은 경계를 판제에 주면 안 된다.
+                white_result, boundary_detail = road_boundary.build_lane_result(
+                    drivable_bev
+                )
+            planning_message = lane_cv.make_planning_lane_message(
+                lane_result, drivable_data, white_result
+            )
             self._publisher.publish(planning_message)
         finished = time.perf_counter()
         if self._last_publish_time is not None:
@@ -222,6 +239,14 @@ class RoadSemNode(Node):
             "semantic_gate": reason,
             "lane_valid": bool(lane_result.valid),
             "lane_confidence": round(float(lane_result.confidence), 3),
+            "boundary": {
+                "left": bool(planning_message.white_left_valid),
+                "right": bool(planning_message.white_right_valid),
+                "center": bool(planning_message.white_center_valid),
+                "line1": bool(planning_message.white_line1_valid),
+                "line2": bool(planning_message.white_line2_valid),
+                **boundary_detail,
+            },
             **detail,
         }
         self._diagnostics.publish(String(data=json.dumps(diagnostic)))
@@ -285,8 +310,21 @@ class RoadSemNode(Node):
             or summary.get("inter_publish_p95_ms", 0.0) > 100.0
             or summary.get("max_gap_ms", 0.0) >= 200.0
         )
-        log = self.get_logger().warning if unhealthy else self.get_logger().info
-        log(json.dumps(summary))
+        # 심각도를 변수에 담아 **한 호출 지점**에서 부르면 rclpy 가
+        # "Logger severity cannot be changed between calls" 로 예외를 던진다.
+        # 그 예외가 아래 _last_report 갱신 전에 나기 때문에, 한 번 건강 상태가
+        # 뒤집히면 **이후 모든 프레임이 계속 실패한다** (실측 10 초에 135 건).
+        # 호출 지점을 severity 마다 따로 둔다.
+        report = json.dumps(summary)
+        try:
+            if unhealthy:
+                self.get_logger().warning(report)
+            else:
+                self.get_logger().info(report)
+        except Exception:
+            # 보고 실패가 프레임 처리를 죽여선 안 된다. 아래 초기화까지 못 가면
+            # 다음 프레임에서 같은 실패가 다시 나고, 그대로 영원히 반복된다.
+            pass
         self._times.clear()
         self._publish_gaps_ms.clear()
         self._received = self._processed = self._dropped = self._fallbacks = 0
