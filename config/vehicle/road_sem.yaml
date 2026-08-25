@@ -23,6 +23,11 @@ amet_road_sem:
     bev_camera_x_m: 0.1076
     bev_camera_y_m: 0.0
     bev_camera_z_m: 0.1430
+    # 도로가 0.70~0.875 m 인데 기본 창이 ±0.50 m 라, 차가 조금만 치우쳐도
+    # 마스크가 도로 경계가 아니라 창 경계에 막힌다(0.8 m 지점 행의 99.8%).
+    # 판제가 라이다 장애물을 이 격자로 거르므로, 격자 밖은 "도로 아님"이 아니라
+    # 모름이다 — 좁으면 그 밖의 콘을 판단할 근거가 없다.
+    bev_y_half_width_m: 0.85
     # Metric BEV is imported from opencv/bev.py so path and road use one map.
     min_road_width_m: 0.4
     max_road_width_m: 1.1

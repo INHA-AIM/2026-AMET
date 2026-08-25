@@ -318,6 +318,39 @@ DRIVABLE_HEIGHT = int(round(
 ))
 DRIVABLE_MIN_COVERAGE = 0.5
 
+
+def apply_bev_extent(y_half_width_m):
+    """BEV 의 **가로 폭**을 실행 시 넓힌다. 기본값 ±0.50 m 는 그대로 둔다.
+
+    좁은 창은 두 가지를 못 하게 한다.
+
+    첫째, 도로가 0.70~0.875 m 인데 창이 1.00 m 라 차가 조금만 치우쳐도 마스크가
+    도로 경계가 아니라 **창 경계**에 막힌다. 20260825_113518_practice1 에서
+    0.8 m 지점 행의 99.8% 가 그랬다.
+
+    둘째, 판제가 라이다 장애물을 road 격자로 거를 때 격자 밖은 "도로 아님"이
+    아니라 **모름**이다. 창이 ±0.50 m 면 그 밖의 콘을 판단할 근거가 없다.
+
+    비용은 거의 없다. remap 이 ±0.50 에서 0.021 ms, ±0.85 에서 0.030 ms 이고
+    (프레임 예산 66.7 ms, road_sem NCNN 이 그중 40~46 ms), 판제로 가는 1 cm
+    격자가 18.5 KB 에서 31.5 KB 로 는다.
+
+    ``build_metric_bev_map`` 과 ``make_planning_drivable_data`` 가 이 값들을
+    호출 시점에 읽으므로, BEV 맵을 만들기 **전에** 부른다. 부르지 않으면 기존
+    호출자는 영향이 없다.
+    """
+    global BEV_Y_MIN, BEV_Y_MAX, BEV_WIDTH
+    global DRIVABLE_Y_MIN_M, DRIVABLE_HEIGHT
+    half = float(y_half_width_m)
+    if not 0.30 <= half <= 1.50:
+        raise ValueError(f"bev_y_half_width_m must be in [0.30, 1.50], got {half}")
+    BEV_Y_MIN = -half
+    BEV_Y_MAX = +half
+    BEV_WIDTH = int(round((BEV_Y_MAX - BEV_Y_MIN) / BEV_RESOLUTION))
+    DRIVABLE_Y_MIN_M = BEV_Y_MIN
+    DRIVABLE_HEIGHT = int(round((BEV_Y_MAX - BEV_Y_MIN) / DRIVABLE_RESOLUTION_M))
+    return (BEV_Y_MIN, BEV_Y_MAX, BEV_WIDTH, DRIVABLE_HEIGHT)
+
 VISUALIZATION_MODE_OFF = "off"
 VISUALIZATION_MODE_GUI = "gui"
 WEB_GUI_HOST = "0.0.0.0"

@@ -68,8 +68,12 @@ std::vector<Obstacle2D> KeepObstaclesOnRoad(
     if (obstacle.x < 0.0 || obstacle.x > c_LANE_PICK_HORIZON_M) continue;
     std::size_t x_index = 0U;
     std::size_t y_index = 0U;
-    // A centre outside the grid is a centre the camera never saw as road.
     if (!WorldToDrivableGrid(Point2D{obstacle.x, obstacle.y}, grid, x_index, y_index)) {
+      // 격자 밖은 "도로 아님"이 아니라 **모름**이다. 버리면 창을 좁힌 것이 곧
+      // 회피를 끈 것이 된다 — 좁은 창에서 그 밖의 콘은 존재하지 않는 것이
+      // 되어 버린다. 모르는 것은 남기고, 진짜로 멀거나 뒤에 있는 것은 위의
+      // 지평 검사가 이미 걸렀다.
+      kept.push_back(obstacle);
       continue;
     }
     if (grid.data[y_index * grid.width + x_index] != 0) continue;

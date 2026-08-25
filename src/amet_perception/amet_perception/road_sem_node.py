@@ -99,6 +99,11 @@ class RoadSemNode(Node):
             float(parameter("bev_cx", lane_cv.CX).value),
             float(parameter("bev_cy", lane_cv.CY).value),
         )
+        # 가로 폭을 넓히면 도로가 창이 아니라 도로 경계에서 끝나고, 판제가
+        # 라이다 장애물을 road 격자로 거를 때 판단할 근거가 생긴다. remap 이
+        # 0.021 -> 0.030 ms 라 예산에 영향이 없다.
+        lane_cv.apply_bev_extent(
+            float(parameter("bev_y_half_width_m", abs(lane_cv.BEV_Y_MAX)).value))
         lane_cv.apply_camera_pose(
             float(parameter("bev_pitch_down_deg",
                             float(lane_cv.CAMERA_PITCH_DOWN_DEG)).value),
