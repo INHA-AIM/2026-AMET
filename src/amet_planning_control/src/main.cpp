@@ -82,6 +82,10 @@ public:
     reverse_recovery_steering_angle_rad_ = reverse_recovery_steering_deg * c_PI / 180.0;
     reverse_recovery_max_attempts_ = declare_parameter<int>(
       "reverse_recovery.maximum_attempts", 1);
+    reverse_recovery_restart_speed_mps_ = declare_parameter<float64>(
+      "reverse_recovery.restart_speed_mps", 0.08);
+    reverse_recovery_restart_duration_sec_ = declare_parameter<float64>(
+      "reverse_recovery.restart_duration_sec", 1.0);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
@@ -118,7 +122,12 @@ public:
       !IsFinite(reverse_recovery_distance_m_) || reverse_recovery_distance_m_ <= 0.0 ||
       !IsFinite(reverse_recovery_steering_angle_rad_) ||
       std::abs(reverse_recovery_steering_angle_rad_) > control_parameters_.maximum_steering_angle_rad ||
-      reverse_recovery_max_attempts_ < 1)
+      reverse_recovery_max_attempts_ < 1 ||
+      !IsFinite(reverse_recovery_restart_speed_mps_) ||
+      reverse_recovery_restart_speed_mps_ <= 0.0 ||
+      reverse_recovery_restart_speed_mps_ > control_parameters_.maximum_speed_mps ||
+      !IsFinite(reverse_recovery_restart_duration_sec_) ||
+      reverse_recovery_restart_duration_sec_ < 0.0)
     {
       throw std::invalid_argument("invalid preview or reverse recovery parameter");
     }
@@ -354,6 +363,7 @@ private:
         return;
       }
       reverse_recovery_active_ = false;
+      last_reverse_recovery_completion_time_ = now;
       return PublishStop("reverse recovery complete; replanning");
     }
 
@@ -427,9 +437,23 @@ private:
     if (!start_released) return PublishStop("waiting for confirmed GREEN start signal");
     // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
     if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
-    const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
+    ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
       previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_);
     if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
+    // 후진 직후에는 경로를 다시 안정적으로 잡을 때까지 전진 속도를 낮게 제한한다.
+    const bool recovery_restart_active =
+      last_reverse_recovery_completion_time_.nanoseconds() > 0 &&
+      (now - last_reverse_recovery_completion_time_).seconds() <=
+      reverse_recovery_restart_duration_sec_;
+    if (recovery_restart_active) {
+      command.linear_velocity_mps = std::min(
+        command.linear_velocity_mps, reverse_recovery_restart_speed_mps_);
+      command.angular_velocity_rps = ClampValue(
+        BicycleYawRate(command.linear_velocity_mps, command.steering_angle_rad,
+        control_parameters_.wheelbase_m),
+        -control_parameters_.maximum_yaw_rate_rps,
+        control_parameters_.maximum_yaw_rate_rps);
+    }
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
@@ -454,12 +478,15 @@ private:
   float64 reverse_recovery_distance_m_{0.08};
   float64 reverse_recovery_steering_angle_rad_{-5.0 * c_PI / 180.0};
   int reverse_recovery_max_attempts_{1};
+  float64 reverse_recovery_restart_speed_mps_{0.08};
+  float64 reverse_recovery_restart_duration_sec_{1.0};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
   rclcpp::Time last_lane_time_{0, 0, RCL_STEADY_TIME}, last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_avoidance_direction_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_corner_preview_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time reverse_recovery_start_time_{0, 0, RCL_STEADY_TIME};
+  rclcpp::Time last_reverse_recovery_completion_time_{0, 0, RCL_STEADY_TIME};
   int held_avoidance_direction_{0};
   int all_collision_frame_count_{0};
   int no_reference_frame_count_{0};

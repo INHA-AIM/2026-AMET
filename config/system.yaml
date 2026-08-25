@@ -116,6 +116,9 @@ amet_planning_control:
       distance_m: 0.08
       steering_angle_deg: -5.0
       maximum_attempts: 1
+      # 후진 종료 뒤 지정 시간 동안 적용할 전진 속도 상한
+      restart_speed_mps: 0.08
+      restart_duration_sec: 1.0
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18
