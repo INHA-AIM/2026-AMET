@@ -58,23 +58,11 @@ TEST(Planning, LongPreviewCostSpreadsToTwoNeighborCandidatesPerSide)
   ASSERT_TRUE(result.valid());
   EXPECT_NEAR(std::abs(result.selected_lateral_offset_m), 0.12, 1.0e-12);
 }
-TEST(Planning, PreferredAvoidanceSidePreventsLeftRightSwitching)
+TEST(Planning, CandidateSwitchRequiresCostImprovementBeyondMargin)
 {
-  PlanningParameters parameters;
-  parameters.candidate_path_count = 5U;
-  const auto result = PlanLocalPathWithPreviewCosts(
-    StraightReference(), {}, parameters, {}, 1, 200.0);
-
-  ASSERT_TRUE(result.valid());
-  EXPECT_GT(result.selected_lateral_offset_m, 0.0);
-}
-TEST(Planning, DetectsOnlyObstacleInsideSymmetricCenterBand)
-{
-  const auto path = StraightReference().path;
-  EXPECT_TRUE(HasCenteredObstacle(path, {{0U, 0.5, 0.13, 0.12}}, 1.2, 0.13));
-  EXPECT_TRUE(HasCenteredObstacle(path, {{0U, 0.5, -0.13, 0.12}}, 1.2, 0.13));
-  EXPECT_FALSE(HasCenteredObstacle(path, {{0U, 0.5, 0.14, 0.12}}, 1.2, 0.13));
-  EXPECT_FALSE(HasCenteredObstacle(path, {{0U, -0.2, 0.0, 0.12}}, 1.2, 0.13));
+  EXPECT_FALSE(IsCandidateSwitchWorthwhile(10.0, 8.5, 2.0));
+  EXPECT_FALSE(IsCandidateSwitchWorthwhile(10.0, 8.0, 2.0));
+  EXPECT_TRUE(IsCandidateSwitchWorthwhile(10.0, 7.9, 2.0));
 }
 TEST(Planning, RunsLocalPlannerOnlyWhenLidarReportsObstacle)
 {

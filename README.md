@@ -198,7 +198,7 @@ python3 -m amet_perception.opencv.bev
 같은 중심선에서 로컬 후보 경로를 샘플링합니다. 시뮬레이터 map pose나
 `route.json` 전역 경로는 제어 입력으로 사용하지 않습니다.
 
-GT에서 구현한 모드별 속도·LD, 장거리 장애물 미리보기, 회피 방향 유지,
+GT에서 구현한 모드별 속도·LD, 장거리 장애물 미리보기, 후보 경로 전환 안정화,
 실제 LD waypoint 및 디버그 마커 발행은 동일하게 유지됩니다. 기준 중심선은
 `/amet/planning/debug_markers`의 `01_reference_perception` 마커로 확인할 수
 있습니다.

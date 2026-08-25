@@ -119,13 +119,13 @@ amet_planning_control:
       corner_candidate_horizon_m: 1.80
       corner_candidate_min_angle_deg: 60.0
       corner_preview_hold_sec: 0.90
-      center_obstacle_lateral_threshold_m: 0.13
-      center_obstacle_confirmation_frames: 2
-      avoidance_side_hold_sec: 1.50
-      avoidance_side_switch_penalty: 200.0
       preview_cost_spread_candidates: 7
       preview_cost_spread_decay: 0.9
       hold_sec: 0.50
+      # 새 후보의 비용이 현재 후보보다 이 값 이상 낮아야 전환 검사를 시작한다.
+      path_switch_cost_margin: 2.0
+      # 같은 새 후보가 연속으로 우세해야 실제 선택 경로를 변경한다.
+      path_switch_confirmation_frames: 3
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18

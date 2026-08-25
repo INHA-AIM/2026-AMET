@@ -63,49 +63,6 @@ bool ShouldRunLocalPlanner(
   return CountCollidingPathPoints(preview_path, obstacles) > 0U;
 }
 
-bool HasCenteredObstacle(
-  const std::vector<Point2D> & reference_path,
-  const std::vector<Obstacle2D> & obstacles,
-  float64 horizon_m,
-  float64 lateral_threshold_m)
-{
-  if (reference_path.size() < 2U || !IsFinite(horizon_m) || horizon_m <= 0.0 ||
-    !IsFinite(lateral_threshold_m) || lateral_threshold_m < 0.0)
-  {
-    return false;
-  }
-
-  float64 traversed = 0.0;
-  for (std::size_t index = 0U; index + 1U < reference_path.size(); ++index) {
-    const Point2D & start = reference_path[index];
-    const Point2D & end = reference_path[index + 1U];
-    const float64 segment_x = end.x - start.x;
-    const float64 segment_y = end.y - start.y;
-    const float64 segment_length_squared = segment_x * segment_x + segment_y * segment_y;
-    if (segment_length_squared <= c_MIN_SEGMENT_LENGTH_SQUARED) continue;
-    const float64 segment_length = std::sqrt(segment_length_squared);
-
-    for (const auto & obstacle : obstacles) {
-      if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y) || obstacle.x <= 0.0) continue;
-      const float64 projection = std::clamp(
-        ((obstacle.x - start.x) * segment_x + (obstacle.y - start.y) * segment_y) /
-        segment_length_squared, 0.0, 1.0);
-      const float64 station = traversed + projection * segment_length;
-      if (station > horizon_m) continue;
-      const float64 projected_x = start.x + projection * segment_x;
-      const float64 projected_y = start.y + projection * segment_y;
-      const float64 signed_lateral_distance =
-        (segment_x * (obstacle.y - projected_y) -
-        segment_y * (obstacle.x - projected_x)) / segment_length;
-      if (std::abs(signed_lateral_distance) <= lateral_threshold_m) return true;
-    }
-
-    traversed += segment_length;
-    if (traversed >= horizon_m) break;
-  }
-  return false;
-}
-
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
 // ==================== 주행가능영역 비용 ====================
 bool IsDrivableGridValid(const DrivableGrid & grid)
@@ -321,13 +278,20 @@ float64 CalculatePathCost(
          obstacle_collision_cost;
 }
 
+bool IsCandidateSwitchWorthwhile(
+  float64 current_cost,
+  float64 proposed_cost,
+  float64 cost_margin)
+{
+  return IsFinite(current_cost) && IsFinite(proposed_cost) && IsFinite(cost_margin) &&
+    cost_margin >= 0.0 && current_cost - proposed_cost > cost_margin;
+}
+
 // 횡방향 후보마다 비용을 계산하고 충돌 후보도 폐기하지 않은 채 최소비용 경로를 선택한다.
 PlanningResult PlanLocalPathWithPreviewCosts(
   const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters,
-  const std::vector<float64> & preview_collision_costs,
-  int preferred_side,
-  float64 side_switch_penalty)
+  const std::vector<float64> & preview_collision_costs)
 {
   PlanningResult result;
   result.candidate_count = parameters.candidate_path_count;
@@ -380,9 +344,6 @@ PlanningResult PlanLocalPathWithPreviewCosts(
       spread_preview_cost = std::max(spread_preview_cost, propagated_cost);
     }
     candidate_debug.cost += spread_preview_cost;
-    if ((preferred_side > 0 && offset <= 0.0) || (preferred_side < 0 && offset >= 0.0)) {
-      candidate_debug.cost += side_switch_penalty;
-    }
     result.candidates.push_back(candidate_debug);
     if (!candidate_debug.collision) ++result.collision_free_count;
     const float64 cost = candidate_debug.cost;
@@ -399,23 +360,6 @@ PlanningResult PlanLocalPathWithPreviewCosts(
     result.status = PlanningStatus::kNoSafePath;
   }
   return result;
-}
-
-int SelectLowerCostAvoidanceSide(const PlanningResult & long_preview_plan)
-{
-  float64 left_cost = std::numeric_limits<float64>::infinity();
-  float64 right_cost = std::numeric_limits<float64>::infinity();
-  for (const auto & candidate : long_preview_plan.candidates) {
-    if (candidate.lateral_offset_m > 0.0) {
-      left_cost = std::min(left_cost, candidate.cost);
-    } else if (candidate.lateral_offset_m < 0.0) {
-      right_cost = std::min(right_cost, candidate.cost);
-    }
-  }
-  if (!IsFinite(left_cost) && !IsFinite(right_cost)) return 0;
-  if (!IsFinite(left_cost)) return -1;
-  if (!IsFinite(right_cost)) return 1;
-  return left_cost < right_cost ? 1 : -1;
 }
 
 PlanningResult PlanLocalPath(

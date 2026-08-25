@@ -32,7 +32,7 @@ and the LiDAR at x=-0.027 m from `base_link`. Advanced Stanley uses the configur
    the perception centreline every `local_planner.path_sample_spacing_m`.
 5. Generate an odd number of lateral candidates along the sampled reference normals.
 6. Apply the GT smooth-step lateral transition, drivable-area cost, collision cost,
-   long-preview cost spreading, and held avoidance-side preference.
+   long-preview cost spreading, and confirmed cost-margin path switching.
 7. Track the selected in-memory path with the GT mode-specific Advanced Stanley
    parameters and publish `/cmd_vel`.
 
