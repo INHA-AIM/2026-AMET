@@ -143,7 +143,7 @@ CY = IMAGE_HEIGHT / 2.0
 # 를 **함께** 재봐야 한다. 셋 다 같은 오차를 서로 다른 자리에서 흡수하고 있다.
 #
 # 담당: 장원태(BEV). 2026-08-24 안승현 확인 후 15 -> 17.
-CAMERA_PITCH_DOWN_DEG = 21
+CAMERA_PITCH_DOWN_DEG = 22
 
 # 내부 계산용 radian
 CAMERA_PITCH_DOWN_RAD = math.radians(
@@ -162,7 +162,7 @@ CAMERA_Z = 0.138362
 # ============================================================
 
 YELLOW_LOW = np.array(
-    [0, 53, 158],
+    [0, 69, 158],
     dtype=np.uint8
 )
 
@@ -175,23 +175,23 @@ YELLOW_HIGH = np.array(
 # 이 범위는 line1 검출에는 사용하지 않고, line1과 연결되는 line2 후보를
 # 찾을 때만 제한적으로 사용한다.
 DISTANT_YELLOW_LOW = np.array(
-    [0, 45, 55],
+    [0, 55, 100],
     dtype=np.uint8
 )
 
 DISTANT_YELLOW_HIGH = np.array(
-    [52, 255, 255],
+    [18, 255, 255],
     dtype=np.uint8
 )
 
 # 흰색 도로 경계. H는 전체 범위를 허용하고 채도가 낮으며
 # 밝은 픽셀만 사용한다.
 WHITE_LOW = np.array(
-    [0, 0, 180],
+    [0, 0, 202],
     dtype=np.uint8
 )
 WHITE_HIGH = np.array(
-    [179, 60, 255],
+    [179, 48, 255],
     dtype=np.uint8
 )
 WHITE_ROI_Y_START = 134
@@ -299,14 +299,15 @@ WEB_GUI_HOST = "0.0.0.0"
 WEB_GUI_PORT = 5000
 WEB_GUI_JPEG_QUALITY = 80
 
-# 도로 튜너에서 확인한 RGB 범위. OpenCV 영상은 BGR 순서이므로
-# make_connected_drivable_mask()에서 BGR 순서로 바꿔 사용한다.
-ROAD_R_LOW = 0
-ROAD_R_HIGH = 120
-ROAD_G_LOW = 29
-ROAD_G_HIGH = 85
-ROAD_B_LOW = 0
-ROAD_B_HIGH = 121
+# 실제 주행 영상에서 확인한 어두운 아스팔트 HSV 범위.
+ROAD_HSV_LOW = np.array(
+    [60, 0, 0],
+    dtype=np.uint8
+)
+ROAD_HSV_HIGH = np.array(
+    [179, 104, 193],
+    dtype=np.uint8
+)
 
 # 화면 하단의 넓은 사각형을 차량 앞 도로 seed로 사용한다.
 # 중앙 한 픽셀만 사용하면 노란 점선이나 그림자 때문에 seed가
@@ -353,14 +354,6 @@ ROAD_BEV_SEED_KERNEL = np.ones(
     dtype=np.uint8
 )
 
-ROAD_BGR_LOW = np.array(
-    [ROAD_B_LOW, ROAD_G_LOW, ROAD_R_LOW],
-    dtype=np.uint8
-)
-ROAD_BGR_HIGH = np.array(
-    [ROAD_B_HIGH, ROAD_G_HIGH, ROAD_R_HIGH],
-    dtype=np.uint8
-)
 ROAD_CONNECT_KERNEL = cv2.getStructuringElement(
     cv2.MORPH_ELLIPSE,
     (ROAD_CONNECT_KERNEL_SIZE, ROAD_CONNECT_KERNEL_SIZE)
@@ -408,6 +401,9 @@ PRIMARY_START_X_WINDOW_M = 0.12
 PRIMARY_MAX_POINT_GAP_M = 0.35
 PRIMARY_MIN_POINT_ADVANCE_M = 0.02
 PRIMARY_MIN_SPAN_M = 0.12
+# line1의 가장 가까운 시작점이 영상 상단에만 있으면 도로 밖 노란
+# 글자나 시설물일 가능성이 높으므로 원본 영상 y=0~180은 거부한다.
+PRIMARY_START_REJECT_MAX_IMAGE_Y_PX = 180.0
 # ㄱ자 도로의 코너 접근 중에는 화면의 정상 점선도 차량 전방 기준
 # 약 70도까지 기울 수 있다. 완전한 횡방향(90도)만 막는다.
 PRIMARY_MAX_HEADING_DEG = 85.0
@@ -899,13 +895,19 @@ def components_touching_mask(component_mask, contact_mask):
     )
 
 
-def make_connected_drivable_mask(frame, yellow_mask=None):
+def make_connected_drivable_mask(
+    frame,
+    yellow_mask=None,
+    hsv_roi=None
+):
     """Return road connected to the vehicle, plus yellow on that road."""
 
-    road_candidate = cv2.inRange(
-        frame,
-        ROAD_BGR_LOW,
-        ROAD_BGR_HIGH
+    if hsv_roi is None:
+        hsv_roi = make_hsv_roi(frame)
+    road_candidate = make_roi_color_mask(
+        hsv_roi,
+        ROAD_HSV_LOW,
+        ROAD_HSV_HIGH
     )
 
     # 필요한 경우에만 작은 그림자/압축 빈틈을 이어준다.
@@ -976,7 +978,6 @@ def make_connected_drivable_mask(frame, yellow_mask=None):
     # 노란색 전체를 OR하면 잔디 위 차량까지 주행 영역이 된다.
     # 연결된 도로와 접촉한 노란 성분만 성분 전체를 합친다.
     if yellow_mask is None:
-        hsv_roi = make_hsv_roi(frame)
         yellow_mask = make_roi_color_mask(
             hsv_roi,
             YELLOW_LOW,
@@ -1002,13 +1003,15 @@ def make_drivable_bev(
     frame,
     map_x,
     map_y,
-    yellow_mask=None
+    yellow_mask=None,
+    hsv_roi=None
 ):
     """Project the connected original-image road mask onto metric BEV."""
 
     drivable_mask = make_connected_drivable_mask(
         frame,
-        yellow_mask
+        yellow_mask,
+        hsv_roi
     )
     drivable_bev = cv2.remap(
         drivable_mask,
@@ -2853,6 +2856,17 @@ def fit_primary_line(points):
     if len(primary_points) < MIN_LINE_INLIERS:
         return LineModel(), []
 
+    start_pixel = ground_to_pixel(
+        primary_points[0].x,
+        primary_points[0].y
+    )
+    if (
+        start_pixel is None
+        or start_pixel[1]
+        <= PRIMARY_START_REJECT_MAX_IMAGE_Y_PX
+    ):
+        return LineModel(), []
+
     line = refine_line(
         primary_points,
         list(range(len(primary_points)))
@@ -4139,7 +4153,8 @@ def main():
                 frame,
                 bev_map_x,
                 bev_map_y,
-                yellow_mask
+                yellow_mask,
+                hsv_roi
             )
             drivable_center_path = extract_drivable_center_path(
                 drivable_bev
