@@ -20,19 +20,17 @@ from std_msgs.msg import String
 from amet_msgs.msg import LanePoint, RoadCorridor
 
 from amet_perception import cpu_budget
-from amet_perception import path_stability
 from amet_perception import road_boundary
 from amet_perception.opencv import bev as lane_cv
 from amet_perception.road_sem_core import (
     keep_vehicle_connected,
     mask_to_bev,
     restore_crop_mask,
-    extract_road_corridor,
     Pose2D,
     semantic_boundary_points,
     stabilize_road_corridor,
+    propagate_road_corridor,
     validate_drivable_bev,
-    yellow_path_corridor_bev,
 )
 
 
@@ -59,15 +57,15 @@ class RoadSemNode(Node):
         self._corridor_topic = str(
             parameter("corridor_topic", "/amet/perception/road_corridor").value
         )
-        self._yellow_fallback_width_m = float(
-            parameter("yellow_fallback_width_m", 0.55).value
-        )
         self._road_width_m = float(parameter("road_width_m", 0.70).value)
         self._temporal_ema_enabled = bool(
             parameter("corridor_temporal_ema_enabled", True).value
         )
         self._temporal_ema_alpha = float(
             parameter("corridor_temporal_ema_alpha", 0.7).value
+        )
+        self._temporal_hold_max_frames = int(
+            parameter("corridor_temporal_hold_max_frames", 3).value
         )
         self._odom_topic = str(parameter("odom_topic", "/odom").value)
         self._log_period = float(parameter("latency_log_period_sec", 5.0).value)
@@ -80,7 +78,7 @@ class RoadSemNode(Node):
             cx=float(parameter("bev_cx", lane_cv.CX).value),
             cy=float(parameter("bev_cy", lane_cv.CY).value),
             pitch_down_rad=math.radians(float(parameter(
-                "bev_pitch_down_deg", lane_cv.CAMERA_PITCH_DOWN_DEG
+                "bev_pitch_down_deg", float(lane_cv.CAMERA_PITCH_DOWN_DEG)
             ).value)),
             x_m=float(parameter("bev_camera_x_m", lane_cv.CAMERA_X).value),
             y_m=float(parameter("bev_camera_y_m", lane_cv.CAMERA_Y).value),
@@ -150,21 +148,6 @@ class RoadSemNode(Node):
             parameter("publish_boundary_paths", True).value
         )
 
-        # 차선 피팅이 갑자기 튈 때 도로 무게중심의 **움직임**으로 잡아 준다.
-        # 무게중심을 값으로 바꿔 끼우지는 않는다 — 치우쳐 있어서 계단이 생긴다.
-        # 근거와 실측은 path_stability 모듈 머리말에 있다.
-        self._stabilise_paths = bool(parameter("stabilise_paths", True).value)
-        self._stabiliser = path_stability.PathStabiliser(
-            lookahead_m=float(parameter(
-                "stabiliser_lookahead_m", path_stability.CHECK_LOOKAHEAD_M).value),
-            gate_m=float(parameter(
-                "stabiliser_gate_m", path_stability.JUMP_GATE_M).value),
-            max_shift_m=float(parameter(
-                "stabiliser_max_shift_m", path_stability.MAX_SHIFT_M).value),
-            max_consecutive_rejects=int(parameter(
-                "stabiliser_max_rejects", path_stability.MAX_CONSECUTIVE_REJECTS).value),
-        )
-
         # Reuse the established map instead of maintaining a second calibration.
         self._map_x, self._map_y = lane_cv.build_metric_bev_map(self._camera_model)
         self._white_map_y = (
@@ -206,6 +189,7 @@ class RoadSemNode(Node):
         self._previous_corridor = None
         self._previous_corridor_pose: Pose2D | None = None
         self._previous_corridor_sequence: int | None = None
+        self._corridor_hold_frames = 0
         self.get_logger().info(
             f"road Sem ready: {self._camera_topic} -> "
             f"{self._output_topic if self._publisher is not None else 'visualization-only'}; "
@@ -215,24 +199,6 @@ class RoadSemNode(Node):
             f"cx={self._camera_model.cx:.3f}, cy={self._camera_model.cy:.3f}, "
             f"pitch={math.degrees(self._camera_model.pitch_down_rad):.3f}deg)"
         )
-
-    def _stabilise(self, white_result, boundary_detail, road_mask):
-        """튄 곡선을 직전 곡선 + 무게중심 이동량으로 바꿔 끼운다."""
-        coefficients = boundary_detail.get("coefficients")
-        x_range = boundary_detail.get("x_range")
-        # 무게중심은 **움직임의 기준**으로만 쓴다. road_boundary 가 폴백으로
-        # 이미 뽑았을 수도 있지만 그때도 여기서 다시 뽑는 편이 단순하다 —
-        # 마스크 한 번 훑는 비용(0.1 ms 미만)이고 경로가 하나로 유지된다.
-        reference = road_boundary.extract_centroid_samples(road_mask)
-        corrected, corrected_range, status = self._stabiliser.update(
-            coefficients, tuple(x_range) if x_range else None, reference)
-        boundary_detail["stabiliser"] = status
-        if status != "corrected" or corrected is None:
-            return white_result, boundary_detail
-        # 다섯 경로는 전부 이 곡선 하나에서 나오므로 함께 고쳐진다.
-        boundary_detail["coefficients"] = [float(c) for c in corrected]
-        return (road_boundary.build_paths_from_curve(corrected, corrected_range),
-                boundary_detail)
 
     def _set_ncnn_threads(self, count: int) -> None:
         try:
@@ -310,6 +276,7 @@ class RoadSemNode(Node):
             )[0]
             class_map = self._semantic_array(result)
             road_mask = keep_vehicle_connected(restore_crop_mask(class_map, self._crop_top))
+            semantic_road_mask = road_mask
             drivable_bev = mask_to_bev(road_mask, self._map_x, self._map_y)
             valid, reason, detail = validate_drivable_bev(
                 drivable_bev, self._min_width, self._max_width
@@ -317,6 +284,7 @@ class RoadSemNode(Node):
         except Exception as exc:
             valid, reason, detail = False, "inference_error", {"error": str(exc)}
             road_mask = np.zeros((360, 480), np.uint8)
+            semantic_road_mask = road_mask
             drivable_bev = np.zeros_like(self._map_x, np.uint8)
         inference_done = time.perf_counter()
 
@@ -334,44 +302,63 @@ class RoadSemNode(Node):
                 # silently replacing it with the CV fallback.
                 source = "semantic_invalid"
 
-        yellow_path = [(float(point.x), float(point.y)) for point in lane_result.path]
-        corridor = extract_road_corridor(
-            drivable_bev,
-            yellow_path,
-            lane_confidence=float(lane_result.confidence),
-            cv_fallback=(source == "cv_fallback"),
-            lane_width_m=self._road_width_m,
+        # The legacy yellow result is a piecewise *line fit*.  A single nearby
+        # dash can rotate that fit almost 90 degrees, which saturated steering
+        # in the 20260826 full-track run.  Feed one point per connected dash to
+        # the shared curve instead; yellow is accepted only when it agrees with
+        # semantic road geometry (or forms a sufficiently long degraded path).
+        yellow_components = lane_cv.extract_centroids_from_original(
+            yellow, camera_model=self._camera_model
         )
-        # If the learned surface is unusable but the yellow path remains valid,
-        # retain a low-confidence, speed-limited recovery corridor instead of
-        # losing the road altogether.
-        if not corridor.valid and lane_result.valid and len(yellow_path) >= 2:
-            yellow_bev = yellow_path_corridor_bev(
-                yellow_path, lane_width_m=self._yellow_fallback_width_m
-            )
-            fallback_corridor = extract_road_corridor(
-                yellow_bev,
-                yellow_path,
-                lane_confidence=float(lane_result.confidence),
-                cv_fallback=True,
+        # Grid validation and centre-curve validation answer different
+        # questions.  A road can exceed the narrow ±0.5m planning grid during
+        # a square turn and still have excellent image-space outer edges.
+        # Therefore try the learned surface first; only replace the *grid* with
+        # CV at this point.  CV becomes the curve source only if semantic edges
+        # themselves cannot form a plausible constrained curve.
+        corridor, boundary_detail = road_boundary.build_three_line_corridor(
+            semantic_road_mask,
+            yellow_components,
+            lane_width_m=self._road_width_m,
+            cv_fallback=False,
+        )
+        boundary_detail["mask_source"] = "semantic"
+        if not corridor.valid and source == "cv_fallback":
+            fallback_corridor, fallback_detail = road_boundary.build_three_line_corridor(
+                road_mask,
+                yellow_components,
                 lane_width_m=self._road_width_m,
+                cv_fallback=True,
             )
             if fallback_corridor.valid:
-                corridor = fallback_corridor
-                source = "yellow_band_fallback"
+                corridor, boundary_detail = fallback_corridor, fallback_detail
+                boundary_detail["mask_source"] = "cv_fallback"
 
         if self._temporal_ema_enabled:
             consecutive = (
                 self._previous_corridor_sequence is not None and
                 int(lane_result.frame_sequence) == self._previous_corridor_sequence + 1
             )
-            corridor = stabilize_road_corridor(
-                corridor,
-                self._previous_corridor if consecutive else None,
-                self._odom_pose,
-                self._previous_corridor_pose if consecutive else None,
-                alpha=self._temporal_ema_alpha,
-            )
+            if corridor.valid:
+                corridor = stabilize_road_corridor(
+                    corridor,
+                    self._previous_corridor if consecutive else None,
+                    self._odom_pose,
+                    self._previous_corridor_pose if consecutive else None,
+                    alpha=self._temporal_ema_alpha,
+                )
+                self._corridor_hold_frames = 0
+            elif consecutive and self._corridor_hold_frames < self._temporal_hold_max_frames:
+                propagated = propagate_road_corridor(
+                    self._previous_corridor,
+                    self._odom_pose,
+                    self._previous_corridor_pose,
+                )
+                if propagated is not None:
+                    corridor = propagated
+                    self._corridor_hold_frames += 1
+                    boundary_detail["temporal"] = "odom_hold"
+                    boundary_detail["hold_frames"] = self._corridor_hold_frames
             if corridor.valid:
                 self._previous_corridor = corridor
                 self._previous_corridor_pose = self._odom_pose
@@ -380,6 +367,7 @@ class RoadSemNode(Node):
                 self._previous_corridor = None
                 self._previous_corridor_pose = None
                 self._previous_corridor_sequence = None
+                self._corridor_hold_frames = 0
 
         if self._corridor_publisher is not None:
             self._corridor_publisher.publish(
@@ -388,21 +376,16 @@ class RoadSemNode(Node):
 
         if self._publisher is not None:
             drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
-            boundary_detail = {}
             if self._publish_boundary_paths:
-                # race 브랜치에서 실차 bag으로 검증한 경로를 우선한다.
-                # BEV 창으로 잘리기 전의 이미지 road mask와 노란 중앙선을
-                # 같이 사용해 0.7 m 도로폭의 평행 5개 경로를 생성한다.
-                centre_points = lane_result.path if lane_result.valid else None
-                boundary_result, boundary_detail = (
-                    road_boundary.build_lane_result_from_corridor(
-                        road_mask, centre_points=centre_points
+                # Exactly three paths share one constrained parametric curve:
+                # primary path=center, plus the two normal-offset road edges.
+                # white_center/line1/line2 are explicitly invalid so planning
+                # cannot select one of the old independently jumping fits.
+                planning_lane_result, boundary_result = (
+                    road_boundary.corridor_to_three_lines(
+                        corridor, lane_result.frame_sequence
                     )
                 )
-                if self._stabilise_paths:
-                    boundary_result, boundary_detail = self._stabilise(
-                        boundary_result, boundary_detail, road_mask
-                    )
             elif self._boundary_source == "white":
                 _white_bev, boundary_result = lane_cv.process_white_lanes(
                     hsv_roi,
@@ -412,8 +395,10 @@ class RoadSemNode(Node):
                 )
             else:
                 boundary_result = self._make_semantic_lane_result(drivable_bev)
+            if not self._publish_boundary_paths:
+                planning_lane_result = lane_result
             planning_message = lane_cv.make_planning_lane_message(
-                lane_result,
+                planning_lane_result,
                 drivable_data,
                 boundary_result,
             )
@@ -434,8 +419,12 @@ class RoadSemNode(Node):
             "frame_sequence": int(lane_result.frame_sequence),
             "source": source,
             "semantic_gate": reason,
-            "lane_valid": bool(lane_result.valid),
-            "lane_confidence": round(float(lane_result.confidence), 3),
+            # These legacy keys describe the path actually published to
+            # planning.  Keep raw HSV status separately for A/B diagnosis.
+            "lane_valid": bool(corridor.valid),
+            "lane_confidence": round(float(corridor.confidence), 3),
+            "raw_yellow_valid": bool(lane_result.valid),
+            "raw_yellow_confidence": round(float(lane_result.confidence), 3),
             "boundary_source": self._boundary_source,
             "corridor_valid": bool(corridor.valid),
             "corridor_point_count": len(corridor.points),

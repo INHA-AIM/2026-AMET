@@ -42,6 +42,14 @@ from typing import List
 import numpy as np
 
 from amet_perception.opencv import bev
+from amet_perception.road_sem_core import (
+    CORRIDOR_SAMPLE_DISTANCES_M,
+    SOURCE_CV_FALLBACK,
+    SOURCE_ROAD,
+    SOURCE_YELLOW,
+    CorridorPoint,
+    RoadCorridorResult,
+)
 
 
 @dataclass(frozen=True)
@@ -383,3 +391,430 @@ def build_paths_from_curve(coefficients, x_range):
     paths = {name: _path_from_curve(coefficients, x_range, offset)
              for name, offset in LANE_OFFSETS_M.items()}
     return bev.WhiteLaneResult(**paths)
+
+
+# ── 실차용 3선: source-balanced constrained parametric curve ───────────────
+
+THREE_LINE_HALF_WIDTH_M = 0.35
+THREE_LINE_MAX_X_M = 1.30
+THREE_LINE_MAX_Y_M = 1.20
+THREE_LINE_MIN_SOURCE_SPAN_M = 0.22
+THREE_LINE_YELLOW_AGREEMENT_M = 0.12
+THREE_LINE_HUBER_M = 0.06
+
+
+def _xy(points):
+    """Convert MetricPoint-like input to a finite Nx2 array."""
+
+    values = np.asarray(
+        [(float(point.x), float(point.y)) for point in (points or ())],
+        dtype=np.float64,
+    )
+    if values.size == 0:
+        return np.empty((0, 2), dtype=np.float64)
+    return values[np.all(np.isfinite(values), axis=1)]
+
+
+def _clean_ordered_polyline(points, *, nearest_neighbour=False):
+    """Keep one near-to-far continuous branch and suppress pixel-edge jitter."""
+
+    values = _xy(points)
+    values = values[
+        (values[:, 0] >= 0.05) & (values[:, 0] <= 2.10) &
+        (np.abs(values[:, 1]) <= THREE_LINE_MAX_Y_M)
+    ]
+    if len(values) < 2:
+        return values
+
+    if nearest_neighbour:
+        # Yellow dashes are independent components.  X sorting alone joins the
+        # two legs of a square corner; a short nearest-neighbour chain does not.
+        remaining = list(range(len(values)))
+        first = min(remaining, key=lambda index: float(np.linalg.norm(values[index])))
+        order = [first]
+        remaining.remove(first)
+        while remaining:
+            current = values[order[-1]]
+            candidates = sorted(
+                remaining, key=lambda index: float(np.linalg.norm(values[index] - current))
+            )
+            selected = None
+            for index in candidates:
+                step = float(np.linalg.norm(values[index] - current))
+                radial_backtrack = (
+                    float(np.linalg.norm(current)) - float(np.linalg.norm(values[index]))
+                )
+                if step <= 0.45 and radial_backtrack <= 0.08:
+                    selected = index
+                    break
+            if selected is None:
+                break
+            order.append(selected)
+            remaining.remove(selected)
+        values = values[order]
+    elif np.linalg.norm(values[0]) > np.linalg.norm(values[-1]):
+        values = values[::-1]
+
+    # Remove duplicate projected rows and split at a physically impossible jump.
+    kept = [values[0]]
+    for point in values[1:]:
+        step = float(np.linalg.norm(point - kept[-1]))
+        if step < 0.004:
+            continue
+        if step > 0.35:
+            break
+        kept.append(point)
+    values = np.asarray(kept, dtype=np.float64)
+    if len(values) >= 5:
+        filtered = values.copy()
+        for axis in range(2):
+            padded = np.pad(values[:, axis], (2, 2), mode="edge")
+            filtered[:, axis] = np.asarray([
+                np.median(padded[index:index + 5]) for index in range(len(values))
+            ])
+        values = filtered
+    return values
+
+
+def _boundary_to_centre(points, side, half_width_m):
+    """Move an observed outer edge inward along its local normal.
+
+    This is deliberately not ``y +/- 0.35``.  At a diagonal or square corner
+    the half-width correction must rotate with the local road heading.
+    """
+
+    boundary = _clean_ordered_polyline(points)
+    if len(boundary) < 3:
+        return np.empty((0, 2), dtype=np.float64)
+    centred = np.empty_like(boundary)
+    for index, point in enumerate(boundary):
+        before = boundary[max(0, index - 3)]
+        after = boundary[min(len(boundary) - 1, index + 3)]
+        tangent = after - before
+        norm = float(np.linalg.norm(tangent))
+        if norm <= 1.0e-8:
+            return np.empty((0, 2), dtype=np.float64)
+        tangent /= norm
+        normal_left = np.asarray((-tangent[1], tangent[0]))
+        centred[index] = (
+            point - half_width_m * normal_left
+            if side == "left"
+            else point + half_width_m * normal_left
+        )
+    return centred
+
+
+def _source_samples(points, count=12):
+    """Resample one source so dense semantic pixels cannot outvote yellow."""
+
+    values = np.asarray(points, dtype=np.float64)
+    if len(values) < 2:
+        return np.empty((0, 2)), np.empty((0,))
+    segment = np.linalg.norm(np.diff(values, axis=0), axis=1)
+    keep = np.r_[True, segment > 1.0e-5]
+    values = values[keep]
+    if len(values) < 2:
+        return np.empty((0, 2)), np.empty((0,))
+    progress = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(values, axis=0), axis=1))]
+    # The curve starts at the vehicle.  Account for the unobserved distance to
+    # the first road sample instead of pretending every source starts at s=0.
+    progress += float(np.linalg.norm(values[0]))
+    if progress[-1] - progress[0] < THREE_LINE_MIN_SOURCE_SPAN_M:
+        return np.empty((0, 2)), np.empty((0,))
+    targets = np.linspace(progress[0], progress[-1], min(count, max(4, len(values))))
+    sampled = np.column_stack((
+        np.interp(targets, progress, values[:, 0]),
+        np.interp(targets, progress, values[:, 1]),
+    ))
+    return sampled, targets
+
+
+def _fit_constrained_bezier(sources, *, horizon_m=None):
+    """IRLS fit of a parametric cubic with fixed vehicle pose at its start.
+
+    P0=(0,0) and P1=(0.20,0) remove the two unstable degrees of freedom that
+    made the old unconstrained ``y = cubic(x)`` flip at near-vertical corners.
+    Each source has total weight one, so hundreds of boundary pixels do not
+    swamp two or three trustworthy yellow dash centroids.
+    """
+
+    prepared = []
+    for name, points in sources:
+        sampled, progress = _source_samples(points)
+        if len(sampled):
+            prepared.append((name, sampled, progress))
+    if not prepared:
+        return None, {"reason": "no_continuous_source"}
+    if horizon_m is None:
+        horizon_m = min(
+            THREE_LINE_MAX_X_M,
+            max(float(progress[-1]) for _name, _sampled, progress in prepared),
+        )
+    if horizon_m < 0.55:
+        return None, {"reason": "span_too_short", "horizon_m": round(horizon_m, 3)}
+
+    observations = []
+    parameters = []
+    base_weights = []
+    source_names = []
+    for name, sampled, progress in prepared:
+        usable = progress <= horizon_m + 0.08
+        sampled, progress = sampled[usable], progress[usable]
+        if len(sampled) < 2:
+            continue
+        observations.append(sampled)
+        parameters.append(np.clip(progress / horizon_m, 0.0, 1.0))
+        base_weights.append(np.full(len(sampled), 1.0 / len(sampled)))
+        source_names.append(name)
+    if not observations:
+        return None, {"reason": "no_samples_in_horizon"}
+
+    measured = np.vstack(observations)
+    t = np.concatenate(parameters)
+    weights = np.concatenate(base_weights)
+    p0 = np.asarray((0.0, 0.0))
+    p1 = np.asarray((0.20, 0.0))
+    a = np.column_stack((3.0 * (1.0 - t) * t * t, t ** 3))
+    fixed = ((1.0 - t) ** 3)[:, None] * p0 + (
+        3.0 * (1.0 - t) ** 2 * t
+    )[:, None] * p1
+    target = measured - fixed
+    controls = np.asarray(((0.55, 0.0), (horizon_m, 0.0)), dtype=np.float64)
+    for _iteration in range(5):
+        root_weight = np.sqrt(np.maximum(weights, 1.0e-9))
+        aw = a * root_weight[:, None]
+        bw = target * root_weight[:, None]
+        # Small straight-ahead prior makes two-dash frames deterministic without
+        # preventing a well-observed corner from rotating P2/P3.
+        regularisation = 0.01
+        lhs = aw.T @ aw + regularisation * np.eye(2)
+        rhs = aw.T @ bw + regularisation * controls
+        controls = np.linalg.solve(lhs, rhs)
+        predicted = fixed + a @ controls
+        residual = np.linalg.norm(measured - predicted, axis=1)
+        huber = np.minimum(1.0, THREE_LINE_HUBER_M / np.maximum(residual, 1.0e-9))
+        weights = np.concatenate(base_weights) * huber
+
+    control = np.vstack((p0, p1, controls))
+    dense_t = np.linspace(0.0, 1.0, 101)
+    omt = 1.0 - dense_t
+    curve = (
+        omt[:, None] ** 3 * control[0]
+        + 3.0 * omt[:, None] ** 2 * dense_t[:, None] * control[1]
+        + 3.0 * omt[:, None] * dense_t[:, None] ** 2 * control[2]
+        + dense_t[:, None] ** 3 * control[3]
+    )
+    radial = np.linalg.norm(curve, axis=1)
+    tangent = np.diff(curve, axis=0)
+    headings = np.unwrap(np.arctan2(tangent[:, 1], tangent[:, 0]))
+    if (
+        not np.all(np.isfinite(curve))
+        or radial[-1] < 0.45
+        # Radial distance is *not* required to be monotonic: after the apex of
+        # a square corner the real centreline can get closer to the vehicle.
+        # Reject only a loop/near reversal, while retaining a legitimate 90°.
+        or float(np.ptp(headings)) > math.radians(145.0)
+        or np.max(np.abs(curve[:, 1])) > THREE_LINE_MAX_Y_M
+    ):
+        return None, {"reason": "implausible_curve", "sources": source_names}
+    rms = float(np.sqrt(np.mean(np.sum((measured - predicted) ** 2, axis=1))))
+    return curve, {
+        "sources": source_names,
+        "samples": int(len(measured)),
+        "horizon_m": round(float(horizon_m), 3),
+        "rms_m": round(rms, 4),
+        "control_points": control.tolist(),
+    }
+
+
+def _distance_to_curve(points, curve):
+    values = np.asarray(points, dtype=np.float64)
+    if len(values) == 0 or curve is None:
+        return np.empty((0,), dtype=np.float64)
+    delta = values[:, None, :] - curve[None, :, :]
+    return np.sqrt(np.min(np.sum(delta * delta, axis=2), axis=1))
+
+
+def _corridor_points_from_curve(curve, distances, half_width_m):
+    progress = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(curve, axis=0), axis=1))]
+    output = []
+    for distance in distances:
+        if distance > progress[-1] + 1.0e-6:
+            continue
+        x = float(np.interp(distance, progress, curve[:, 0]))
+        y = float(np.interp(distance, progress, curve[:, 1]))
+        output.append(CorridorPoint(x, y, half_width_m, half_width_m))
+    return output
+
+
+def build_three_line_corridor(
+    road_mask,
+    yellow_components=None,
+    *,
+    lane_width_m=0.70,
+    cv_fallback=False,
+    distances=CORRIDOR_SAMPLE_DISTANCES_M,
+):
+    """Build one shared centre curve from road edges and gated yellow dashes.
+
+    The returned six points are the sole fitted curve.  Left/right paths are
+    derived later from its local normals; line1/line2 are intentionally absent.
+    """
+
+    half_width = 0.5 * float(lane_width_m)
+    if not 0.40 <= lane_width_m <= 1.0:
+        raise ValueError("lane_width_m must be in [0.40, 1.0]")
+    samples = extract_boundary_samples(
+        road_mask, x_min_m=0.15, x_max_m=THREE_LINE_MAX_X_M
+    )
+    sources = []
+    for side in ("left", "right"):
+        centred = _boundary_to_centre(samples[side].points, side, half_width)
+        sampled, _progress = _source_samples(centred)
+        if len(sampled):
+            sources.append((side, centred))
+
+    semantic_curve, semantic_detail = _fit_constrained_bezier(sources)
+    yellow = _clean_ordered_polyline(yellow_components, nearest_neighbour=True)
+    yellow_sampled, _yellow_progress = _source_samples(yellow)
+    yellow_accepted = False
+    yellow_distance = None
+    if len(yellow_sampled):
+        if semantic_curve is not None:
+            distances_to_semantic = _distance_to_curve(yellow_sampled, semantic_curve)
+            yellow_distance = float(np.median(distances_to_semantic))
+            yellow_accepted = yellow_distance <= THREE_LINE_YELLOW_AGREEMENT_M
+        else:
+            heading = math.atan2(
+                yellow_sampled[-1, 1] - yellow_sampled[0, 1],
+                yellow_sampled[-1, 0] - yellow_sampled[0, 0],
+            )
+            # A square corner legitimately approaches 90 degrees.  Require at
+            # least three independent dash components before allowing that
+            # topology without semantic edges; the actual failure case had one
+            # nearby dash and therefore cannot pass this gate.
+            yellow_accepted = (
+                len(yellow) >= 3 and abs(heading) <= math.radians(100.0)
+            )
+        if yellow_accepted:
+            sources.append(("yellow", yellow))
+
+    curve, detail = _fit_constrained_bezier(sources)
+    if curve is None and semantic_curve is not None and yellow_accepted:
+        # Yellow first passed the distance gate but can still make the joint
+        # curve loop when two corner legs are ambiguously ordered.  Semantic
+        # edges were already independently plausible, so degrade to them
+        # instead of dropping the whole frame.
+        curve = semantic_curve
+        detail = dict(semantic_detail)
+        detail["yellow_rejected_after_fit"] = True
+        yellow_accepted = False
+        sources = [item for item in sources if item[0] != "yellow"]
+    if curve is None:
+        detail = dict(detail)
+        detail.update({
+            "left_points": len(samples["left"].points),
+            "right_points": len(samples["right"].points),
+            "yellow_points": len(yellow),
+            "yellow_accepted": yellow_accepted,
+        })
+        return RoadCorridorResult(False, (), 0.0, 0, False, (0.0, 0.0)), detail
+
+    points = _corridor_points_from_curve(curve, distances, half_width)
+    if len(points) < 4 and len(yellow) >= 3:
+        # One visible outer edge can end at the apex of a square corner.  Its
+        # normal-offset centre then has less than 0.7m arc length even though
+        # several independent yellow dashes clearly continue around the turn.
+        # Use the component chain only as a low-confidence degraded path; a
+        # one/two-dash transverse hallucination cannot enter this branch.
+        yellow_curve, yellow_detail = _fit_constrained_bezier([("yellow", yellow)])
+        yellow_points = (
+            _corridor_points_from_curve(yellow_curve, distances, half_width)
+            if yellow_curve is not None else []
+        )
+        if len(yellow_points) >= 4:
+            curve, points = yellow_curve, yellow_points
+            detail = dict(yellow_detail)
+            detail["degraded"] = "yellow_components"
+            detail["semantic_curve_too_short"] = True
+            yellow_accepted = True
+            sources = [("yellow", yellow)]
+    valid = len(points) >= 4
+    road_source_count = sum(name in {"left", "right"} for name, _points in sources)
+    flags = SOURCE_ROAD if road_source_count else 0
+    if yellow_accepted:
+        flags |= SOURCE_YELLOW
+    if cv_fallback:
+        flags |= SOURCE_CV_FALLBACK
+    coverage = len(points) / max(len(distances), 1)
+    source_quality = {0: 0.0, 1: 0.58, 2: 0.82}.get(road_source_count, 0.82)
+    if yellow_accepted:
+        source_quality = min(1.0, source_quality + 0.12)
+    fit_quality = max(0.25, 1.0 - float(detail.get("rms_m", 0.0)) / 0.18)
+    confidence = coverage * source_quality * fit_quality
+    if cv_fallback:
+        confidence *= 0.8
+    xy = np.asarray([(point.x, point.y) for point in points], dtype=np.float64)
+    closeness = np.maximum(1.30 - xy[:, 0], 0.05) ** 2
+    surface_target = tuple(np.average(xy, axis=0, weights=closeness)) if len(xy) else (0.0, 0.0)
+    detail = dict(detail)
+    detail.update({
+        "left_points": len(samples["left"].points),
+        "right_points": len(samples["right"].points),
+        "yellow_points": len(yellow),
+        "yellow_accepted": yellow_accepted,
+        "yellow_median_error_m": None if yellow_distance is None else round(yellow_distance, 3),
+        "semantic_fit": semantic_detail,
+        "three_line_mode": True,
+    })
+    return RoadCorridorResult(
+        valid,
+        tuple(points),
+        float(np.clip(confidence, 0.0, 1.0)),
+        flags,
+        bool(points),
+        (float(surface_target[0]), float(surface_target[1])),
+    ), detail
+
+
+def corridor_to_three_lines(corridor, frame_sequence):
+    """Map one shared corridor to exactly centre + left/right planning paths."""
+
+    empty = bev.empty_white_path_result()
+    if not corridor.valid or len(corridor.points) < 2:
+        lane = bev.LaneResult(
+            False, int(frame_sequence), [], False, None, None,
+            float(corridor.confidence), 0, 0,
+        )
+        return lane, bev.WhiteLaneResult(empty, empty, empty, empty, empty)
+
+    centre_xy = np.asarray([(point.x, point.y) for point in corridor.points], np.float64)
+    left = []
+    right = []
+    for index, (xy_value, point) in enumerate(zip(centre_xy, corridor.points)):
+        before = centre_xy[max(0, index - 1)]
+        after = centre_xy[min(len(centre_xy) - 1, index + 1)]
+        tangent = after - before
+        tangent /= max(float(np.linalg.norm(tangent)), 1.0e-9)
+        normal = np.asarray((-tangent[1], tangent[0]))
+        left_xy = xy_value + point.left_clearance_m * normal
+        right_xy = xy_value - point.right_clearance_m * normal
+        left.append(bev.MetricPoint(float(left_xy[0]), float(left_xy[1])))
+        right.append(bev.MetricPoint(float(right_xy[0]), float(right_xy[1])))
+    centre = [bev.MetricPoint(float(x), float(y)) for x, y in centre_xy]
+    heading = math.atan2(
+        centre_xy[min(2, len(centre_xy) - 1), 1] - centre_xy[0, 1],
+        centre_xy[min(2, len(centre_xy) - 1), 0] - centre_xy[0, 0],
+    )
+    lane = bev.LaneResult(
+        True, int(frame_sequence), centre, False, None, bev.normalize_angle(heading),
+        float(corridor.confidence), len(centre), len(centre),
+    )
+    boundary = bev.WhiteLaneResult(
+        bev.WhitePathResult(True, left, bev.normalize_angle(heading)),
+        bev.WhitePathResult(True, right, bev.normalize_angle(heading)),
+        empty,
+        empty,
+        empty,
+    )
+    return lane, boundary

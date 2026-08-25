@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""road Sem 이 내는 다섯 경로를 **눈으로 확인**할 수 있게 그린다.
+"""road Sem 이 내는 실차용 3개 경로를 **눈으로 확인**할 수 있게 그린다.
 
     python3 tools/perception/dataset/render_road_paths_review.py \
         --bag data/sessions/20260825_171345/bag \
@@ -19,7 +19,7 @@
 
     흰색   외곽 경계 left / right
     노랑   center (전체 차로 중심)
-    청록   line1 (1 차로), 자홍 line2 (2 차로)
+    노랑   공유 중심 경로, 흰색 road 좌·우 외곽선
 """
 
 from __future__ import annotations
@@ -47,8 +47,6 @@ COLOURS = {
     "left": (255, 255, 255),
     "right": (255, 255, 255),
     "center": (0, 230, 255),
-    "line1": (255, 230, 0),
-    "line2": (255, 0, 230),
 }
 
 
@@ -186,7 +184,8 @@ def render(frame, mask, result, detail, road_boundary, bev, review_map):
     active = np.any(tint != 0, axis=2)
     overlay[active] = cv2.addWeighted(frame, 0.55, tint, 0.45, 0)[active]
     cv2.putText(overlay, f"src={','.join(detail.get('sources', []))} "
-                         f"ord={detail.get('order', '-')} rms={detail.get('rms_m', '-')}",
+                         f"yellow={detail.get('yellow_accepted', False)} "
+                         f"rms={detail.get('rms_m', '-')}",
                 (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
 
     scale = height / overlay.shape[0]
@@ -295,7 +294,28 @@ def main(argv=None):
             raw = prediction.semantic_mask.data
             mask = (raw.cpu().numpy() if hasattr(raw, "cpu") else np.asarray(raw)).squeeze()
             mask = (mask > 0).astype(np.uint8) * 255
-            result, detail = road_boundary.build_lane_result_from_corridor(mask)
+            hsv_roi = bev.make_hsv_roi(frame)
+            yellow_mask = bev.make_roi_color_mask(
+                hsv_roi, bev.YELLOW_LOW, bev.YELLOW_HIGH
+            )
+            yellow_components = bev.extract_centroids_from_original(yellow_mask)
+            corridor, detail = road_boundary.build_three_line_corridor(
+                mask, yellow_components
+            )
+            lane, boundaries = road_boundary.corridor_to_three_lines(corridor, index)
+            # render() consumes named WhitePathResult fields.  The planning
+            # centre intentionally lives in the primary `path`, not in the
+            # duplicate white_center field, so adapt it only for this picture.
+            center = bev.WhitePathResult(
+                lane.valid, lane.path, lane.incoming_heading_rad
+            )
+            result = bev.WhiteLaneResult(
+                boundaries.left,
+                boundaries.right,
+                center,
+                bev.empty_white_path_result(),
+                bev.empty_white_path_result(),
+            )
             sheet = render(frame, mask, result, detail, road_boundary, bev, review_map)
             for name in COLOURS:
                 valid_counts[name] += bool(getattr(result, name).valid)
@@ -323,7 +343,7 @@ def main(argv=None):
     if saved:
         print("  선별 검출률: " + "  ".join(
             f"{name} {count / saved:.0%}" for name, count in valid_counts.items()))
-    print("  왼쪽=원본+마스크  오른쪽=BEV (흰 외곽 / 노랑 center / 청록 line1 / 자홍 line2)")
+    print("  왼쪽=원본+마스크  오른쪽=BEV (흰 road 외곽 2개 / 노랑 공유 중심)")
     print("  세로 점선 = 판제 격자 범위 ±0.5 m")
     return 0
 

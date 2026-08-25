@@ -14,6 +14,9 @@ amet_road_sem:
     # Enabled after 15-degree bag raw point-jump p95 exceeded 0.05 m.
     corridor_temporal_ema_enabled: true
     corridor_temporal_ema_alpha: 0.7
+    # 한두 프레임 마스크가 비어도 직전 corridor를 odom으로 현재 좌표계에 옮긴다.
+    # 3프레임을 넘으면 추측을 이어 가지 않고 즉시 invalid/정지 판단으로 넘긴다.
+    corridor_temporal_hold_max_frames: 3
     # A/B default stays on the established HSV boundary pipeline. Select
     # semantic explicitly from road_sem.launch.py during isolated bag tests.
     boundary_source: white

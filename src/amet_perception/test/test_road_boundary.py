@@ -249,6 +249,59 @@ def test_empty_input_is_invalid_not_a_crash():
     assert detail["reason"] == "too_few_points"
 
 
+# ── 실차 3선 계약 ───────────────────────────────────────────
+
+def test_boundary_half_width_offset_follows_the_local_normal():
+    """기울어진 외곽선은 y축이 아니라 그 선의 법선으로 0.35m 옮겨야 한다."""
+    x = np.linspace(0.20, 1.30, 40)
+    centre = np.column_stack((x, 0.28 * x))
+    tangent = np.asarray((1.0, 0.28))
+    tangent /= np.linalg.norm(tangent)
+    normal = np.asarray((-tangent[1], tangent[0]))
+    left = centre + rb.THREE_LINE_HALF_WIDTH_M * normal
+    points = [bev.MetricPoint(float(px), float(py)) for px, py in left]
+
+    recovered = rb._boundary_to_centre(points, "left", rb.THREE_LINE_HALF_WIDTH_M)
+
+    assert len(recovered) == len(centre)
+    assert np.max(np.linalg.norm(recovered - centre, axis=1)) < 0.01
+
+
+def test_three_line_contract_has_no_line1_line2_or_duplicate_white_center():
+    corridor, detail = rb.build_three_line_corridor(_draw_road(), [])
+    lane, paths = rb.corridor_to_three_lines(corridor, frame_sequence=17)
+
+    assert corridor.valid, detail
+    assert lane.valid and len(lane.path) == 6
+    assert paths.left.valid and paths.right.valid
+    assert not paths.center.valid
+    assert not paths.line1.valid and not paths.line2.valid
+
+
+def test_bad_transverse_yellow_is_gated_out_by_semantic_edges():
+    """실차 실패처럼 횡방향으로 튄 노란 fit이 정상 road를 회전시키면 안 된다."""
+    yellow = [
+        bev.MetricPoint(0.45, -0.30),
+        bev.MetricPoint(0.45, 0.00),
+        bev.MetricPoint(0.45, 0.30),
+    ]
+    corridor, detail = rb.build_three_line_corridor(_draw_road(), yellow)
+
+    assert corridor.valid, detail
+    assert not detail["yellow_accepted"], detail
+    assert all(abs(point.y) < 0.03 for point in corridor.points)
+
+
+def test_good_yellow_dashes_join_two_semantic_edges_as_one_curve():
+    yellow = [bev.MetricPoint(x, 0.0) for x in (0.25, 0.50, 0.78, 1.05)]
+    corridor, detail = rb.build_three_line_corridor(_draw_road(), yellow)
+
+    assert corridor.valid, detail
+    assert detail["yellow_accepted"], detail
+    assert set(detail["sources"]) == {"left", "right", "yellow"}
+    assert corridor.source_flags & 2
+
+
 # ── 끊기지 않게 하는 폴백과 차수 ────────────────────────────
 
 def test_centroid_fallback_keeps_a_path_when_boundaries_are_gone():

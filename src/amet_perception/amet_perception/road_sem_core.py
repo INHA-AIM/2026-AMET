@@ -730,16 +730,9 @@ def stabilize_road_corridor(
     if translation > maximum_pose_jump_m or abs(yaw_delta) > maximum_yaw_jump_rad:
         return current
     previous_xy = np.asarray([(point.x, point.y) for point in previous.points], np.float64)
-    previous_rotation = np.array([
-        [np.cos(previous_pose.yaw_rad), -np.sin(previous_pose.yaw_rad)],
-        [np.sin(previous_pose.yaw_rad), np.cos(previous_pose.yaw_rad)],
-    ])
-    current_inverse = np.array([
-        [np.cos(current_pose.yaw_rad), np.sin(current_pose.yaw_rad)],
-        [-np.sin(current_pose.yaw_rad), np.cos(current_pose.yaw_rad)],
-    ])
-    world = previous_xy @ previous_rotation.T + np.array((previous_pose.x, previous_pose.y))
-    predicted_all = (world - np.array((current_pose.x, current_pose.y))) @ current_inverse.T
+    predicted_all = _transform_previous_points(
+        previous_xy, current_pose, previous_pose
+    )
     current_xy = np.asarray([(point.x, point.y) for point in current.points], np.float64)
     common = min(len(current_xy), len(predicted_all))
     predicted = predicted_all[:common]
@@ -784,6 +777,69 @@ def stabilize_road_corridor(
         source_flags=current.source_flags,
         surface_target_valid=current.surface_target_valid,
         surface_target=current.surface_target,
+    )
+
+
+def _transform_previous_points(
+    points: np.ndarray,
+    current_pose: Pose2D,
+    previous_pose: Pose2D,
+) -> np.ndarray:
+    """Transform previous vehicle-frame points into the current vehicle frame."""
+
+    previous_rotation = np.array([
+        [np.cos(previous_pose.yaw_rad), -np.sin(previous_pose.yaw_rad)],
+        [np.sin(previous_pose.yaw_rad), np.cos(previous_pose.yaw_rad)],
+    ])
+    current_inverse = np.array([
+        [np.cos(current_pose.yaw_rad), np.sin(current_pose.yaw_rad)],
+        [-np.sin(current_pose.yaw_rad), np.cos(current_pose.yaw_rad)],
+    ])
+    world = points @ previous_rotation.T + np.array((previous_pose.x, previous_pose.y))
+    return (world - np.array((current_pose.x, current_pose.y))) @ current_inverse.T
+
+
+def propagate_road_corridor(
+    previous: RoadCorridorResult | None,
+    current_pose: Pose2D | None,
+    previous_pose: Pose2D | None,
+    *,
+    confidence_scale: float = 0.65,
+    maximum_pose_jump_m: float = 0.50,
+    maximum_yaw_jump_rad: float = 0.70,
+) -> RoadCorridorResult | None:
+    """Odom-propagate one valid corridor across a short perception dropout."""
+
+    if (
+        previous is None or not previous.valid or current_pose is None or
+        previous_pose is None or not 0.0 < confidence_scale < 1.0
+    ):
+        return None
+    translation = np.hypot(current_pose.x - previous_pose.x, current_pose.y - previous_pose.y)
+    yaw_delta = float(np.arctan2(
+        np.sin(current_pose.yaw_rad - previous_pose.yaw_rad),
+        np.cos(current_pose.yaw_rad - previous_pose.yaw_rad),
+    ))
+    if translation > maximum_pose_jump_m or abs(yaw_delta) > maximum_yaw_jump_rad:
+        return None
+    previous_xy = np.asarray([(point.x, point.y) for point in previous.points], np.float64)
+    predicted = _transform_previous_points(previous_xy, current_pose, previous_pose)
+    points = tuple(
+        CorridorPoint(
+            float(xy[0]), float(xy[1]),
+            point.left_clearance_m, point.right_clearance_m,
+        )
+        for point, xy in zip(previous.points, predicted)
+    )
+    target = np.asarray((previous.surface_target,), np.float64)
+    transformed_target = _transform_previous_points(target, current_pose, previous_pose)[0]
+    return RoadCorridorResult(
+        True,
+        points,
+        previous.confidence * confidence_scale,
+        previous.source_flags,
+        previous.surface_target_valid,
+        (float(transformed_target[0]), float(transformed_target[1])),
     )
 
 

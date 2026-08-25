@@ -14,6 +14,7 @@ from amet_perception.road_sem_core import (
     metric_to_bev_index,
     restore_crop_mask,
     semantic_boundary_points,
+    propagate_road_corridor,
     surface_target_from_bev,
     stabilize_road_corridor,
     validate_drivable_bev,
@@ -205,6 +206,32 @@ class RoadCorridorTest(unittest.TestCase):
         self.assertGreater(filtered.points[0].x, predicted[0])
         self.assertLess(filtered.points[0].x, current.points[0].x)
         self.assertLess(filtered.points[0].y, current.points[0].y)
+
+    def test_short_dropout_is_propagated_in_current_vehicle_frame(self):
+        previous = extract_road_corridor(
+            self.straight_bev(), [(0.0, 0.0), (1.3, 0.0)]
+        )
+
+        propagated = propagate_road_corridor(
+            previous,
+            Pose2D(0.10, 0.0, 0.0),
+            Pose2D(0.0, 0.0, 0.0),
+        )
+
+        self.assertIsNotNone(propagated)
+        self.assertTrue(propagated.valid)
+        self.assertAlmostEqual(
+            propagated.points[0].x, previous.points[0].x - 0.10, places=6
+        )
+        self.assertLess(propagated.confidence, previous.confidence)
+
+    def test_dropout_propagation_rejects_an_odom_jump(self):
+        previous = extract_road_corridor(
+            self.straight_bev(), [(0.0, 0.0), (1.3, 0.0)]
+        )
+        self.assertIsNone(propagate_road_corridor(
+            previous, Pose2D(1.0, 0.0, 0.0), Pose2D(0.0, 0.0, 0.0)
+        ))
 
     def test_curved_road_only_offsets_outer_boundaries_along_local_normal(self):
         geometry = BevGeometry()
