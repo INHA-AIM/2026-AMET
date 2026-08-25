@@ -143,7 +143,7 @@ CY = IMAGE_HEIGHT / 2.0
 # 를 **함께** 재봐야 한다. 셋 다 같은 오차를 서로 다른 자리에서 흡수하고 있다.
 #
 # 담당: 장원태(BEV). 2026-08-24 안승현 확인 후 15 -> 17.
-CAMERA_PITCH_DOWN_DEG = 21
+CAMERA_PITCH_DOWN_DEG = 17
 
 # 내부 계산용 radian
 CAMERA_PITCH_DOWN_RAD = math.radians(
@@ -162,12 +162,12 @@ CAMERA_Z = 0.138362
 # ============================================================
 
 YELLOW_LOW = np.array(
-    [0, 53, 158],
+    [0, 76, 90],
     dtype=np.uint8
 )
 
 YELLOW_HIGH = np.array(
-    [18, 255, 255],
+    [24, 255, 255],
     dtype=np.uint8
 )
 
@@ -413,9 +413,6 @@ PRIMARY_MAX_HEADING_DEG = 85.0
 MIN_SECOND_LINE_INLIERS = 3
 MIN_SECOND_LINE_SPAN_M = 0.25
 MAX_CORNER_ENDPOINT_GAP_M = 0.30
-# 코너는 line1의 관측 끝점보다 앞쪽(차량 쪽)에 생기면 안 된다.
-# 직선 피팅 오차만큼만 끝점 안쪽 교차를 허용한다.
-MAX_CORNER_LINE1_END_BACKTRACK_M = RANSAC_DISTANCE_THRESHOLD
 MAX_SECOND_LINE_POINT_GAP_M = 0.30
 MIN_SECOND_POINTS_NEAR_CORNER = 2
 
@@ -2982,63 +2979,6 @@ def nearest_point_distance(reference, points):
     )
 
 
-def primary_line_endpoints(line, points):
-    """Return the vehicle-near start and observed far end of line1."""
-
-    if not line.valid or not points:
-        return None, None
-
-    start = nearest_projected_point(
-        points,
-        line
-    )
-    if start is None:
-        return None, None
-
-    end = farthest_projected_point(
-        points,
-        line,
-        start
-    )
-    return start, end
-
-
-def corner_connects_to_primary_end(
-    corner,
-    line1,
-    line1_points
-):
-    """Accept a corner only at or just beyond line1's observed far end."""
-
-    start, end = primary_line_endpoints(
-        line1,
-        line1_points
-    )
-    if start is None or end is None:
-        return False
-
-    line1_length = point_distance(start, end)
-    if line1_length < 1e-8:
-        return False
-
-    if point_distance(corner, end) > MAX_CORNER_ENDPOINT_GAP_M:
-        return False
-
-    direction_x = (end.x - start.x) / line1_length
-    direction_y = (end.y - start.y) / line1_length
-    beyond_end = (
-        (corner.x - end.x) * direction_x
-        + (corner.y - end.y) * direction_y
-    )
-
-    # 무한직선 교차점이 line1의 중간이나 차량 가까운 시작점에 생기면
-    # 실제 관측 끝점과의 거리가 30 cm 이내여도 코너로 인정하지 않는다.
-    return (
-        beyond_end
-        >= -MAX_CORNER_LINE1_END_BACKTRACK_M
-    )
-
-
 def connected_corner_candidate(
     line1,
     line1_points,
@@ -3076,12 +3016,13 @@ def connected_corner_candidate(
     ):
         return None
 
-    # line1의 아무 점이 아니라 차량에서 먼 실제 관측 끝점에만 line2를
-    # 연결한다. 선분 중간이나 시작점에서 생긴 가상 교차점은 거부한다.
-    if not corner_connects_to_primary_end(
-        corner,
-        line1,
-        line1_points
+    # 무한 직선끼리 교차하는 것만으로는 부족하다. 실제로 관측된 두 선분의
+    # 끝이 교차점 가까이에 있어야 도로의 연속된 코너로 판단한다.
+    if (
+        nearest_point_distance(
+            corner,
+            line1_points
+        ) > MAX_CORNER_ENDPOINT_GAP_M
     ):
         return None
 
@@ -3240,11 +3181,11 @@ def fit_connected_second_line(
             ):
                 continue
 
-            if not corner_connects_to_primary_end(
+            line1_gap = nearest_point_distance(
                 corner,
-                line1,
                 line1_points
-            ):
+            )
+            if line1_gap > MAX_CORNER_ENDPOINT_GAP_M:
                 continue
 
             base_direction = line_direction(candidate)
@@ -3312,13 +3253,9 @@ def fit_connected_second_line(
                     accepted_corner,
                     refined_chain
                 )
-                _line1_start, line1_end = primary_line_endpoints(
-                    line1,
-                    line1_points
-                )
-                accepted_line1_gap = point_distance(
+                accepted_line1_gap = nearest_point_distance(
                     accepted_corner,
-                    line1_end
+                    line1_points
                 )
                 span = point_set_span(
                     refined_chain,
@@ -3824,12 +3761,56 @@ def process_frame(
     outgoing_end = None
 
     if has_corner:
-        # line1은 차량 가까운 점에서 시작하도록 이미 선택된 진입선이다.
-        # 거리 비교로 line1/line2를 뒤집지 않고 line2를 진출선으로 고정한다.
-        incoming_line = line1
-        outgoing_line = line2
-        incoming_points = line1_points
-        outgoing_points = line2_points
+
+        near1 = (
+            nearest_projected_point(
+                line1_points,
+                line1
+            )
+        )
+
+        near2 = (
+            nearest_projected_point(
+                line2_points,
+                line2
+            )
+        )
+
+        d1 = math.hypot(
+            near1.x,
+            near1.y
+        )
+
+        d2 = math.hypot(
+            near2.x,
+            near2.y
+        )
+
+        if d1 <= d2:
+
+            incoming_line = line1
+            outgoing_line = line2
+
+            incoming_points = (
+                line1_points
+            )
+
+            outgoing_points = (
+                line2_points
+            )
+
+        else:
+
+            incoming_line = line2
+            outgoing_line = line1
+
+            incoming_points = (
+                line2_points
+            )
+
+            outgoing_points = (
+                line1_points
+            )
 
         incoming_start = (
             nearest_projected_point(
@@ -4248,15 +4229,12 @@ def main():
                 visualization_time_total_sec = 0.0
 
     except KeyboardInterrupt:
-        # rclpy의 SIGINT 처리기가 ROS context를 먼저 닫을 수 있으므로
-        # 종료 알림은 rosout publisher 대신 표준 출력으로 남긴다.
-        print("Ctrl+C detected", flush=True)
+        node.get_logger().info("Ctrl+C detected")
     finally:
         if web_viewer is not None:
             web_viewer.close()
         node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        rclpy.shutdown()
 
 
 if __name__ == "__main__":
