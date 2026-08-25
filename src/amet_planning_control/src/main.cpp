@@ -76,6 +76,15 @@ public:
     const float64 corner_candidate_min_angle_deg = declare_parameter<float64>(
       "local_planner.corner_candidate_min_angle_deg", 60.0);
     corner_candidate_min_heading_change_rad_ = corner_candidate_min_angle_deg * c_PI / 180.0;
+    const int preview_cost_spread_candidates = declare_parameter<int>(
+      "local_planner.preview_cost_spread_candidates", 2);
+    if (preview_cost_spread_candidates < 0) {
+      throw std::invalid_argument("preview_cost_spread_candidates must be non-negative");
+    }
+    planning_parameters_.preview_cost_spread_candidates =
+      static_cast<std::size_t>(preview_cost_spread_candidates);
+    planning_parameters_.preview_cost_spread_decay = declare_parameter<float64>(
+      "local_planner.preview_cost_spread_decay", 0.65);
     local_planner_hold_sec_ = declare_parameter<float64>("local_planner.hold_sec", 0.50);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);

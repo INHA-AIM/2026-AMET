@@ -96,6 +96,8 @@ struct PlanningParameters
   float64 obstacle_collision_weight{100.0};
   float64 obstacle_preview_horizon_m{1.50};
   float64 corner_candidate_horizon_m{1.80};
+  std::size_t preview_cost_spread_candidates{2U};
+  float64 preview_cost_spread_decay{0.65};
 };
 
 // ==================== 제어 구조체 ====================

@@ -22,6 +22,18 @@ TEST(Planning, LongPreviewCostMovesSelectionAwayFromFutureCollisionDirection)
   ASSERT_TRUE(result.valid());
   EXPECT_NE(result.selected_lateral_offset_m, 0.0);
 }
+TEST(Planning, LongPreviewCostSpreadsToTwoNeighborCandidatesPerSide)
+{
+  PlanningParameters parameters;
+  parameters.candidate_path_count = 5U;
+  parameters.preview_cost_spread_candidates = 2U;
+  parameters.preview_cost_spread_decay = 0.65;
+  const auto result = PlanLocalPathWithPreviewCosts(
+    StraightReference(), {}, parameters, {0.0, 0.0, 100.0, 0.0, 0.0});
+
+  ASSERT_TRUE(result.valid());
+  EXPECT_NEAR(std::abs(result.selected_lateral_offset_m), 0.12, 1.0e-12);
+}
 TEST(Planning, RunsLocalPlannerOnlyWhenLidarReportsObstacle)
 {
   const PlanningParameters parameters;

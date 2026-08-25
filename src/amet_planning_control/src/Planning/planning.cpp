@@ -42,7 +42,9 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
     !IsFinite(parameters.obstacle_preview_horizon_m) ||
     parameters.obstacle_preview_horizon_m <= 0.0 ||
     !IsFinite(parameters.corner_candidate_horizon_m) ||
-    parameters.corner_candidate_horizon_m < parameters.planning_horizon_m)
+    parameters.corner_candidate_horizon_m < parameters.planning_horizon_m ||
+    !IsFinite(parameters.preview_cost_spread_decay) ||
+    parameters.preview_cost_spread_decay < 0.0 || parameters.preview_cost_spread_decay > 1.0)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
@@ -316,11 +318,23 @@ PlanningResult PlanLocalPathWithPreviewCosts(
       candidate, offset, candidate_debug.drivable_area_cost,
       candidate_debug.obstacle_collision_cost, parameters);
     const std::size_t candidate_index = static_cast<std::size_t>(sample + half);
-    if (candidate_index < preview_collision_costs.size() &&
-      IsFinite(preview_collision_costs[candidate_index]))
+    float64 spread_preview_cost = 0.0;
+    for (std::size_t preview_index = 0U;
+      preview_index < preview_collision_costs.size(); ++preview_index)
     {
-      candidate_debug.cost += preview_collision_costs[candidate_index];
+      if (!IsFinite(preview_collision_costs[preview_index]) ||
+        preview_collision_costs[preview_index] <= 0.0)
+      {
+        continue;
+      }
+      const std::size_t index_distance = candidate_index > preview_index ?
+        candidate_index - preview_index : preview_index - candidate_index;
+      if (index_distance > parameters.preview_cost_spread_candidates) continue;
+      const float64 propagated_cost = preview_collision_costs[preview_index] *
+        std::pow(parameters.preview_cost_spread_decay, static_cast<float64>(index_distance));
+      spread_preview_cost = std::max(spread_preview_cost, propagated_cost);
     }
+    candidate_debug.cost += spread_preview_cost;
     result.candidates.push_back(candidate_debug);
     if (!candidate_debug.collision) ++result.collision_free_count;
     const float64 cost = candidate_debug.cost;
