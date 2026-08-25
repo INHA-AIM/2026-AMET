@@ -209,6 +209,13 @@ struct PathTarget
   bool valid{false}; Point2D point; float64 tangent_x{1.0}; float64 tangent_y{0.0};
 };
 
+struct CornerPreview
+{
+  bool detected{false};
+  float64 distance_m{0.0};
+  float64 heading_change_rad{0.0};
+};
+
 // 플래닝과 제어가 함께 사용하는 공용 수학·경로 함수 선언.
 [[nodiscard]] bool IsFinite(float64 value) noexcept;
 [[nodiscard]] float64 ClampValue(float64 value, float64 minimum, float64 maximum);
@@ -227,6 +234,9 @@ struct PathTarget
   float64 low_speed_gain, float64 high_speed_gain);
 [[nodiscard]] float64 BicycleYawRate(
   float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
+[[nodiscard]] CornerPreview DetectCornerAhead(
+  const std::vector<Point2D> & path, float64 preview_distance_m,
+  float64 minimum_heading_change_rad);
 [[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
 [[nodiscard]] std::string_view LaneSourceName(LaneSource source) noexcept;
 [[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;

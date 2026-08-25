@@ -100,6 +100,22 @@ amet_planning_control:
     preview_cost_spread_decay: 0.65
     avoidance_direction_hold_sec: 0.80
 
+    # 코너 선행 프리뷰: 기준 경로의 급격한 방향 변화를 미리 찾아 감속하고,
+    # 코너 직후에도 잠시 1단 장기 프리뷰와 코너 제어 상태를 유지한다.
+    corner_preview_distance_m: 1.80
+    corner_preview_min_angle_deg: 60.0
+    corner_preview_hold_sec: 0.90
+
+    # 모든 후보가 장애물 충돌로 막힌 상태가 연속 확인되면 한 번만 짧게 후진한다.
+    # 후방 장애물 검사를 사용하지 않으므로 실제 시험 전 속도·거리를 보수적으로 확인해야 한다.
+    reverse_recovery:
+      enabled: true
+      confirmation_frames: 4
+      speed_mps: 0.05
+      distance_m: 0.08
+      steering_angle_deg: 5.0
+      maximum_attempts: 1
+
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18
     control_point_offset_m: 0.0
@@ -116,7 +132,8 @@ amet_planning_control:
     # 속도 및 차량 한계
     cruise_speed_mps: 0.5
     corner_speed_mps: 0.1
-    corner_slow_distance_m: 0.65
+    # 검출된 코너까지의 경로 거리가 이 값 이하면 corner_speed_mps로 선행 감속한다.
+    corner_slow_distance_m: 1.00
     minimum_confidence: 0.0
     maximum_speed_mps: 1.0
     maximum_steering_angle_rad: 0.3490658504

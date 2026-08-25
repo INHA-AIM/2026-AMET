@@ -90,3 +90,19 @@ TEST(GlobalCalculation, BicycleModelUsesConfiguredWheelbase)
     (void)BicycleYawRate(0.1, 0.1, 0.0),
     std::invalid_argument);
 }
+
+TEST(GlobalCalculation, DetectsSharpCornerAtPathDistance)
+{
+  const std::vector<Point2D> path = {
+    {0.10, 0.0}, {0.40, 0.0}, {0.60, 0.0}, {0.60, 0.30}};
+  const auto corner = DetectCornerAhead(path, 1.0, 60.0 * c_PI / 180.0);
+  ASSERT_TRUE(corner.detected);
+  EXPECT_NEAR(corner.distance_m, 0.60, 1.0e-12);
+  EXPECT_NEAR(corner.heading_change_rad, 0.5 * c_PI, 1.0e-12);
+}
+
+TEST(GlobalCalculation, RejectsStraightPathAsCorner)
+{
+  const std::vector<Point2D> path = {{0.10, 0.0}, {0.50, 0.0}, {1.0, 0.0}};
+  EXPECT_FALSE(DetectCornerAhead(path, 1.0, 60.0 * c_PI / 180.0).detected);
+}
