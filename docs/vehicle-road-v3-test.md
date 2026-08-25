@@ -112,7 +112,9 @@ ros2 topic echo /traffic_light/green_flag
 | `ncnn_threads` | 2 | **1** (4코어 보드, 2 이상은 급격히 느려짐 — 아래 참고) | 2026-08-25 |
 | `total_ms_median` | — | **40~46 ms** (threads=1, 예산 66.7ms 안) | 2026-08-25 |
 | `max_gap_ms` | — | **94~98 ms** (threads=1) | 2026-08-25 |
-| `fallback_rate` | — | **~1.0** (실내 측정 — 아래 ⚠ 참고, 트랙 재측정 필요) | 2026-08-25 |
+| `fallback_rate` | — | **0.239** (오늘 트랙 bag 재생 기반 — §2-실측 참고) | 2026-08-25 |
+| `lane_valid_ratio` | — | **0.812** (기준 0.90, 근접 미달) | 2026-08-25 |
+| `invalid_transitions_per_min` | — | **27.6** (기준 12, 미달) | 2026-08-25 |
 | `roi_x_start` | 300 | | |
 | 카메라 틸트 | 15° | 15° (camera_pose_hold 자동 정합) | 2026-08-25 |
 
@@ -129,12 +131,78 @@ ros2 topic echo /traffic_light/green_flag
 s2-runbook §6.6의 스핀 대기 경고가 이 보드에서도 그대로 재현됐다. **`ncnn_threads: 1`로
 `config/vehicle/road_sem.yaml`에 반영함.**
 
-> ⚠️ **`fallback_rate ≈ 1.0`은 이번 측정이 트랙이 아니라 실내에서 이뤄졌기 때문이다.**
-> `/amet_road_sem/diagnostics`의 `semantic_gate`를 직접 찍어 보면 `implausible_width`
-> (추정 폭이 0.4~1.1m 밖) / `insufficient_near_rows`(근거리 유효 행 부족)로 떨어진다 —
-> 코드 결함이 아니라 눈앞에 도로가 없어서 나는, 예상된 결과다. **모델이 실제로 쓸
-> 만한지는 이 값으로 판단할 수 없다.** 2번 항목(성능 자기진단)은 반드시 실제 대회
-> 트랙 위에서 한 바퀴 녹화해 다시 재라 — 연산량(1번)은 이미 통과했다.
+> ⚠️ **처음 실내에서 잰 `fallback_rate ≈ 1.0`은 가짜 음성이었다.** 트랙이 아니라 실내에서
+> 재느라 눈앞에 도로가 없었을 뿐이다(`semantic_gate=implausible_width`/`insufficient_near_rows`
+> 로 전부 떨어짐 — 모델 결함이 아니라 예상된 결과). 아래 §2-실측이 트랙 bag 기반 진짜 결과다.
+
+### §2-실측 (2026-08-25) — 오늘 녹화한 실제 트랙 bag 4개 재생 기반
+
+**방법**: 라이브 주행이 아니라 오늘 이미 녹화해 둔 트랙 bag 4개
+(`170602`, `171039`, `171204`, `171345` — 키보드 주행 1개 + 자율주행 테스트 3개)를
+이어서 재생해 `road_sem_node`에 먹였다. `ros2 bag play` 가 `/camera/image_raw/compressed`
+를 그대로 재생하면 **실차 라이브 카메라와 같은 토픽에 겹쳐 published** 되어 그 순간
+다른 뷰어(웹앱 등)의 화면이 라이브·재생 프레임이 섞여 깜빡인다 — 재현하려면 반드시
+`ros2 bag play --remap /camera/image_raw/compressed:=/road_sem_eval/camera/image_raw/compressed`
+로 격리하고 `road_sem_node` 도 `-p camera_topic:=/road_sem_eval/...` 로 그 토픽을 구독하게
+띄운다.
+
+```bash
+EVAL_TOPIC=/road_sem_eval/camera/image_raw/compressed
+ros2 run amet_perception road_sem_node --ros-args \
+    --params-file config/vehicle/road_sem.yaml \
+    -p model_path:=$PWD/models/road_segmentation/v3_binary/best_ncnn_model \
+    -p camera_topic:=$EVAL_TOPIC -p ncnn_threads:=1 -p publish_debug_image:=true &
+
+ros2 bag record -o /tmp/road_run \
+    /amet_road_sem/diagnostics /amet_road_sem/latency /amet_road_sem/debug/compressed &
+
+for s in 170602 171039 171204 171345; do
+  ros2 bag play "data/sessions/20260825_${s}/bag" --topics /camera/image_raw/compressed \
+    --remap /camera/image_raw/compressed:="$EVAL_TOPIC" --rate 1.0
+done
+```
+
+**결과** (`score_road_sem_run.py /tmp/road_run`, 진단 4261 프레임 / 287초):
+
+| 항목 | 기준 | 실측 | 판정 |
+|---|---|---:|:---:|
+| lane 유효 비율 | ≥0.90 | 0.812 (3460/4261) | ❌ 근접 |
+| 유효/무효 전환 (분당) | ≤12 | 27.6 (132회/287s) | ❌ |
+| 처리 fps | ≥10 | 15.0 | ✅ |
+| CV fallback 비율 | ≤0.20 | 0.239 | ❌ 근접 |
+| 발행 간격 p95 | ≤100ms | 77ms | ✅ |
+| 최대 공백 | ≤200ms | 1340ms | ❌* |
+| **종합** | | | **불합격** |
+
+\* bag 4개를 이어붙여 재생한 이 테스트 자체의 경계 아티팩트로 보인다(`ros2 bag play`
+프로세스가 다음 bag으로 넘어가는 사이 1~2초 발행이 끊긴다) — 연속 주행 중 실제로
+난 공백이 아니다. 재현할 때는 bag 하나씩 따로 채점해서 이 아티팩트를 배제할 것.
+
+**source 분포**: `semantic` 78.1%(3328) / `cv_fallback` 21.9%(933).
+**gate 탈락 사유**: `implausible_width` 657, `empty` 163, `insufficient_near_rows` 113.
+
+`171204` 한 bag만 떼어 보면 `ok` 69%(909) / `implausible_width` 20%(261) /
+`insufficient_near_rows` 5%(71) / `empty` 6%(74) — 실내 결과(거의 전부 실패)와는
+완전히 다르다.
+
+**디버그 이미지 4장을 직접 확인**(`/amet_road_sem/debug/compressed`에서 각 사유별로
+한 프레임씩 추출):
+
+- `ok` 프레임: 노란 점선 중앙선이 보이는 실제 트랙 구간 — 도로 영역을 정확하게 잡는다.
+- 실패 프레임(`implausible_width`/`insufficient_near_rows`/`empty`) 3장 모두
+  **HSV 중앙선 검출기의 `lane_confidence`도 0.00**이었다 — 즉 코너를 돌거나 트랙을
+  벗어난 개활지를 보는, 애초에 애매한 장면들이다. 기존 CV 방식도 같은 프레임에서
+  같이 흔들린다는 뜻이라, **road_sem 모델만의 결함으로 보이지 않는다.**
+  (참고: `_process()`가 fallback 시 `road_mask`를 CV 결과로 덮어써 디버그 이미지에
+  넣으므로, 실패한 프레임에서는 **semantic 모델이 실제로 뭘 봤는지는 이 디버그
+  이미지로 알 수 없다** — 원인을 더 좁히려면 실패 시에도 semantic 마스크를 따로
+  publish하는 개선이 필요하다.)
+
+**결론**: 연산량(1번)은 확정 통과. 성능(2번)은 자기진단 기준 불합격이지만 78%가
+semantic 경로로 성공해 실내 가짜 음성과는 판이하게 다르다. 실패가 애매한 장면에
+몰려 있어 낙관적이나, **정답 대조가 아니라 자기 진단**이라는 한계는 여전하다 —
+`planning_lane_sem` → `planning_lane` 전환 전에 **트랙 위 라이브 재측정**을 한 번
+더 권장한다(이번 측정은 bag 재생 기반).
 
 ---
 
