@@ -82,10 +82,9 @@ amet_planning_control:
 
     # 전방 경로의 현재 방향 대비 최대 헤딩 변화를 사용한다.
     driving_mode_selection:
-      preview_distance_m: 2.0
+      preview_distance_m: 3.5
       s_curve_min_angle_deg: 10.0
-      corner_min_angle_deg: 85.0
-      s_curve_reentry_angle_deg: 100.0
+      corner_min_angle_deg: 80.0
 
     # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle
     # 각 모드의 speed와 LD는 여기서 독립적으로 조정한다.
@@ -100,24 +99,24 @@ amet_planning_control:
         speed_mps: 0.30
         lookahead_m: 0.80
       obstacle:
-        speed_mps: 0.30
+        speed_mps: 0.20
         lookahead_m: 0.20
 
     # 후보 경로 생성 및 비용
     local_planner:
-      candidate_path_count: 11
-      lateral_sample_spacing_m: 0.06
+      candidate_path_count: 19
+      lateral_sample_spacing_m: 0.1
       planning_horizon_m: 1.20
       path_sample_spacing_m: 0.04
-      center_offset_weight: 1.0
+      center_offset_weight: 0.3
       smoothness_weight: 0.15
       drivable_area_weight: 0.0
       obstacle_collision_weight: 100.0
       obstacle_preview_horizon_m: 1.50
       corner_candidate_horizon_m: 1.80
       corner_candidate_min_angle_deg: 60.0
-      preview_cost_spread_candidates: 2
-      preview_cost_spread_decay: 0.65
+      preview_cost_spread_candidates: 7
+      preview_cost_spread_decay: 0.9
       hold_sec: 0.50
 
     # Advanced Stanley 조향 제어
