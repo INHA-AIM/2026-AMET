@@ -216,7 +216,13 @@ class RoadSemNode(Node):
                 # **BEV 가 아니라 이미지 마스크**에서 뽑는다. BEV 창이 좌우 ±0.5 m
                 # 뿐이라 도로가 창을 넘는 구간에서 경계를 못 본다 — 실차 964 행 중
                 # 36% 가 그랬다. 이미지에서 직접 지면으로 투영하면 창 제약이 없다.
-                white_result, boundary_detail = road_boundary.build_lane_result(road_mask)
+                # 마스크 경계와 **노란 중앙선을 함께** 넣는다. 어느 하나만 관측돼도
+                # 폭 0.7 m 가 나머지를 정하므로 다섯이 모두 나오고, 같은 곡선의
+                # 평행 이동이라 길이와 곡률이 서로 어긋나지 않는다.
+                centre_points = lane_result.path if lane_result.valid else None
+                white_result, boundary_detail = (
+                    road_boundary.build_lane_result_from_corridor(
+                        road_mask, centre_points=centre_points))
             planning_message = lane_cv.make_planning_lane_message(
                 lane_result, drivable_data, white_result
             )

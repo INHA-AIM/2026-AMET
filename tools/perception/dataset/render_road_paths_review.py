@@ -52,6 +52,35 @@ COLOURS = {
 }
 
 
+#: 이 각도에서 벗어난 bag 은 **BEV 평가에 쓰면 안 된다.**
+#: 2026-08-25 수집분 중 142020 / 142259 / 142506 세 세션이 틸트 0 도로 찍혔다.
+#: 카메라가 정면을 보면 지면 투영이 통째로 다른 기하가 되므로, 그 bag 으로 보정을
+#: 맞추면 틀린 값에 맞추게 된다.
+EXPECTED_TILT_DOWN_DEG = 15.0
+TILT_TOLERANCE_DEG = 1.5
+
+
+def measured_tilt_down_deg(bag_path):
+    """bag 의 ``/joint_states`` 에서 **실제** 카메라 하향각을 읽는다 [deg].
+
+    meta.json 을 믿지 않는다 — 설정값이지 실측이 아니고, 비어 있는 세션도 있다.
+    """
+    import statistics
+    values = []
+    with open_bag(str(bag_path)) as bag:
+        if "/joint_states" not in bag.types:
+            return None
+        for index, (_topic, message, _ns) in enumerate(bag.messages(["/joint_states"])):
+            names = list(message.name)
+            if "camera_tilt_joint" in names:
+                values.append(message.position[names.index("camera_tilt_joint")])
+            if len(values) >= 400:
+                break
+    if not values:
+        return None
+    return abs(math.degrees(statistics.median(values)))
+
+
 def to_view(point):
     """차량 미터 좌표 -> 검토용 BEV 픽셀."""
     col = int(round((VIEW_Y[1] - point.y) / VIEW_RES))
@@ -133,7 +162,22 @@ def main(argv=None):
     ap.add_argument("--cy", type=float, default=None)
     ap.add_argument("--pitch", type=float, default=None, help="카메라 하향각 [deg]")
     ap.add_argument("--height", type=float, default=None, help="카메라 높이 [m]")
+    ap.add_argument("--allow-any-tilt", action="store_true",
+                    help="틸트가 15 deg 가 아닌 bag 도 강제로 본다")
     args = ap.parse_args(argv)
+
+    tilt = measured_tilt_down_deg(args.bag)
+    if tilt is None:
+        print("경고: /joint_states 가 없어 카메라 각도를 확인하지 못했다")
+    elif abs(tilt - EXPECTED_TILT_DOWN_DEG) > TILT_TOLERANCE_DEG:
+        print(f"거부: 이 bag 의 카메라 하향각이 {tilt:.2f} deg 다 "
+              f"(기대 {EXPECTED_TILT_DOWN_DEG} deg).")
+        print("  틸트가 틀린 채 수집된 bag 으로 BEV 를 맞추면 틀린 값에 맞추게 된다.")
+        print("  정말 보려면 --allow-any-tilt 를 준다.")
+        if not args.allow_any_tilt:
+            return 2
+    else:
+        print(f"카메라 하향각 실측 {tilt:.2f} deg — 정상")
 
     import warnings
     warnings.filterwarnings("ignore")
@@ -183,7 +227,7 @@ def main(argv=None):
             raw = prediction.semantic_mask.data
             mask = (raw.cpu().numpy() if hasattr(raw, "cpu") else np.asarray(raw)).squeeze()
             mask = (mask > 0).astype(np.uint8) * 255
-            result, detail = road_boundary.build_lane_result(mask)
+            result, detail = road_boundary.build_lane_result_from_corridor(mask)
             sheet = render(frame, mask, result, detail, road_boundary, bev)
             cv2.imwrite(str(args.out / f"paths_{saved:03d}.jpg"), sheet)
             saved += 1

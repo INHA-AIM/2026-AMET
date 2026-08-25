@@ -34,6 +34,8 @@
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 from typing import List
 
@@ -187,3 +189,125 @@ def build_lane_result(road_mask, *, min_points: int = 8,
     if not boundaries:
         return bev.empty_white_lane_result(), detail
     return bev.build_white_lane_result(boundaries), detail
+
+
+# ── 다섯 선을 하나의 주행로 곡선에서 함께 만든다 ──────────────────
+
+#: 도로 전체 폭 [m]. 좌우 외곽 경계 사이 거리다.
+ROAD_WIDTH_M = 2.0 * bev.WHITE_ROAD_HALF_WIDTH_M
+
+#: 각 선이 중심선에서 얼마나 떨어져 있나 (좌측 +).
+LANE_OFFSETS_M = {
+    "left": +bev.WHITE_ROAD_HALF_WIDTH_M,
+    "line1": +bev.WHITE_ROAD_QUARTER_WIDTH_M,
+    "center": 0.0,
+    "line2": -bev.WHITE_ROAD_QUARTER_WIDTH_M,
+    "right": -bev.WHITE_ROAD_HALF_WIDTH_M,
+}
+
+
+def fit_corridor_centre(observations, *, degree=2, min_points=8, min_span_m=0.40,
+                        trim_sigma=2.5):
+    """관측들을 **하나의 중심선 곡선**으로 합친다.
+
+    ``observations`` 는 ``(점열, 중심선으로부터의 오프셋)`` 목록이다. 왼쪽 경계는
+    중심선보다 ``+0.35 m``, 오른쪽은 ``-0.35 m``, 노란 중앙선은 ``0`` 이다. 각
+    관측에서 오프셋을 빼면 **전부 같은 중심선의 표본**이 되므로 한 번에 맞출 수 있다.
+
+    왜 이렇게 하나
+    --------------
+    전에는 선마다 따로 만들었다. 그래서:
+
+    * 왼쪽 경계가 화면 밖이면 ``left`` 도 ``line1`` 도 통째로 사라졌다.
+      한쪽만 봐도 폭 0.7 m 로 반대쪽을 알 수 있는데도 그랬다.
+    * 선마다 **자기 소스가 관측된 구간만** 그려져 길이가 제각각이었다
+      (실측 paths_002: 오른쪽은 0.35~1.75 m, 왼쪽은 1.0~1.75 m).
+    * 끝점 두 개를 잇는 직선이라 코너에서 도로를 벗어났다.
+
+    하나의 곡선으로 합치면 셋이 동시에 풀린다 — 어느 소스든 하나만 있어도 다섯이
+    다 나오고, 같은 구간에 걸치며, 차수 2 로 곡률을 담는다.
+
+    Returns:
+        ``(계수, (x_min, x_max), 진단)``. 못 맞추면 ``(None, None, 진단)``.
+    """
+    xs, ys, sources = [], [], []
+    for points, offset, name in observations:
+        for point in points or ():
+            xs.append(float(point.x))
+            ys.append(float(point.y) - float(offset))
+            sources.append(name)
+    detail = {"samples": len(xs), "sources": sorted(set(sources))}
+    if len(xs) < min_points:
+        detail["reason"] = "too_few_points"
+        return None, None, detail
+
+    x = np.asarray(xs, dtype=np.float64)
+    y = np.asarray(ys, dtype=np.float64)
+    span = float(x.max() - x.min())
+    detail["span_m"] = round(span, 3)
+    if span < min_span_m:
+        detail["reason"] = "span_too_short"
+        return None, None, detail
+
+    # 관측 구간이 짧거나 표본이 적으면 2 차는 과적합이다. 그때는 직선으로 떨어진다.
+    order = degree if (span >= 0.6 and len(x) >= 3 * (degree + 1)) else 1
+    try:
+        coefficients = np.polyfit(x, y, order)
+        # 마스크 가장자리에는 잡음이 섞인다. 잔차가 큰 표본을 한 번 걷어내고 다시 맞춘다.
+        residual = y - np.polyval(coefficients, x)
+        sigma = float(np.std(residual))
+        if sigma > 1e-6:
+            keep = np.abs(residual) <= trim_sigma * sigma
+            if keep.sum() >= min_points and keep.sum() < len(x):
+                coefficients = np.polyfit(x[keep], y[keep], order)
+                detail["trimmed"] = int(len(x) - keep.sum())
+    except (np.linalg.LinAlgError, ValueError):
+        detail["reason"] = "fit_failed"
+        return None, None, detail
+
+    detail["order"] = int(order)
+    detail["rms_m"] = round(float(np.sqrt(np.mean(
+        (y - np.polyval(coefficients, x)) ** 2))), 4)
+    return coefficients, (float(x.min()), float(x.max())), detail
+
+
+def _path_from_curve(coefficients, x_range, offset_m, samples=12):
+    """중심선 곡선에서 오프셋만큼 옆으로 민 경로를 만든다. **가까운 순**이다."""
+    x_min, x_max = x_range
+    xs = np.linspace(x_min, x_max, samples)
+    points = [bev.MetricPoint(float(px), float(np.polyval(coefficients, px)) + offset_m)
+              for px in xs]
+    heading = math.atan2(points[-1].y - points[0].y, points[-1].x - points[0].x)
+    return bev.WhitePathResult(True, points, bev.normalize_angle(heading))
+
+
+def build_lane_result_from_corridor(road_mask, centre_points=None, **kwargs):
+    """마스크 경계와 노란 중앙선을 **함께** 써서 다섯 선을 만든다.
+
+    어느 하나만 관측돼도 다섯이 모두 나온다 — 도로 폭 0.7 m 가 나머지를 정한다.
+    다섯은 같은 곡선의 평행 이동이라 **길이와 곡률이 서로 어긋나지 않는다.**
+    """
+    extract_keys = {"min_run_px", "edge_margin_px", "row_step", "x_min_m", "x_max_m"}
+    samples = extract_boundary_samples(
+        road_mask, **{k: v for k, v in kwargs.items() if k in extract_keys})
+    observations = [
+        (samples["left"].points, LANE_OFFSETS_M["left"], "left"),
+        (samples["right"].points, LANE_OFFSETS_M["right"], "right"),
+        (centre_points, 0.0, "yellow"),
+    ]
+    fit_keys = {"degree", "min_points", "min_span_m", "trim_sigma"}
+    coefficients, x_range, detail = fit_corridor_centre(
+        observations, **{k: v for k, v in kwargs.items() if k in fit_keys})
+
+    detail["left_points"] = len(samples["left"].points)
+    detail["right_points"] = len(samples["right"].points)
+    detail["centre_points"] = len(centre_points or ())
+    detail["left_clipped_ratio"] = round(
+        samples["left"].rows_clipped / max(samples["left"].rows_seen, 1), 3)
+    detail["rows_seen"] = samples["left"].rows_seen
+
+    if coefficients is None:
+        return bev.empty_white_lane_result(), detail
+    paths = {name: _path_from_curve(coefficients, x_range, offset)
+             for name, offset in LANE_OFFSETS_M.items()}
+    return bev.WhiteLaneResult(**paths), detail

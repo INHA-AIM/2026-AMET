@@ -166,3 +166,84 @@ def test_empty_mask_is_invalid_not_a_crash():
     result, detail = rb.build_lane_result(_blank())
     assert not result.left.valid and not result.center.valid
     assert detail["rows_seen"] == 0
+
+
+# ── 주행로 곡선 — 다섯 선을 함께 만든다 ─────────────────────
+
+def _mask_one_side(half_width_m=0.35, keep="right"):
+    """한쪽 경계만 화면 안에 있는 마스크. 반대쪽은 화면 밖으로 밀어 잘리게 한다."""
+    mask = _draw_road(half_width_m=half_width_m,
+                      centre_y_m=+0.45 if keep == "right" else -0.45)
+    return mask
+
+
+def test_one_side_still_yields_all_five():
+    """왼쪽이 화면 밖이어도 다섯이 다 나와야 한다.
+
+    실측 paths_000 / paths_006 에서 왼쪽 경계가 clipL=1.00 이라 left 도 line1 도
+    통째로 사라졌다. 폭 0.7 m 를 알면 한쪽만 봐도 나머지가 정해진다.
+    """
+    result, detail = rb.build_lane_result_from_corridor(_mask_one_side(keep="right"))
+    for name in ("left", "right", "center", "line1", "line2"):
+        assert getattr(result, name).valid, (name, detail)
+
+
+def test_all_five_share_one_span():
+    """선마다 길이가 다르면 안 된다.
+
+    실측 paths_002 에서 오른쪽은 0.35~1.75 m, 왼쪽은 1.0~1.75 m 로 그려졌다.
+    같은 곡선의 평행 이동이므로 구간이 같아야 한다.
+    """
+    result, _ = rb.build_lane_result_from_corridor(_draw_road())
+    spans = {n: (getattr(result, n).path[0].x, getattr(result, n).path[-1].x)
+             for n in ("left", "right", "center", "line1", "line2")}
+    first = next(iter(spans.values()))
+    for name, span in spans.items():
+        assert abs(span[0] - first[0]) < 1e-6, (name, spans)
+        assert abs(span[1] - first[1]) < 1e-6, (name, spans)
+
+
+def test_offsets_match_the_lane_geometry():
+    """left-right 는 도로 폭, line1-line2 는 그 절반이어야 한다."""
+    result, _ = rb.build_lane_result_from_corridor(_draw_road())
+    i = len(result.center.path) // 2
+    left, right = result.left.path[i].y, result.right.path[i].y
+    line1, line2 = result.line1.path[i].y, result.line2.path[i].y
+    assert abs((left - right) - rb.ROAD_WIDTH_M) < 1e-6
+    assert abs((line1 - line2) - rb.ROAD_WIDTH_M / 2.0) < 1e-6
+
+
+def test_yellow_centreline_alone_is_enough():
+    """마스크가 비어도 노란 중앙선만 있으면 다섯이 나온다 — 상호 보완이다."""
+    centre = [bev.MetricPoint(0.3 + 0.1 * i, 0.0) for i in range(15)]
+    result, detail = rb.build_lane_result_from_corridor(_blank(), centre_points=centre)
+    assert result.center.valid and result.left.valid and result.line1.valid
+    assert detail["sources"] == ["yellow"]
+
+
+def test_curved_road_is_not_a_straight_line():
+    """코너에서 직선으로 근사하면 도로를 벗어난다. 곡률을 담아야 한다."""
+    # y = 0.35 * x^2 인 곡선 중심선을 노란선으로 준다
+    centre = [bev.MetricPoint(0.3 + 0.08 * i, 0.35 * (0.3 + 0.08 * i) ** 2)
+              for i in range(20)]
+    result, detail = rb.build_lane_result_from_corridor(_blank(), centre_points=centre)
+    assert detail["order"] == 2, detail
+    path = result.center.path
+    # 세 점을 직선으로 이었을 때와의 이탈이 있어야 곡선을 담은 것이다
+    a, b, c = path[0], path[len(path) // 2], path[-1]
+    straight_y = a.y + (c.y - a.y) * (b.x - a.x) / (c.x - a.x)
+    assert abs(b.y - straight_y) > 0.01, (b.y, straight_y)
+    assert detail["rms_m"] < 0.01, detail
+
+
+def test_two_sources_agree_better_than_one():
+    """양쪽 경계가 다 보이면 잔차가 작아야 한다 — 서로를 보강한다."""
+    result, detail = rb.build_lane_result_from_corridor(_draw_road())
+    assert set(detail["sources"]) >= {"left", "right"}
+    assert detail["rms_m"] < 0.05, detail
+
+
+def test_empty_input_is_invalid_not_a_crash():
+    result, detail = rb.build_lane_result_from_corridor(_blank())
+    assert not result.center.valid
+    assert detail["reason"] == "too_few_points"
