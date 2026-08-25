@@ -3,9 +3,18 @@
 _amet_run() (
   set -euo pipefail
 
-  local repository_root
-  repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  local workspace_root="${repository_root}"
+  local script_root repository_root workspace_root
+  script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -f "${script_root}/config/system.yaml" ]]; then
+    repository_root="${script_root}"
+    workspace_root="${script_root}"
+  elif [[ -f "${script_root}/2026-AMET/config/system.yaml" ]]; then
+    repository_root="${script_root}/2026-AMET"
+    workspace_root="${script_root}"
+  else
+    echo "Cannot locate 2026-AMET repository from ${script_root}" >&2
+    return 1
+  fi
   local system_config="${repository_root}/config/system.yaml"
   local -a amet_child_pids=()
 
@@ -35,15 +44,14 @@ _amet_run() (
   source /opt/ros/jazzy/setup.bash
   set -u
 
-  cd "${repository_root}"
+  cd "${workspace_root}"
   if ! command -v colcon >/dev/null 2>&1; then
     echo "colcon not found after sourcing ROS 2 Jazzy" >&2
     return 1
   fi
 
   echo "Building AMET runtime packages"
-  colcon build --symlink-install --packages-up-to \
-    amet_perception amet_lidar_perception amet_planning_control
+  colcon build --symlink-install --packages-up-to amet_bringup
 
   if [[ ! -f "${workspace_root}/install/setup.bash" ]]; then
     echo "AMET workspace setup not found after build: ${workspace_root}/install/setup.bash" >&2
@@ -54,19 +62,14 @@ _amet_run() (
   source "${workspace_root}/install/setup.bash"
   set -u
 
-  echo "Starting AMET competition pipeline: camera perception + lidar + planning/control"
+  echo "Starting AMET competition pipeline: semantic road path + lidar + planning/control"
   echo "Motion control: ENABLED"
 
-  ros2 run amet_perception bev_node \
-    --ros-args --params-file "${system_config}" &
-  amet_child_pids+=("$!")
-
-  ros2 run amet_lidar_perception lidar_obstacle_node \
-    --ros-args --params-file "${system_config}" &
-  amet_child_pids+=("$!")
-
-  ros2 run amet_planning_control control_node \
-    --ros-args --params-file "${system_config}"
+  export OMP_WAIT_POLICY=passive
+  ros2 launch amet_bringup amet.launch.py \
+    profile:=vehicle \
+    road_source:=sem \
+    enable_motion:=true
 )
 
 _amet_run "$@"

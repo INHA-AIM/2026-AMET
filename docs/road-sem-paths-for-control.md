@@ -10,7 +10,9 @@ ros2 launch amet_bringup amet.launch.py profile:=sim road_source:=cv    # 기존
 ```
 
 `sem` 이면 `road_sem_node` 가 **`/amet/perception/planning_lane` 에 직접** 낸다.
-판제는 그대로 그 토픽을 구독하므로 **제어기 쪽 변경이 없다.**
+판제는 이 메시지의 `white_center_valid`, `white_center_heading_rad`,
+`white_center_path`를 기준경로로 사용한다. `white_center`가 무효이면 기존 노란선으로
+되돌아가지 않고 안전 정지한다.
 
 > **둘을 같이 띄우면 안 된다.** 같은 토픽에 발행자가 둘이 붙으면 판제가 두 소스의
 > 메시지를 번갈아 받아 어느 쪽보다도 나빠진다. 그래서 launch 가 **정확히 하나만**
@@ -55,9 +57,9 @@ white_line1_path   1 차로 중심
 white_line2_path   2 차로 중심
 ```
 
-전에는 이 필드가 전부 `invalid` 로 나갔다. **계약도 판제 코드도 바뀌지 않았다** —
-근거가 HSV 흰선에서 **학습 마스크**로 바뀐 것뿐이다. 이름의 `white_` 는 역사적
-잔재로 읽으면 된다.
+전에는 이 필드가 전부 `invalid` 로 나갔다. 현재 판제 기준경로는 HSV 노란선 `path`가
+아니라 학습 마스크에서 만든 `white_center_path`다. 이름의 `white_`는 역사적 잔재로
+읽으면 된다.
 
 ## 어떻게 만드나
 
@@ -97,8 +99,7 @@ BEV 마스크의 **행별 좌·우 끝**이 외곽 경계다. 거기서 `bev.py`
 ros2 run amet_perception road_sem_node --ros-args … -p publish_boundary_paths:=false
 ```
 
-끄면 예전처럼 다섯 경로가 전부 `invalid` 로 나간다. 판제는 그때 `path`(HSV 노란
-중앙선)와 `drivable_data` 만 쓰게 된다.
+끄면 다섯 경로가 전부 `invalid`로 나가므로 현재 판제는 안전 정지한다.
 
 ## 진단
 

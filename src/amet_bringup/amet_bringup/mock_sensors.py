@@ -82,11 +82,17 @@ class MockSensors(Node):
         lane.heading_rad = 0.0
         lane.has_corner = False
         lane.distance_to_corner_m = 0.0
+        lane.white_center_valid = True
+        lane.white_center_heading_rad = 0.0
         for x in (0.20, 0.50, 1.00):
             point = LanePoint()
             point.x = x
             point.y = 0.0
             lane.path.append(point)
+            center_point = LanePoint()
+            center_point.x = x
+            center_point.y = 0.0
+            lane.white_center_path.append(center_point)
         self._planning_lane.publish(lane)
 
 
