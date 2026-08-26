@@ -95,6 +95,11 @@ int main(int argc, char ** argv)
   // config/control.yaml 의 값을 그대로 쓴다. 구조체 기본값은 보수적인
   // 다른 값이라, 그것으로 재생하면 차가 실제로 낼 명령이 아니다.
   PlanningParameters planning{};
+  // 손잡이를 환경변수로 뺀다. 실차에서 무엇 때문에 달라졌는지 가르려면 bag
+  // 위에서 하나씩 껐다 켤 수 있어야 한다.
+  if (const char * v = std::getenv("LANE_CORNER_DEG")) planning.corner_inside_deg = std::stod(v);
+  if (const char * v = std::getenv("LANE_HOLD_SCALE")) planning.lane_hold_scale = std::stod(v);
+  if (const char * v = std::getenv("LANE_AVOID_MARGIN")) planning.avoid_margin_m = std::stod(v);
   ControlParameters control{};
   control.wheelbase_m = 0.18;
   control.control_point_offset_m = 0.0;
@@ -119,6 +124,7 @@ int main(int argc, char ** argv)
 
   double previous_steering = std::nan("");
   double previous_speed = 0.0;
+  LanePickMemory memory{};
   const double dt = 1.0 / 15.0;
 
   std::string line;
@@ -162,9 +168,9 @@ int main(int argc, char ** argv)
       else if (key == "line2") lanes.white_line2 = lane;
     }
 
-    const auto pick = PickLane(lanes, obstacles, planning);
+    const auto pick = PickLane(lanes, obstacles, planning, &memory, dt, speed);
     if (!pick.valid) {
-      std::cout << frame++ << "\tnone\tnan\t0\t0\n";
+      std::cout << frame++ << "\tnone\tnan\t0\t0\tnone\t0\t0\t0\n";
       previous_steering = std::nan("");
       continue;
     }
@@ -176,7 +182,9 @@ int main(int argc, char ** argv)
     std::cout << frame++ << '\t' << SourceName(pick.source) << '\t'
               << command.steering_angle_rad << '\t'
               << command.linear_velocity_mps << '\t'
-              << pick.obstacles_on_road << '\n';
+              << pick.obstacles_on_road << '\t'
+              << SourceName(pick.desired) << '\t' << pick.corner_deg << '\t'
+              << pick.target_step << '\t' << (pick.holding ? 1 : 0) << '\n';
   }
   return 0;
 }

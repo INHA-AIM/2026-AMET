@@ -71,6 +71,10 @@ public:
     if (preview_cost_spread_candidates < 0) throw std::invalid_argument("preview_cost_spread_candidates must be non-negative");
     planning_parameters_.preview_cost_spread_candidates = static_cast<std::size_t>(preview_cost_spread_candidates);
     planning_parameters_.preview_cost_spread_decay = declare_parameter<float64>("preview_cost_spread_decay", 0.65);
+    //: 다섯 경로 선택의 시험용 손잡이. 셋 다 0 이면 이전 동작으로 돌아간다.
+    planning_parameters_.corner_inside_deg = declare_parameter<float64>("corner_inside_deg", 20.0);
+    planning_parameters_.lane_hold_scale = declare_parameter<float64>("lane_hold_scale", 1.0);
+    planning_parameters_.avoid_margin_m = declare_parameter<float64>("avoid_margin_m", 0.06);
     avoidance_direction_hold_sec_ = declare_parameter<float64>("avoidance_direction_hold_sec", 0.80);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
@@ -205,6 +209,7 @@ private:
   {
     publisher_->publish(geometry_msgs::msg::Twist{});
     previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0;
+    lane_pick_memory_ = LanePickMemory{};
     if (reason != last_reported_state_) {RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str()); last_reported_state_ = reason;}
   }
 
@@ -306,7 +311,7 @@ private:
     const LanePickResult pick = PickLane(
       snapshot.perceived_lanes,
       enable_avoidance_ ? snapshot.obstacles : std::vector<Obstacle2D>{},
-      planning_parameters_);
+      planning_parameters_, &lane_pick_memory_, dt, snapshot.measured_speed_mps);
     if (!pick.valid) return PublishStop("no usable perceived lane");
     snapshot.reference_lane = pick.lane;
     snapshot.selected_lane = pick.lane;
@@ -349,6 +354,7 @@ private:
   int held_avoidance_direction_{0};
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
+  LanePickMemory lane_pick_memory_{};
   std::string last_reported_state_;
   rclcpp::Subscription<amet_msgs::msg::PlanningLaneResult>::SharedPtr lane_subscription_;
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;

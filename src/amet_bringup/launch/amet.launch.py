@@ -47,6 +47,9 @@ def _launch_nodes(context):
         ("minimum_speed_mps", float),
         ("maximum_speed_mps", float),
         ("start_timeout_sec", float),
+        ("corner_inside_deg", float),
+        ("lane_hold_scale", float),
+        ("avoid_margin_m", float),
     ):
         raw = LaunchConfiguration(name).perform(context)
         if raw:
@@ -260,6 +263,32 @@ def generate_launch_description():
                     "0=신호등 보지 않고 즉시 출발(traffic_light_source:=off 와 함께), "
                     "5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발. "
                     "인식이 실패해도 주행 시험이 멈추지 않게 기본을 유한하게 둔다"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "corner_inside_deg", default_value="",
+                description=(
+                    "코너에서 안쪽 선을 노리기 시작하는 코리도 방위각(도). 비우면 "
+                    "config 값(20). 0 이면 항상 도로 중앙. 20 도를 넘으면 안쪽으로 "
+                    "한 칸, 40 도를 넘으면 두 칸을 목표로 잡는다 — 바깥으로 밀린 뒤 "
+                    "되돌리는 것보다 처음부터 안쪽에 붙는 편이 싸기 때문. "
+                    "떨면 30 으로 올리거나 0 으로 꺼서 원인을 가른다"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "lane_hold_scale", default_value="",
+                description=(
+                    "선을 바꿀 때 경유 칸에 머무는 시간의 배율. 비우면 config 값(1.0). "
+                    "0 이면 경유 없이 곧바로 목표 칸으로 간다(이전 동작). 실제 점유 "
+                    "시간은 속도에 반비례한다 — v=0.30 이면 1.75 s, v=0.60 이면 0.88 s"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "avoid_margin_m", default_value="",
+                description=(
+                    "장애물을 확실히 비켜가려고 최소 여유에 더 얹는 값(m). 비우면 "
+                    "config 값(0.06). 0 이면 문턱을 간신히 넘는 선도 통과로 쳐서 "
+                    "중앙선을 유지한 채 콘을 스친다 — 실차에서 실제로 그랬다"
                 ),
             ),
             DeclareLaunchArgument(

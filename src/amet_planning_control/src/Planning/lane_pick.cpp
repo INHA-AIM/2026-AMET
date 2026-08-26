@@ -76,7 +76,14 @@ std::vector<Obstacle2D> KeepObstaclesOnRoad(
       kept.push_back(obstacle);
       continue;
     }
-    if (grid.data[y_index * grid.width + x_index] != 0) continue;
+    if (grid.data[y_index * grid.width + x_index] != 0) {
+      // 가까운 곳에서 "도로 아님"은 믿는다. 먼 곳에서는 못 믿는다 — BEV 에서
+      // 10 cm 가 1.5 m 밖이면 1.6 픽셀, 2.0 m 밖이면 0.9 픽셀이라 도로 경계가
+      // 한 픽셀 흔들리는 것만으로 콘이 도로 밖으로 판정된다. 지평을 1.80 m 로
+      // 늘린 것은 미리 반응하기 위한 것인데, 거기서 마스크를 그대로 믿으면
+      // 늘린 만큼이 그대로 버려진다.
+      if (obstacle.x <= c_LANE_PICK_MASK_TRUST_M) continue;
+    }
     kept.push_back(obstacle);
   }
   return kept;
@@ -98,11 +105,54 @@ float64 PathObstacleClearance(
   return worst;
 }
 
+int LaneStep(LaneSource source) noexcept
+{
+  switch (source) {
+    case LaneSource::kWhiteRight: return -2;
+    case LaneSource::kWhiteLine2: return -1;
+    case LaneSource::kWhiteLine1: return +1;
+    case LaneSource::kWhiteLeft: return +2;
+    default: return 0;               // yellow, white_center, none = 도로 중앙
+  }
+}
+
+float64 LaneHoldSeconds(float64 speed_mps, float64 scale) noexcept
+{
+  if (scale <= 0.0) return 0.0;
+  if (!IsFinite(speed_mps) || speed_mps <= 0.05) return c_LANE_PICK_HOLD_MAX_SEC * scale;
+  return scale * std::clamp(c_LANE_PICK_STEP_TRAVEL_M / speed_mps,
+    c_LANE_PICK_HOLD_MIN_SEC, c_LANE_PICK_HOLD_MAX_SEC);
+}
+
+float64 CorridorTurnDegrees(const std::vector<Point2D> & path) noexcept
+{
+  // 첫 점에서 끝 점으로 그은 현(chord)의 방위각. 국소 heading 차를 쓰지 않는
+  // 것은 그것이 잡음이기 때문이다 — 위 헤더의 실측을 볼 것.
+  if (path.size() < 4U) return 0.0;
+  const float64 dx = path.back().x - path.front().x;
+  const float64 dy = path.back().y - path.front().y;
+  if (std::hypot(dx, dy) < 0.2) return 0.0;
+  return std::atan2(dy, dx) * 180.0 / c_PI;
+}
+
+int CornerTargetStep(float64 turn_deg, float64 threshold_deg) noexcept
+{
+  // 코너 안쪽을 노린다. 바깥으로 밀리고 나서 되돌리는 것보다, 처음부터 안쪽에
+  // 붙는 편이 최소 회전반경 0.4945 m 인 차에게 훨씬 싸다 — 도로 반폭이 0.36 m
+  // 이므로 안쪽 한 칸(0.18 m)만 옮겨도 필요 곡률이 눈에 띄게 떨어진다.
+  // 연속 코너에서 바깥으로 밀리지 않는 것도 같은 이유다.
+  if (threshold_deg <= 0.0 || !IsFinite(turn_deg)) return 0;
+  const float64 magnitude = std::abs(turn_deg);
+  if (magnitude < threshold_deg) return 0;
+  const int inside = turn_deg > 0.0 ? +1 : -1;   // 왼쪽으로 굽으면 안쪽이 왼쪽
+  return magnitude >= 2.0 * threshold_deg ? 2 * inside : inside;
+}
+
 LanePickResult PickLane(
   const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters)
+  const PlanningParameters & parameters, LanePickMemory * memory,
+  float64 dt_sec, float64 speed_mps)
 {
-  (void)parameters;
   LanePickResult result;
   result.obstacles_seen = obstacles.size();
   const auto on_road = KeepObstaclesOnRoad(obstacles, lanes.drivable_grid);
@@ -113,6 +163,9 @@ LanePickResult PickLane(
     IsUsableReferenceLane(lanes.yellow) ? lanes.yellow.path
     : (IsUsableReferenceLane(lanes.white_center) ? lanes.white_center.path
                                                  : std::vector<Point2D>{});
+
+  result.corner_deg = CorridorTurnDegrees(centre_path);
+  result.target_step = CornerTargetStep(result.corner_deg, parameters.corner_inside_deg);
 
   const std::pair<LaneSource, const PlanningLane *> order[] = {
     {LaneSource::kYellow, &lanes.yellow},
@@ -128,23 +181,39 @@ LanePickResult PickLane(
     LanePickCandidate candidate;
     candidate.source = source;
     candidate.lane = lane;
+    candidate.step = LaneStep(source);
     candidate.mean_abs_offset_m = DeviationFromCentre(lane->path, centre_path);
     candidate.obstacle_clearance_m = PathObstacleClearance(lane->path, on_road);
     candidate.clear = candidate.obstacle_clearance_m >= c_LANE_PICK_CLEARANCE_M;
+    candidate.clear_with_margin = candidate.obstacle_clearance_m >=
+      c_LANE_PICK_CLEARANCE_M + std::max(parameters.avoid_margin_m, 0.0);
     result.candidates.push_back(candidate);
   }
   if (result.candidates.empty()) return result;
 
-  // Prefer a lane that clears every obstacle; among those, the one that keeps
-  // the car nearest the middle of the road.  Falling back to "least bad" rather
-  // than stopping is deliberate: a stop on a track with nowhere to go is worse
-  // than brushing past, and the controller still has its own limits.
-  const LanePickCandidate * best = nullptr;
-  for (const auto & candidate : result.candidates) {
-    if (!candidate.clear) continue;
-    if (best == nullptr || candidate.mean_abs_offset_m < best->mean_abs_offset_m) {
-      best = &candidate;
-    }
+  // 목표 칸에서 가장 가까운 것을 고른다. 장애물이 없으면 목표는 0(도로 중앙)
+  // 이거나 코너 안쪽이고, 있으면 그 중 확실히 비켜가는 것부터 본다.
+  const auto pick_nearest_to_target = [&](bool (*accept)(const LanePickCandidate &)) {
+      const LanePickCandidate * best = nullptr;
+      float64 best_cost = 0.0;
+      for (const auto & candidate : result.candidates) {
+        if (!accept(candidate)) continue;
+        // 같은 칸이 둘(yellow/white_center)일 때는 중앙에서 덜 벗어난 쪽.
+        const float64 cost = std::abs(candidate.step - result.target_step) +
+          0.001 * candidate.mean_abs_offset_m;
+        if (best == nullptr || cost < best_cost) {best = &candidate; best_cost = cost;}
+      }
+      return best;
+    };
+
+  // 세 단계로 물러선다. 확실히 비켜가는 선 -> 겨우 비켜가는 선 -> 가장 덜 나쁜
+  // 선. 실차에서 첫 콘을 스친 것은 두 번째 단계가 첫 번째보다 먼저 걸렸기
+  // 때문이다: 여유가 문턱을 간신히 넘는 중앙선이 "통과"로 판정돼 옆 선으로
+  // 옮길 이유가 없어졌다. 마진을 둔 단계를 앞에 놓으면 line1/line2 를 고른다.
+  const LanePickCandidate * best =
+    pick_nearest_to_target([](const LanePickCandidate & c) {return c.clear_with_margin;});
+  if (best == nullptr) {
+    best = pick_nearest_to_target([](const LanePickCandidate & c) {return c.clear;});
   }
   if (best == nullptr) {
     for (const auto & candidate : result.candidates) {
@@ -155,6 +224,53 @@ LanePickResult PickLane(
       }
     }
   }
+  result.desired = best->source;
+
+  // 한 칸씩 경유한다. 목적지가 두 칸 떨어져 있으면 옆 칸을 먼저 거치고, 거기서
+  // 속도에 맞는 시간만큼 머문 다음에 계속 간다. 직진 중에는 중앙 칸의 점유
+  // 시간이 이미 한참 쌓여 있으므로 회피 시작은 즉시 일어난다 — 점유 조건이
+  // 무는 것은 방금 도착한 경유 칸뿐이다.
+  if (memory != nullptr) {
+    const int held_step = LaneStep(memory->held);
+    const bool held_usable = std::any_of(result.candidates.begin(), result.candidates.end(),
+      [&](const LanePickCandidate & c) {return c.source == memory->held;});
+    if (memory->held == LaneSource::kNone || !held_usable) {
+      memory->held = best->source;
+      memory->held_for_sec = 0.0;
+    } else if (best->step != held_step) {
+      const LanePickCandidate * current = nullptr;
+      for (const auto & candidate : result.candidates) {
+        if (candidate.source == memory->held) current = &candidate;
+      }
+      // 지금 칸이 위험하면 점유 시간을 기다리지 않는다. 안전이 조향감을 이긴다.
+      const bool must_leave = current != nullptr && !current->clear;
+      if (!must_leave &&
+        memory->held_for_sec < LaneHoldSeconds(speed_mps, parameters.lane_hold_scale))
+      {
+        result.holding = true;
+        best = current;
+      } else {
+        const int step_towards = best->step > held_step ? +1 : -1;
+        const int next_step = held_step + step_towards;
+        const LanePickCandidate * via = nullptr;
+        for (const auto & candidate : result.candidates) {
+          if (candidate.step == next_step &&
+            (via == nullptr || candidate.mean_abs_offset_m < via->mean_abs_offset_m))
+          {
+            via = &candidate;
+          }
+        }
+        if (via != nullptr) best = via;
+        memory->held = best->source;
+        memory->held_for_sec = 0.0;
+      }
+    }
+    if (!result.holding && memory->held == best->source) {
+      memory->held_for_sec += std::max(dt_sec, 0.0);
+    }
+    memory->held = best->source;
+  }
+
   result.valid = true;
   result.source = best->source;
   result.lane = *best->lane;

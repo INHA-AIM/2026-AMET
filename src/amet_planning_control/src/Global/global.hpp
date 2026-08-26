@@ -111,6 +111,13 @@ struct PlanningParameters
   float64 long_preview_horizon_m{1.80};
   std::size_t preview_cost_spread_candidates{2U};
   float64 preview_cost_spread_decay{0.65};
+
+  //: 다섯 경로 선택의 시험용 손잡이. 셋 다 0 으로 두면 이전 동작(중앙 고정,
+  //: 즉시 전환, 최소 여유만)으로 돌아간다 — 실차에서 무엇 때문에 달라졌는지
+  //: 하나씩 가를 수 있어야 한다.
+  float64 corner_inside_deg{20.0};      // 0 이면 코너 안쪽 편향 없음
+  float64 lane_hold_scale{1.0};         // 0 이면 경유 점유 시간 없음
+  float64 avoid_margin_m{0.06};         // 0 이면 마진 없이 최소 여유만
 };
 
 // ==================== 출발 신호 게이트 ====================

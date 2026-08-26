@@ -98,6 +98,39 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 실패해도 주행 시험이 멈추지 않는다.** 시간으로 열렸으면 로그에
 `started on the 5.0s timeout without a GREEN latch` 가 찍힌다.
 
+### T4b. 선 선택 손잡이 가르기
+
+08-26 bag 에서 세 가지를 바꿨다. **하나씩 꺼서** 무엇 때문에 달라졌는지 가른다.
+셋 다 0 이면 그날 실차에서 돌던 동작 그대로다.
+
+```bash
+#: 그날 실차 동작으로 되돌리기 (셋 다 끈다)
+ros2 launch amet_bringup amet.launch.py profile:=vehicle road_source:=sem \
+  enable_motion:=true traffic_light_source:=off start_timeout_sec:=0 \
+  corner_inside_deg:=0 lane_hold_scale:=0 avoid_margin_m:=0
+
+#: 코너 안쪽 편향만 빼기 (회피 개선만 시험)
+ros2 launch amet_bringup amet.launch.py profile:=vehicle road_source:=sem \
+  enable_motion:=true traffic_light_source:=off start_timeout_sec:=0 \
+  corner_inside_deg:=0
+
+#: 코너가 과하면 임계를 올린다 (20 -> 30 이면 안쪽 목표가 26.9% -> 16.9%)
+  corner_inside_deg:=30
+```
+
+같은 bag(`20260826_094102`, 2347 프레임) 재생으로 잰 것:
+
+| 설정 | 중앙 주행 | 선 전환 | 조향 포화 | 조향 반전 |
+|---|---|---|---|---|
+| 셋 다 off (그날 동작) | 87.6% | 93 회 | 9.0% | 1.73 Hz |
+| 마진 + 경유 | 77.5% | **74 회** | 9.3% | 1.59 Hz |
+| 기본값 (코너까지) | 56.7% | 116 회 | 13.3% | **1.53 Hz** |
+
+**경유가 전환 횟수를 148 → 74 회로 반토막낸다**(마진만 켠 중간 단계가 148 회다).
+코너 편향은 조향 포화를 9.3 → 13.3% 로 올리는데, 재생은 오픈루프라 안쪽 선을
+탔을 때 **코너가 실제로 쉬워지는 이득은 잡히지 않고 비용만 보인다.** 그래서
+실차에서 판단해야 하고, 그러라고 손잡이로 뺐다.
+
 ### T5. 속도 올리기
 
 T2~T4 가 되면 속도만 올려 같은 명령을 다시 돌린다.
@@ -131,6 +164,9 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 | `cruise_speed_mps` | 0.30 | 순항 속도 |
 | `minimum_speed_mps` | 0.15 | 코너·곡률 감속의 하한. 0 이면 하한 없음 |
 | `maximum_speed_mps` | 2.00 | 상한 |
+| `corner_inside_deg` | 20.0 | 코너 안쪽 선을 노리기 시작하는 방위각. `0` 이면 항상 중앙 |
+| `lane_hold_scale` | 1.0 | 경유 칸 점유 시간 배율. `0` 이면 경유 없이 곧바로 |
+| `avoid_margin_m` | 0.06 | 확실히 비켜가려고 최소 여유에 얹는 값. `0` 이면 이전 동작 |
 | `road_source` | cv | `sem` 이 이번에 시험할 학습 기반 인지 |
 | `traffic_light_source` | roi | `off` 면 신호등 노드를 안 띄움 |
 | `enable_motion` | false | true 라야 실제로 바퀴가 돈다 |
