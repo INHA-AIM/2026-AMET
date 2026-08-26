@@ -62,10 +62,26 @@ class TrafficLightRoiNode(Node):
     def __init__(self) -> None:
         super().__init__("traffic_light_roi")
 
-        roi = self.declare_parameter("roi", list(tlr.DEFAULT_ROI)).value
-        if len(roi) != 4:
-            raise ValueError(f"roi must be [x0, y0, x1, y1], got {roi}")
-        self._roi = tuple(int(value) for value in roi)
+        # 창은 이름으로 고른다.  기본 current 는 08-25 실측 램프 위치에 맞춘
+        # 가장 좁은 창이고 오검이 제일 적다.  새 세팅에서 램프가 창을 벗어나
+        # 인식이 안 되면 roi_preset:=wide 로 넓힌다 — 좌표를 외울 필요 없이.
+        # roi 를 직접 주면 그쪽이 이긴다(창을 새로 재서 고정할 때).
+        preset = str(self.declare_parameter("roi_preset", "current").value)
+        if preset not in tlr.ROI_PRESETS:
+            raise ValueError(
+                f"roi_preset must be one of {sorted(tlr.ROI_PRESETS)}, got {preset}")
+        # 기본값은 빈 리스트가 아니라 넓이 0 인 상자다. rclpy 는 빈 리스트를
+        # BYTE_ARRAY 로 추론하고 나중에 정수 넷을 주면 거부한다 — 기본값에
+        # 정수를 넣어야 INTEGER_ARRAY 로 잡힌다.
+        roi = self.declare_parameter("roi", [0, 0, 0, 0]).value
+        if any(int(value) for value in roi):
+            if len(roi) != 4:
+                raise ValueError(f"roi must be [x0, y0, x1, y1], got {roi}")
+            self._roi = tuple(int(value) for value in roi)
+            preset = "custom"
+        else:
+            self._roi = tlr.ROI_PRESETS[preset]
+        self._roi_preset = preset
         self._confirm_frames = int(
             self.declare_parameter("confirm_frames", DEFAULT_CONFIRM_FRAMES).value)
         self._publish_debug = bool(self.declare_parameter("publish_debug", True).value)
@@ -87,7 +103,8 @@ class TrafficLightRoiNode(Node):
             CompressedImage, CAMERA_TOPIC, self._on_frame, qos_profile_sensor_data)
 
         self.get_logger().info(
-            f"roi={self._roi} confirm_frames={self._confirm_frames} -> {flag_topic}"
+            f"roi={self._roi} ({self._roi_preset}) "
+            f"confirm_frames={self._confirm_frames} -> {flag_topic}"
             + ("" if flag_topic == "/traffic_light/green_flag"
                else "  (comparison topic; not the one the planner reads)"))
 

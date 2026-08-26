@@ -151,6 +151,7 @@ def _launch_nodes(context):
                 executable="traffic_light_roi_node",
                 name="traffic_light_roi",
                 output="screen",
+                parameters=[{"roi_preset": LaunchConfiguration("roi_preset")}],
                 remappings=[
                     ("/traffic_light/green_flag_roi", "/traffic_light/green_flag"),
                 ],
@@ -264,6 +265,15 @@ def generate_launch_description():
                     "5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발. "
                     "인식이 실패해도 주행 시험이 멈추지 않게 기본을 유한하게 둔다"
                 ),
+            ),
+            DeclareLaunchArgument(
+                "roi_preset", default_value="current",
+                choices=["current", "wide", "wider"],
+                description=(
+                    "신호등을 찾는 창. current=08-25 실측 램프 위치에 맞춘 좁은 창"
+                    "(기본, 오검 최소). 새 세팅에서 램프가 창을 벗어나 인식이 안 "
+                    "되면 wide 로 넓힌다 — 넓히면 관중석과 형광 라바콘이 같이 "
+                    "들어와 오검이 19 -> 48 프레임으로 는다"),
             ),
             DeclareLaunchArgument(
                 "corner_inside_deg", default_value="",
