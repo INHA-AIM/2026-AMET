@@ -7,8 +7,26 @@
 차량 드라이버는 수정하지 않습니다.
 
 대회 환경은 `/home/physicar/physicar_ws/run.sh`를 source하여 팀 코드를 실행합니다.
-저장소의 진입 스크립트를 해당 위치에 배치하거나, 저장소의 스크립트를 호출하는 짧은
-연결 스크립트를 둡니다. 실행 동작은 다음 환경 변수로 선택합니다.
+그 위치에는 저장소 `run.sh`를 찾아 실행하기만 하는 shim을 설치합니다. 워크스페이스
+루트에 파이프라인 로직 사본을 두면 저장소만 갱신됐을 때 낡은 사본이 조용히 실패합니다.
+
+```bash
+# 차량/Codespace를 새로 세팅한 뒤 한 번만 실행한다.
+/home/physicar/physicar_ws/2026-AMET/scripts/install_ws_entrypoint.sh
+```
+
+설치 후 대회 공식 명령은 아래 한 줄이며, 인자도 환경 변수도 필요 없습니다.
+(vehicle 프로파일, 실주행, 초록불 대기가 기본값입니다.)
+
+```bash
+source /home/physicar/physicar_ws/run.sh
+```
+
+shim은 저장소를 `~/physicar_ws/2026-AMET` 또는 `~/physicar_ws/src/2026-AMET`에서
+찾습니다. 다른 경로에 클론했다면 `AMET_REPO_DIR`로 지정합니다. source 되어도
+운영진 셸을 종료시키지 않고, 결과 코드는 `AMET_LAST_STATUS`에 남습니다.
+
+개발·모의주행용 override는 다음 환경 변수로 선택합니다.
 
 ```bash
 AMET_PROFILE=sim AMET_ENABLE_MOTION=false \

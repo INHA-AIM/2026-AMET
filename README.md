@@ -59,6 +59,11 @@ ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py enable_motion:=false
 AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
 ```
 
+대회 공식 실행 명령은 `source /home/physicar/physicar_ws/run.sh` 한 줄입니다. 그
+경로에는 저장소 `run.sh`로 위임하는 shim을 설치해 두며, 세팅 직후 한 번만
+`scripts/install_ws_entrypoint.sh`를 실행하면 됩니다. 자세한 내용은
+[운영 지침](docs/operations.md)을 참고합니다.
+
 ## 카메라 데이터 수집
 
 `tools/perception/data_collection/`에는 `/camera/image_raw/compressed` ROS 2

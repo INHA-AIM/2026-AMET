@@ -25,7 +25,13 @@ import cv2
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (
+    DurabilityPolicy,
+    HistoryPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+    qos_profile_sensor_data,
+)
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool
 
@@ -44,6 +50,18 @@ DEFAULT_CONFIRM_FRAMES = 2
 #: late.  Matches the shape of 원태's node so the two behave alike downstream.
 FLAG_HOLD_SEC = 5.0
 FLAG_PERIOD_SEC = 1.0 / 15.0
+
+#: 판단·제어(``amet_planning_control``)는 출발 신호를
+#: ``rclcpp::QoS(1).reliable().transient_local()`` 로 구독한다. 여기서 기본
+#: QoS(volatile)로 발행하면 DURABILITY 불일치로 초록 신호가 한 건도 전달되지
+#: 않아 차가 영원히 출발하지 않는다. ``opencv/traffic_light.py`` 와 같은
+#: 표준을 쓴다.
+FLAG_QOS = QoSProfile(
+    history=HistoryPolicy.KEEP_LAST,
+    depth=1,
+    reliability=ReliabilityPolicy.RELIABLE,
+    durability=DurabilityPolicy.TRANSIENT_LOCAL,
+)
 
 
 class TrafficLightRoiNode(Node):
@@ -68,7 +86,7 @@ class TrafficLightRoiNode(Node):
         self._frames = 0
         self._first_green_stamp = None
 
-        self._flag_pub = self.create_publisher(Bool, flag_topic, 10)
+        self._flag_pub = self.create_publisher(Bool, flag_topic, FLAG_QOS)
         self._debug_pub = (
             self.create_publisher(CompressedImage, "/traffic_light/debug_roi/compressed", 1)
             if self._publish_debug else None)
