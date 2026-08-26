@@ -76,12 +76,12 @@ RED2_HIGH = np.array(
 # V : 191 ~ 255
 
 GREEN_LOW = np.array(
-    [34, 113, 191],
+    [20, 152, 205],
     dtype=np.uint8
 )
 
 GREEN_HIGH = np.array(
-    [85, 255, 255],
+    [78, 255, 255],
     dtype=np.uint8
 )
 
