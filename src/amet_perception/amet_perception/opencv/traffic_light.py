@@ -65,17 +65,17 @@ RED2_HIGH = np.array(
 
 
 # GREEN
-# H : 51 ~ 70
-# S : 141 ~ 255
-# V : 197 ~ 255
+# H : 20 ~ 78
+# S : 152 ~ 255
+# V : 205 ~ 255
 
 GREEN_LOW = np.array(
-    [51, 141, 197],
+    [20, 152, 205],
     dtype=np.uint8
 )
 
 GREEN_HIGH = np.array(
-    [70, 255, 255],
+    [78, 255, 255],
     dtype=np.uint8
 )
 
