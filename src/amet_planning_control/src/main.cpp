@@ -157,6 +157,14 @@ public:
       [this]() {run_config_publisher_->publish(run_config_message_);});
     RCLCPP_WARN(get_logger(), "run_config: %s", run_config_message_.data.c_str());
 
+    // 지금까지 "Publishing stop: ..."/"Tracking ..."/속도 조절기 내역이 /rosout
+    // 로만 나가는데, 녹화 스크립트가 /rosout 을 기본 제외한다 — bag 만으로는
+    // 언제 왜 멈췄는지, 어느 순간 무엇이 속도를 눌렀는지 재구성할 수 없었다
+    // (2026-08-26 세션 분석 때 이 구멍 때문에 원인을 못 좁혔다). 매 주기
+    // publish 하는 순수 진단 토픽으로 뺀다 — 판단 로직은 손대지 않는다.
+    diag_publisher_ = create_publisher<std_msgs::msg::String>(
+      "/amet/planning_diag", rclcpp::QoS(10));
+
     timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::duration<float64>(1.0 / rate)), std::bind(&ControlNode::RunPlanningAndControl, this));
     last_control_time_ = steady_clock_.now();
@@ -243,13 +251,47 @@ private:
   }
 
   // 안전 조건이 깨졌을 때 영속 상태를 초기화하고 0 속도 명령을 보낸다.
-  void PublishStop(const std::string & reason)
+  void PublishStop(const std::string & reason, const CorridorGuardReport * guard = nullptr)
   {
     publisher_->publish(geometry_msgs::msg::Twist{});
     previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0;
     lane_pick_memory_ = LanePickMemory{};
     corridor_guard_.Reset();
     if (reason != last_reported_state_) {RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str()); last_reported_state_ = reason;}
+    PublishDiag(reason, nullptr, guard, nullptr);
+  }
+
+  // /rosout 없이도 bag 만으로 "언제 왜 멈췄는지 / 무엇을 추종 중이었는지 /
+  // 조절기의 어느 항이 속도를 눌렀는지"를 재구성할 수 있게 매 주기 낸다.
+  void PublishDiag(
+    const std::string & state, const LanePickResult * pick,
+    const CorridorGuardReport * guard, const SpeedGovernorReport * governor)
+  {
+    std::ostringstream out;
+    out.setf(std::ios::fixed); out.precision(3);
+    out << "{\"state\":\"" << state << "\"";
+    if (pick != nullptr) {
+      out << ",\"source\":\"" << std::string(LaneSourceName(pick->source)) << "\""
+          << ",\"holding\":" << (pick->holding ? "true" : "false")
+          << ",\"obstacles_on_road\":" << pick->obstacles_on_road
+          << ",\"corner_deg\":" << pick->corner_deg;
+    }
+    if (guard != nullptr) {
+      out << ",\"corridor_curvature\":" << guard->curvature
+          << ",\"corridor_infeasible\":" << (guard->infeasible ? "true" : "false")
+          << ",\"corridor_from_memory\":" << (guard->filled_from_memory ? "true" : "false");
+    }
+    if (governor != nullptr) {
+      out << ",\"speed_curvature_limit\":" << governor->curvature_limit_mps
+          << ",\"speed_visibility_limit\":" << governor->visibility_limit_mps
+          << ",\"speed_width_limit\":" << governor->width_limit_mps
+          << ",\"speed_obstacle_limit\":" << governor->obstacle_limit_mps
+          << ",\"speed_blended\":" << governor->blended_mps;
+    }
+    out << "}";
+    std_msgs::msg::String message;
+    message.data = out.str();
+    diag_publisher_->publish(message);
   }
 
   // 계산된 제어값을 공식 /cmd_vel Twist 메시지로 변환해 전송한다.
@@ -363,7 +405,7 @@ private:
       snapshot.perceived_lanes,
       enable_avoidance_ ? snapshot.obstacles : std::vector<Obstacle2D>{},
       planning_parameters_, &lane_pick_memory_, dt, snapshot.measured_speed_mps);
-    if (!pick.valid) return PublishStop("no usable perceived lane");
+    if (!pick.valid) return PublishStop("no usable perceived lane", &guard);
     snapshot.reference_lane = pick.lane;
     snapshot.selected_lane = pick.lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
@@ -410,6 +452,7 @@ private:
         pick.obstacles_on_road, pick.obstacles_seen);
       last_reported_state_ = tracking_state;
     }
+    PublishDiag("driving", &pick, &guard, &governor_report);
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
@@ -457,6 +500,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr run_config_publisher_;
   std_msgs::msg::String run_config_message_;
   rclcpp::TimerBase::SharedPtr run_config_timer_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr diag_publisher_;
   LanePickMemory lane_pick_memory_{};
   CorridorGuard corridor_guard_{};
   CorridorGuardParameters corridor_guard_parameters_{};
