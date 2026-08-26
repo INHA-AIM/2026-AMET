@@ -59,8 +59,9 @@ ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py enable_motion:=false
 AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
 ```
 
-대회 공식 실행 명령은 `source /home/physicar/physicar_ws/run.sh` 한 줄입니다. 그
-경로에는 저장소 `run.sh`로 위임하는 shim을 설치해 두며, 세팅 직후 한 번만
+대회 공식 실행 명령은 `source /home/physicar/physicar_ws/run.sh` 한 줄입니다. 신호등이
+없는 자리에서 거동만 볼 때는 `./run_1.sh`를 쓰면 신호등 인지 없이 즉시 출발합니다.
+워크스페이스 루트에는 저장소 스크립트로 위임하는 shim을 설치해 두며, 세팅 직후 한 번만
 `scripts/install_ws_entrypoint.sh`를 실행하면 됩니다. 자세한 내용은
 [운영 지침](docs/operations.md)을 참고합니다.
 

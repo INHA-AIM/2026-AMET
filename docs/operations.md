@@ -15,12 +15,35 @@
 /home/physicar/physicar_ws/2026-AMET/scripts/install_ws_entrypoint.sh
 ```
 
-설치 후 대회 공식 명령은 아래 한 줄이며, 인자도 환경 변수도 필요 없습니다.
-(vehicle 프로파일, 실주행, 초록불 대기가 기본값입니다.)
+설치되는 진입점은 두 개이고, shim은 자기 이름을 보고 저장소의 같은 이름 스크립트로
+위임합니다.
+
+| 명령 | 용도 | 출발 조건 |
+| --- | --- | --- |
+| `source /home/physicar/physicar_ws/run.sh` | 대회 본선 | 신호등 초록 확인 후 출발 |
+| `/home/physicar/physicar_ws/run_1.sh` | 연습·거동 시험 | 신호등 없이 즉시 출발 |
+
+대회 공식 명령은 인자도 환경 변수도 필요 없습니다. vehicle 프로파일, 실주행,
+초록불 대기가 기본값입니다.
 
 ```bash
 source /home/physicar/physicar_ws/run.sh
 ```
+
+신호등이 없거나 안 들어오는 자리에서 거동만 볼 때는 `run_1.sh`를 씁니다. 같은
+파이프라인에서 신호등 인지 노드를 띄우지 않고(`AMET_START_DETECTOR=false`) 출발
+게이트를 처음부터 열어둘 뿐(`AMET_START_TIMEOUT_SEC=0.0`), 센서 stale 정지와 장애물
+감속·회피 같은 안전 로직은 그대로입니다. 게이트가 열려 있으므로 차선과 odometry가
+유효해지는 즉시 차가 움직입니다. 실차에서는 바퀴를 띄우거나 비상정지를 잡을 수 있는
+상태에서 실행합니다. 정지 상태로 인지·경로만 보려면 모터를 끕니다.
+
+```bash
+./run_1.sh                                # 신호등 없이 즉시 출발
+AMET_ENABLE_MOTION=false ./run_1.sh       # 움직이지 않고 인지·경로만 확인
+```
+
+로그의 `start_gate=` 로 어느 쪽인지 확인할 수 있습니다. `GREEN ONLY` 면 `run.sh`,
+`IMMEDIATE` 면 `run_1.sh` 입니다.
 
 shim은 저장소를 `~/physicar_ws/2026-AMET` 또는 `~/physicar_ws/src/2026-AMET`에서
 찾습니다. 다른 경로에 클론했다면 `AMET_REPO_DIR`로 지정합니다. source 되어도
