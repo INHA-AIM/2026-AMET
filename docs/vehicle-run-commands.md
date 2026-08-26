@@ -8,8 +8,8 @@
 AMET_ENABLE_MOTION=true source ./run.sh
 ```
 
-`AMET_START_TIMEOUT` 기본은 **20초** — 그 안에 초록이 오면 그때, 안 오면 신호등
-인식 실패로 판단하고 20초 뒤 그냥 출발한다(빨간불 출발 10초 페널티보다 그 자리에
+`AMET_START_TIMEOUT` 기본은 **40초** — 그 안에 초록이 오면 그때, 안 오면 신호등
+인식 실패로 판단하고 40초 뒤 그냥 출발한다(빨간불 출발 10초 페널티보다 그 자리에
 멈춰 있는 게 더 나쁘다는 판단). 초록만 기다리게 하려면 `AMET_START_TIMEOUT=-1`
 을 명시적으로 준다.
 
@@ -19,7 +19,7 @@ AMET_ENABLE_MOTION=true source ./run.sh
 | `AMET_ENABLE_MOTION` | **false** | `true` 라야 바퀴가 돈다 |
 | `AMET_ROAD_SOURCE` | sem | 학습 기반 인지 |
 | `AMET_TRAFFIC_LIGHT` | wontae | `off` 면 신호등 노드를 안 띄움. `roi` 는 08-26 실차에서 안 돼서 기본에서 뺐다 |
-| `AMET_START_TIMEOUT` | (config 20) | `-1` 초록까지 무한정 / `0` 즉시 / `20` 20 초 뒤 자동(기본) |
+| `AMET_START_TIMEOUT` | (config 40) | `-1` 초록까지 무한정 / `0` 즉시 / `40` 40 초 뒤 자동(기본) |
 | `AMET_ROI_PRESET` | current | 신호등 창. 안 잡히면 `wide` |
 | `AMET_CRUISE_SPEED` / `AMET_MAXIMUM_SPEED` / `AMET_MINIMUM_SPEED` | (config) | 속도 |
 | `AMET_ENABLE_AVOIDANCE` | (config true) | `false` 면 항상 중앙 |
@@ -209,7 +209,7 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
   traffic_light_source:=wontae
 ```
 
-`start_timeout_sec` 기본은 **20초** — 그 안에 초록이 오면 그때, 안 오면 20초 뒤
+`start_timeout_sec` 기본은 **40초** — 그 안에 초록이 오면 그때, 안 오면 40초 뒤
 자동 출발한다(빨간불 출발 10초 페널티보다 못 움직이는 게 더 나쁘다는 판단).
 초록만 기다리게 하려면 `start_timeout_sec:=-1` 을 명시적으로 준다.
 
@@ -217,7 +217,7 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 
 | 인자 | 기본 | 뜻 |
 |---|---|---|
-| `start_timeout_sec` | 20.0 | `-1` 초록까지 무한정 / `0` 즉시 / `20` 20 초 뒤 자동(기본) |
+| `start_timeout_sec` | 40.0 | `-1` 초록까지 무한정 / `0` 즉시 / `40` 40 초 뒤 자동(기본) |
 | `enable_avoidance` | true | false 면 항상 중앙, `/obstacles` 신선도도 안 봄 |
 | `cruise_speed_mps` | 0.30 | 순항 속도 |
 | `minimum_speed_mps` | 0.15 | 코너·곡률 감속의 하한. 0 이면 하한 없음 |

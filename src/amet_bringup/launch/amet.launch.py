@@ -251,8 +251,8 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "start_timeout_sec", default_value="",
                 description=(
-                    "신호등을 몇 초 기다릴지. 비우면 config 값(20, 20초 안에 초록이 "
-                    "오면 그때, 안 오면 20초 뒤 자동 출발 — 인식 실패로 못 움직이는 "
+                    "신호등을 몇 초 기다릴지. 비우면 config 값(40, 40초 안에 초록이 "
+                    "오면 그때, 안 오면 40초 뒤 자동 출발 — 인식 실패로 못 움직이는 "
                     "것보다 낫다는 판단). -1=초록이 latch 될 때까지 무한정, "
                     "0=신호등 보지 않고 즉시 출발(traffic_light_source:=off 와 함께)"
                 ),

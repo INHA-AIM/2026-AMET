@@ -14,7 +14,7 @@
 #   AMET_ENABLE_MOTION    false(기본) | true      <- true 라야 바퀴가 돈다
 #   AMET_ROAD_SOURCE      sem(기본) | cv
 #   AMET_TRAFFIC_LIGHT    wontae(기본 — 08-26 실차에서 roi가 안 됨) | off | roi
-#   AMET_START_TIMEOUT    신호등을 몇 초 기다릴지(기본 20 — 안 오면 20초 뒤 자동 출발).
+#   AMET_START_TIMEOUT    신호등을 몇 초 기다릴지(기본 40 — 안 오면 40초 뒤 자동 출발).
 #                         -1=초록까지 무한정, 0=신호등 안 봄
 #   AMET_ROI_PRESET       current(기본) | wide | wider   신호등 창
 #   AMET_HSV_PRESET       measured(기본, 내가 bag 으로 잰 값) | wontae(원태가 손으로 딴 값)
@@ -33,7 +33,7 @@
 # 기본값 cruise 0.6 / max 0.8 에서 시작한다(config/system.yaml 값과 무관하게
 # 항상 이 값이 적용된다) — AMET_CRUISE_SPEED / AMET_MAXIMUM_SPEED 로 바꾼다.
 #
-# 본주행 한 줄 (AMET_START_TIMEOUT 기본 20초 — 안 주면 그대로 적용됨):
+# 본주행 한 줄 (AMET_START_TIMEOUT 기본 40초 — 안 주면 그대로 적용됨):
 #     AMET_ENABLE_MOTION=true source ./run.sh
 #
 # 녹화를 먼저 띄운 다음 이걸 여러 번 재실행한다. 녹화는 -a(전체 토픽)라
