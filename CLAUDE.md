@@ -232,6 +232,7 @@ PYTHONPATH=tools/perception/dataset python3 -m unittest discover -s tools/percep
 
 | 문서 | 언제 |
 |---|---|
+| [`docs/vehicle-run-commands.md`](docs/vehicle-run-commands.md) | **실차 연습 세션 — 브랜치 전환·녹화·시험 순서** |
 | [`docs/perception-s2-runbook.md`](docs/perception-s2-runbook.md) | **시뮬에서 수집을 처음 돌릴 때** |
 | [`docs/perception-primer.md`](docs/perception-primer.md) | 학습 모델·export 가 처음일 때 |
 | [`docs/perception-training-runbook.md`](docs/perception-training-runbook.md) | **로컬에서 학습을 돌릴 때 (조도 증강·분할·평가)** |

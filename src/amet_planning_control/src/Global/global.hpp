@@ -114,14 +114,44 @@ struct PlanningParameters
 };
 
 // ==================== 출발 신호 게이트 ====================
+// 출발 게이트. 파라미터는 **초 하나**다.
+//
+//   start_timeout_sec < 0   초록불이 latch 될 때까지 무한정 기다린다
+//   start_timeout_sec = 0   신호등을 보지 않고 즉시 출발한다
+//   start_timeout_sec > 0   그 시간 안에 초록이 오면 그때, 안 오면 시간 뒤 출발
+//
+// 이전에는 require_green_start / start_signal_topic / 노드 쪽 대기 로직이 따로
+// 있었는데, 실제로 정해야 하는 것은 "신호등을 얼마나 기다릴 것인가" 하나뿐이다.
+// 대회에서는 5 초쯤 주고, 신호등 없이 시험할 때는 0 을 준다.
 class StartGate
 {
 public:
-  explicit StartGate(bool require_green = true) noexcept : released_(!require_green) {}
+  StartGate() = default;
+  explicit StartGate(float64 timeout_sec) noexcept
+  : timeout_sec_(timeout_sec), released_(timeout_sec == 0.0) {}
+
   void Update(bool green) noexcept {released_ = released_ || green;}
+
+  // 초록을 못 본 채 흐른 시간. 음수 timeout 은 시간으로 열리지 않는다.
+  void Tick(float64 dt_sec) noexcept
+  {
+    if (released_ || timeout_sec_ < 0.0) return;
+    waited_sec_ += dt_sec;
+    if (waited_sec_ >= timeout_sec_) {
+      released_ = true;
+      timed_out_ = true;
+    }
+  }
+
   [[nodiscard]] bool released() const noexcept {return released_;}
+  // 초록이 아니라 시간이 열었는가. 로그에서 둘을 구분하려고 남긴다.
+  [[nodiscard]] bool timed_out() const noexcept {return timed_out_;}
+  [[nodiscard]] float64 waited_sec() const noexcept {return waited_sec_;}
 
 private:
+  float64 timeout_sec_{-1.0};
+  float64 waited_sec_{0.0};
+  bool timed_out_{false};
   bool released_{false};
 };
 
@@ -131,6 +161,10 @@ struct ControlParameters
   float64 wheelbase_m{0.18};
   float64 control_point_offset_m{0.0};
   float64 cruise_speed_mps{0.10};
+  // 코너·곡률 감속이 이 아래로는 못 내린다. 감속 자체는 필요하지만, 곡률
+  // 한 프레임이 튀었다고 기어가면 랩타임만 잃고 안정성은 얻지 못한다 —
+  // 조향에는 이미 자체 각도·변화율 제한이 있다. 0 이면 하한 없음.
+  float64 minimum_speed_mps{0.0};
   float64 corner_speed_mps{0.06};
   float64 corner_slow_distance_m{0.65};
   float64 lookahead_min_m{0.12};

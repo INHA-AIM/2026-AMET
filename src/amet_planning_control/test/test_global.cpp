@@ -56,29 +56,8 @@ TEST(GlobalCalculation, LookaheadTargetFollowsPathAroundCorner)
   EXPECT_NEAR(target.tangent_y, 1.0, 1e-12);
 }
 
-TEST(StartGate, WaitsUntilTrueSignal)
-{
-  StartGate gate;
-  EXPECT_FALSE(gate.released());
-  gate.Update(false);
-  EXPECT_FALSE(gate.released());
-  gate.Update(true);
-  EXPECT_TRUE(gate.released());
-}
 
-TEST(StartGate, IgnoresFalseAfterRelease)
-{
-  StartGate gate;
-  gate.Update(true);
-  gate.Update(false);
-  EXPECT_TRUE(gate.released());
-}
 
-TEST(StartGate, CanBeBypassedForDevelopment)
-{
-  StartGate gate(false);
-  EXPECT_TRUE(gate.released());
-}
 
 TEST(GlobalCalculation, BicycleModelUsesConfiguredWheelbase)
 {
@@ -89,4 +68,51 @@ TEST(GlobalCalculation, BicycleModelUsesConfiguredWheelbase)
   EXPECT_THROW(
     (void)BicycleYawRate(0.1, 0.1, 0.0),
     std::invalid_argument);
+}
+
+// 출발 게이트는 초 하나로 세 가지를 표현한다.
+TEST(StartGate, NegativeTimeoutWaitsForGreenForever)
+{
+  StartGate gate(-1.0);
+  EXPECT_FALSE(gate.released());
+  for (int i = 0; i < 1000; ++i) gate.Tick(0.05);   // 50 초
+  EXPECT_FALSE(gate.released());
+  gate.Update(true);
+  EXPECT_TRUE(gate.released());
+  EXPECT_FALSE(gate.timed_out());
+}
+
+TEST(StartGate, ZeroTimeoutStartsImmediately)
+{
+  StartGate gate(0.0);
+  EXPECT_TRUE(gate.released());
+}
+
+TEST(StartGate, PositiveTimeoutOpensOnGreenFirst)
+{
+  StartGate gate(5.0);
+  gate.Tick(1.0);
+  EXPECT_FALSE(gate.released());
+  gate.Update(true);
+  EXPECT_TRUE(gate.released());
+  EXPECT_FALSE(gate.timed_out());   // 시간이 아니라 초록이 열었다
+}
+
+TEST(StartGate, PositiveTimeoutOpensWithoutGreen)
+{
+  StartGate gate(5.0);
+  for (int i = 0; i < 49; ++i) gate.Tick(0.1);
+  EXPECT_FALSE(gate.released());
+  gate.Tick(0.1);
+  EXPECT_TRUE(gate.released());
+  EXPECT_TRUE(gate.timed_out());
+  EXPECT_NEAR(gate.waited_sec(), 5.0, 1.0e-9);
+}
+
+TEST(StartGate, FalseSignalNeverClosesAnOpenGate)
+{
+  StartGate gate(5.0);
+  gate.Update(true);
+  gate.Update(false);
+  EXPECT_TRUE(gate.released());
 }

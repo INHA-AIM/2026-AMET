@@ -38,10 +38,18 @@ public:
     obstacle_timeout_sec_ = declare_parameter<float64>("obstacle_timeout_sec", 0.5);
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
-    require_green_start_ = declare_parameter<bool>("require_green_start", true);
+    // 신호등을 몇 초 기다릴지. 이것 하나로 세 가지가 다 표현된다.
+    //   -1  초록이 올 때까지 무한정 기다린다
+    //    0  신호등을 보지 않고 즉시 출발 (신호등 없이 시험할 때)
+    //    5  5 초 안에 초록이 오면 그때, 안 오면 5 초 뒤 출발 (기본)
+    // 인식이 실패해도 주행 시험이 멈추지 않게 기본값을 유한하게 둔다.
+    start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", 5.0);
     const auto start_signal_topic = declare_parameter<std::string>(
       "start_signal_topic", "/traffic_light/green_flag");
-    start_gate_ = StartGate(require_green_start_);
+    start_gate_ = StartGate(start_timeout_sec_);
+    // 장애물 회피를 끄면 라이다가 무엇을 주든 항상 중앙을 따른다. 회피가
+    // 의심스러울 때 인지·추종만 따로 시험하기 위한 스위치다.
+    enable_avoidance_ = declare_parameter<bool>("enable_avoidance", true);
 
     const int candidate_count = declare_parameter<int>("candidate_path_count", 11);
     if (candidate_count < 1) throw std::invalid_argument("candidate_path_count must be positive");
@@ -69,6 +77,7 @@ public:
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
     control_parameters_.cruise_speed_mps = declare_parameter<float64>("cruise_speed_mps", 0.10);
     control_parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.06);
+    control_parameters_.minimum_speed_mps = declare_parameter<float64>("minimum_speed_mps", 0.0);
     control_parameters_.corner_slow_distance_m = declare_parameter<float64>("corner_slow_distance_m", 0.65);
     control_parameters_.lookahead_min_m = declare_parameter<float64>("lookahead_min_m", 0.12);
     control_parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 0.40);
@@ -113,7 +122,9 @@ public:
     RCLCPP_WARN(get_logger(),
       "Integrated planning+Advanced Stanley %s; lane=%s obstacles=%s output=%s start_gate=%s topic=%s",
       enable_motion_ ? "ENABLED" : "DISABLED", lane_topic.c_str(), obstacle_topic.c_str(),
-      output_topic.c_str(), require_green_start_ ? "WAITING" : "BYPASSED",
+      output_topic.c_str(),
+      start_timeout_sec_ < 0.0 ? "GREEN ONLY" :
+      (start_timeout_sec_ == 0.0 ? "IMMEDIATE" : "GREEN OR TIMEOUT"),
       start_signal_topic.c_str());
   }
 
@@ -260,10 +271,31 @@ private:
     last_control_time_ = now;
     SharedDrivingState snapshot;
     rclcpp::Time lane_time(0, 0, RCL_STEADY_TIME), obstacle_time(0, 0, RCL_STEADY_TIME), odom_time(0, 0, RCL_STEADY_TIME);
-    bool lane_ready, obstacles_ready, odom_ready, start_released;
-    {std::lock_guard<std::mutex> lock(state_mutex_); snapshot = state_; lane_time = last_lane_time_; obstacle_time = last_obstacle_time_; odom_time = last_odom_time_; lane_ready = has_lane_; obstacles_ready = has_obstacles_; odom_ready = has_odometry_; start_released = start_gate_.released();}
+    bool lane_ready, obstacles_ready, odom_ready, start_released, start_timed_out;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      snapshot = state_; lane_time = last_lane_time_; obstacle_time = last_obstacle_time_;
+      odom_time = last_odom_time_; lane_ready = has_lane_; obstacles_ready = has_obstacles_;
+      odom_ready = has_odometry_; start_released = start_gate_.released();
+      start_timed_out = start_gate_.timed_out();
+    }
     if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) return PublishStop("lane missing or stale");
-    if (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_) return PublishStop("obstacles missing or stale");
+    // 출발 시계는 **주행 준비가 된 뒤부터** 흐른다. 노드 시작부터 세면 인지
+    // 모델이 로딩되는 몇 초가 그대로 카운트에 들어가, 5 초를 줘도 데이터가
+    // 들어오자마자 열린다. 초록이 오면 시계와 무관하게 즉시 열린다.
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      start_gate_.Tick(dt);
+      start_released = start_gate_.released();
+      start_timed_out = start_gate_.timed_out();
+    }
+    // 회피를 껐으면 장애물이 없어도 달린다. 켰을 때만 신선도를 요구한다 —
+    // 라이다가 죽은 채로 회피를 켜고 달리면 콘을 못 본 채 지나간다.
+    if (enable_avoidance_ &&
+      (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_))
+    {
+      return PublishStop("obstacles missing or stale");
+    }
     if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
 
     // 다섯 경로 중 장애물을 비켜가면서 중앙에서 가장 가까운 것을 고른다.
@@ -272,13 +304,22 @@ private:
     // 것이다. 게다가 그 후보 격자는 실차에서 한 번도 회피한 적이 없다:
     // require_camera_confirmation 이 켜져 있어 /obstacles 가 전부 빈 배열이었다.
     const LanePickResult pick = PickLane(
-      snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
+      snapshot.perceived_lanes,
+      enable_avoidance_ ? snapshot.obstacles : std::vector<Obstacle2D>{},
+      planning_parameters_);
     if (!pick.valid) return PublishStop("no usable perceived lane");
     snapshot.reference_lane = pick.lane;
     snapshot.selected_lane = pick.lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
     // 출발 전에도 경로 생성과 RViz는 유지하고 실제 구동 명령만 차단한다.
-    if (!start_released) return PublishStop("waiting for confirmed GREEN start signal");
+    if (!start_released) {
+      return PublishStop("waiting for start signal");
+    }
+    if (start_timed_out && !start_reported_) {
+      start_reported_ = true;
+      RCLCPP_WARN(get_logger(),
+        "started on the %.1fs timeout without a GREEN latch", start_timeout_sec_);
+    }
     // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
     if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
     const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
@@ -299,7 +340,7 @@ private:
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; bool require_green_start_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{5.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 avoidance_direction_hold_sec_{0.80};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;

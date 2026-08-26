@@ -44,18 +44,19 @@ def _launch_nodes(context):
     for name, cast in (
         ("cruise_speed_mps", float),
         ("corner_speed_mps", float),
+        ("minimum_speed_mps", float),
         ("maximum_speed_mps", float),
+        ("start_timeout_sec", float),
     ):
         raw = LaunchConfiguration(name).perform(context)
         if raw:
             control_overrides[name] = cast(raw)
-    raw_require_green_start = LaunchConfiguration("require_green_start").perform(context)
-    if raw_require_green_start:
-        if raw_require_green_start not in {"true", "false"}:
+    raw_avoidance = LaunchConfiguration("enable_avoidance").perform(context)
+    if raw_avoidance:
+        if raw_avoidance not in {"true", "false"}:
             raise RuntimeError(
-                f"require_green_start must be true/false or empty, got: "
-                f"{raw_require_green_start}")
-        control_overrides["require_green_start"] = raw_require_green_start == "true"
+                f"enable_avoidance must be true/false or empty, got: {raw_avoidance}")
+        control_overrides["enable_avoidance"] = raw_avoidance == "true"
     lidar_overrides = {}
     raw_camera_confirmation = LaunchConfiguration("require_camera_confirmation").perform(context)
     if raw_camera_confirmation:
@@ -209,7 +210,7 @@ def generate_launch_description():
                 description=(
                     "출발선 GO 신호 소스. roi=승현의 고정 ROI 검출기(기본, "
                     "green_flag_roi->green_flag로 remap), wontae=원태의 룰베 "
-                    "검출기, off=신호등 노드 없이(require_green_start:false와 "
+                    "검출기, off=신호등 노드 없이(start_timeout_sec:=0 과 "
                     "같이 쓰지 않으면 판제가 GO를 영원히 못 받는다)"
                 ),
             ),
@@ -252,13 +253,29 @@ def generate_launch_description():
                 ),
             ),
             DeclareLaunchArgument(
-                "require_green_start", default_value="",
+                "start_timeout_sec", default_value="",
+                description=(
+                    "신호등을 몇 초 기다릴지. 비우면 config 값(5.0). "
+                    "-1=초록이 latch 될 때까지 무한정(대회 본주행), "
+                    "0=신호등 보지 않고 즉시 출발(traffic_light_source:=off 와 함께), "
+                    "5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발. "
+                    "인식이 실패해도 주행 시험이 멈추지 않게 기본을 유한하게 둔다"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "enable_avoidance", default_value="",
                 choices=["", "true", "false"],
                 description=(
-                    "비우면 config/system.yaml 값(true) 그대로. false로 주면 신호등 "
-                    "GREEN 없이 바로 주행 시작 — traffic_light_source:=off 와 같이 "
-                    "쓴다(신호등 노드가 있어도 무시되니 off로 아예 안 띄우는 게 낫다). "
-                    "대회 규정용 값이 아니라 신호등 없이 순수 주행만 확인할 때만 쓸 것"
+                    "비우면 config 값(true). false로 주면 라이다가 무엇을 주든 항상 "
+                    "중앙을 따르고 /obstacles 신선도도 요구하지 않는다 — 회피가 "
+                    "의심스러울 때 인지·추종만 따로 시험한다"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "minimum_speed_mps", default_value="",
+                description=(
+                    "코너·곡률 감속의 하한. 비우면 config 값(0.15). "
+                    "0 이면 하한 없음"
                 ),
             ),
             OpaqueFunction(function=_launch_nodes),

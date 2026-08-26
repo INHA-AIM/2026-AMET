@@ -105,7 +105,9 @@ amet_planning_control:
     obstacle_timeout_sec: 0.5
     odom_timeout_sec: 0.5
     # 출발선에서 확정 GREEN을 한 번 받을 때까지 실제 cmd_vel을 차단한다.
-    require_green_start: true
+    # 신호등을 몇 초 기다릴지. -1=초록까지 무한정, 0=즉시 출발, 5=5초 뒤 자동 출발.
+    start_timeout_sec: 5.0
+    enable_avoidance: true
     start_signal_topic: /traffic_light/green_flag
 
     # 후보 경로 생성 및 비용
