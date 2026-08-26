@@ -110,20 +110,6 @@ amet_planning_control:
     obstacle_slow_distance_m: 1.50
     obstacle_slow_speed_mps: 0.15
 
-    # 모든 후보가 장애물 충돌로 막히거나 인지 기준경로가 없는 상태가 연속 확인되면
-    # 한 번만 짧게 후진한다. 음수 조향은 후진 중 차량 헤딩을 왼쪽으로 돌린다.
-    # 후방 장애물 검사를 사용하지 않으므로 실제 시험 전 속도·거리를 보수적으로 확인해야 한다.
-    reverse_recovery:
-      enabled: true
-      confirmation_frames: 4
-      speed_mps: 0.05
-      distance_m: 0.08
-      steering_angle_deg: -5.0
-      maximum_attempts: 1
-      # 후진 종료 뒤 지정 시간 동안 적용할 전진 속도 상한
-      restart_speed_mps: 0.08
-      restart_duration_sec: 1.0
-
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18
     control_point_offset_m: 0.0

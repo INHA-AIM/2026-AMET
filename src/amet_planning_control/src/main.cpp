@@ -72,23 +72,6 @@ public:
     obstacle_slow_distance_m_ = declare_parameter<float64>("obstacle_slow_distance_m", 1.50);
     obstacle_slow_speed_mps_ = declare_parameter<float64>("obstacle_slow_speed_mps", 0.15);
 
-    reverse_recovery_enabled_ = declare_parameter<bool>("reverse_recovery.enabled", true);
-    reverse_recovery_confirmation_frames_ = declare_parameter<int>(
-      "reverse_recovery.confirmation_frames", 4);
-    reverse_recovery_speed_mps_ = declare_parameter<float64>(
-      "reverse_recovery.speed_mps", 0.05);
-    reverse_recovery_distance_m_ = declare_parameter<float64>(
-      "reverse_recovery.distance_m", 0.08);
-    const float64 reverse_recovery_steering_deg = declare_parameter<float64>(
-      "reverse_recovery.steering_angle_deg", -5.0);
-    reverse_recovery_steering_angle_rad_ = reverse_recovery_steering_deg * c_PI / 180.0;
-    reverse_recovery_max_attempts_ = declare_parameter<int>(
-      "reverse_recovery.maximum_attempts", 1);
-    reverse_recovery_restart_speed_mps_ = declare_parameter<float64>(
-      "reverse_recovery.restart_speed_mps", 0.08);
-    reverse_recovery_restart_duration_sec_ = declare_parameter<float64>(
-      "reverse_recovery.restart_duration_sec", 1.0);
-
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
     control_parameters_.cruise_speed_mps = declare_parameter<float64>("cruise_speed_mps", 0.10);
@@ -121,20 +104,9 @@ public:
       !IsFinite(corner_preview_hold_sec_) || corner_preview_hold_sec_ < 0.0 ||
       !IsFinite(obstacle_slow_distance_m_) || obstacle_slow_distance_m_ <= 0.0 ||
       !IsFinite(obstacle_slow_speed_mps_) || obstacle_slow_speed_mps_ <= 0.0 ||
-      obstacle_slow_speed_mps_ > control_parameters_.maximum_speed_mps ||
-      reverse_recovery_confirmation_frames_ < 1 ||
-      !IsFinite(reverse_recovery_speed_mps_) || reverse_recovery_speed_mps_ <= 0.0 ||
-      !IsFinite(reverse_recovery_distance_m_) || reverse_recovery_distance_m_ <= 0.0 ||
-      !IsFinite(reverse_recovery_steering_angle_rad_) ||
-      std::abs(reverse_recovery_steering_angle_rad_) > control_parameters_.maximum_steering_angle_rad ||
-      reverse_recovery_max_attempts_ < 1 ||
-      !IsFinite(reverse_recovery_restart_speed_mps_) ||
-      reverse_recovery_restart_speed_mps_ <= 0.0 ||
-      reverse_recovery_restart_speed_mps_ > control_parameters_.maximum_speed_mps ||
-      !IsFinite(reverse_recovery_restart_duration_sec_) ||
-      reverse_recovery_restart_duration_sec_ < 0.0)
+      obstacle_slow_speed_mps_ > control_parameters_.maximum_speed_mps)
     {
-      throw std::invalid_argument("invalid preview or reverse recovery parameter");
+      throw std::invalid_argument("invalid preview or obstacle slowdown parameter");
     }
     ValidatePlanningParameters(planning_parameters_);
     ValidateControlParameters(control_parameters_);
@@ -252,44 +224,6 @@ private:
     publisher_->publish(message);
   }
 
-  // 모든 후보가 막힌 교착 상태에서 지정된 짧은 거리만큼 저속 후진한다.
-  void PublishReverseRecovery()
-  {
-    geometry_msgs::msg::Twist message;
-    message.linear.x = -reverse_recovery_speed_mps_;
-    message.angular.z = ClampValue(
-      BicycleYawRate(message.linear.x, reverse_recovery_steering_angle_rad_,
-      control_parameters_.wheelbase_m),
-      -control_parameters_.maximum_yaw_rate_rps,
-      control_parameters_.maximum_yaw_rate_rps);
-    publisher_->publish(message);
-    previous_speed_command_mps_ = 0.0;
-    previous_steering_angle_rad_ = reverse_recovery_steering_angle_rad_;
-    if (last_reported_state_ != "reverse recovery") {
-      RCLCPP_WARN(
-        get_logger(), "Reverse recovery: speed=-%.3fm/s distance=%.3fm steering=%.1fdeg",
-        reverse_recovery_speed_mps_, reverse_recovery_distance_m_,
-        reverse_recovery_steering_angle_rad_ * 180.0 / c_PI);
-      last_reported_state_ = "reverse recovery";
-    }
-  }
-
-  // 안전 조건과 재시도 횟수를 확인한 뒤 짧은 후진 복구를 시작한다.
-  bool BeginReverseRecovery(const rclcpp::Time & now, bool start_released)
-  {
-    if (!reverse_recovery_enabled_ ||
-      reverse_recovery_attempts_ >= reverse_recovery_max_attempts_ ||
-      !enable_motion_ || !start_released)
-    {
-      return false;
-    }
-    reverse_recovery_active_ = true;
-    reverse_recovery_start_time_ = now;
-    ++reverse_recovery_attempts_;
-    PublishReverseRecovery();
-    return true;
-  }
-
   // 기준·후보·폐기·선택 경로를 base_link 버드아이뷰용 RViz 마커로 발행한다.
   void PublishPlanningDebug(
     const PlanningLane & reference, const PlanningResult & plan,
@@ -357,34 +291,9 @@ private:
     if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) return PublishStop("lane missing or stale");
     if (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_) return PublishStop("obstacles missing or stale");
     if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
-    if (reverse_recovery_active_) {
-      if (!enable_motion_ || !start_released) {
-        reverse_recovery_active_ = false;
-        return PublishStop("reverse recovery blocked by motion gate");
-      }
-      const float64 duration_sec = reverse_recovery_distance_m_ / reverse_recovery_speed_mps_;
-      if ((now - reverse_recovery_start_time_).seconds() < duration_sec) {
-        PublishReverseRecovery();
-        return;
-      }
-      reverse_recovery_active_ = false;
-      last_reverse_recovery_completion_time_ = now;
-      return PublishStop("reverse recovery complete; replanning");
-    }
-
     const ReferenceLaneSelection reference = SelectReferenceLane(
       snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
-    if (!reference.valid()) {
-      all_collision_frame_count_ = 0;
-      ++no_reference_frame_count_;
-      if (no_reference_frame_count_ >= reverse_recovery_confirmation_frames_ &&
-        BeginReverseRecovery(now, start_released))
-      {
-        return;
-      }
-      return PublishStop("no usable perceived lane");
-    }
-    no_reference_frame_count_ = 0;
+    if (!reference.valid()) return PublishStop("no usable perceived lane");
     snapshot.reference_lane = SmoothReferenceLane(
       reference.lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
     const CornerPreview corner_preview = DetectCornerAhead(
@@ -421,21 +330,7 @@ private:
       snapshot.reference_lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_,
       preview_collision_costs, held_avoidance_direction_);
     PublishPlanningDebug(snapshot.reference_lane, plan, &long_preview_plan);
-    if (!plan.valid()) {
-      const bool all_candidates_collide = !plan.candidates.empty() && std::all_of(
-        plan.candidates.begin(), plan.candidates.end(),
-        [](const CandidatePath & candidate) {return candidate.collision;});
-      all_collision_frame_count_ = all_candidates_collide ? all_collision_frame_count_ + 1 : 0;
-      if (all_candidates_collide &&
-        all_collision_frame_count_ >= reverse_recovery_confirmation_frames_ &&
-        BeginReverseRecovery(now, start_released))
-      {
-        return;
-      }
-      return PublishStop(std::string(PlanningStatusMessage(plan.status)));
-    }
-    all_collision_frame_count_ = 0;
-    reverse_recovery_attempts_ = 0;
+    if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
     snapshot.selected_lane = plan.selected_lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
     // 출발 전에도 경로 생성과 RViz는 유지하고 실제 구동 명령만 차단한다.
@@ -451,15 +346,6 @@ private:
       long_preview_plan.blocking_obstacle.longitudinal_m <= obstacle_slow_distance_m_)
     {
       forward_speed_limit_mps = std::min(forward_speed_limit_mps, obstacle_slow_speed_mps_);
-    }
-    // 후진 직후에는 경로를 다시 안정적으로 잡을 때까지 전진 속도를 낮게 제한한다.
-    const bool recovery_restart_active =
-      last_reverse_recovery_completion_time_.nanoseconds() > 0 &&
-      (now - last_reverse_recovery_completion_time_).seconds() <=
-      reverse_recovery_restart_duration_sec_;
-    if (recovery_restart_active) {
-      forward_speed_limit_mps = std::min(
-        forward_speed_limit_mps, reverse_recovery_restart_speed_mps_);
     }
     if (command.linear_velocity_mps > forward_speed_limit_mps) {
       command.linear_velocity_mps = forward_speed_limit_mps;
@@ -489,26 +375,12 @@ private:
   float64 corner_preview_hold_sec_{0.90};
   float64 obstacle_slow_distance_m_{1.50};
   float64 obstacle_slow_speed_mps_{0.15};
-  bool reverse_recovery_enabled_{true};
-  int reverse_recovery_confirmation_frames_{4};
-  float64 reverse_recovery_speed_mps_{0.05};
-  float64 reverse_recovery_distance_m_{0.08};
-  float64 reverse_recovery_steering_angle_rad_{-5.0 * c_PI / 180.0};
-  int reverse_recovery_max_attempts_{1};
-  float64 reverse_recovery_restart_speed_mps_{0.08};
-  float64 reverse_recovery_restart_duration_sec_{1.0};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
   rclcpp::Time last_lane_time_{0, 0, RCL_STEADY_TIME}, last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_avoidance_direction_time_{0, 0, RCL_STEADY_TIME};
   rclcpp::Time last_corner_preview_time_{0, 0, RCL_STEADY_TIME};
-  rclcpp::Time reverse_recovery_start_time_{0, 0, RCL_STEADY_TIME};
-  rclcpp::Time last_reverse_recovery_completion_time_{0, 0, RCL_STEADY_TIME};
   int held_avoidance_direction_{0};
-  int all_collision_frame_count_{0};
-  int no_reference_frame_count_{0};
-  int reverse_recovery_attempts_{0};
-  bool reverse_recovery_active_{false};
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
   std::string last_reported_state_;
