@@ -39,10 +39,11 @@ public:
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
     // 신호등을 몇 초 기다릴지. 이것 하나로 세 가지가 다 표현된다.
-    //   -1  초록이 올 때까지 무한정 기다린다 (기본)
+    //   -1  초록이 올 때까지 무한정 기다린다
     //    0  신호등을 보지 않고 즉시 출발 (신호등 없이 시험할 때)
-    //   20  20 초 안에 초록이 오면 그때, 안 오면 20 초 뒤 출발
-    start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", -1.0);
+    //   40  40 초 안에 초록이 오면 그때, 안 오면 40 초 뒤 출발 (기본 — 인식이
+    //       실패해도 그 자리에 멈춰 있지 않고 출발한다)
+    start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", 40.0);
     const auto start_signal_topic = declare_parameter<std::string>(
       "start_signal_topic", "/traffic_light/green_flag");
     start_gate_ = StartGate(start_timeout_sec_);
@@ -366,7 +367,7 @@ private:
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{20.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{40.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 test_creep_speed_mps_{0.0}; bool test_creep_reported_{false};
   float64 avoidance_direction_hold_sec_{0.80};
   bool publish_planning_debug_{true};
