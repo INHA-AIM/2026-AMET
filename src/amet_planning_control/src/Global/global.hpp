@@ -187,7 +187,9 @@ struct ControlParameters
   float64 maximum_speed_mps{0.30};
   float64 maximum_steering_angle_rad{0.3490658504};
   float64 maximum_steering_rate_rps{10.471975512};
-  float64 maximum_yaw_rate_rps{0.80};
+  // 운동학 상한(최대조향 20 deg + 횡가속 0.40 에서 0.899 rad/s)보다 위에 둔다.
+  // 아래로 두면 조향 능력을 조용히 깎는다 — config/system.yaml 의 설명 참고.
+  float64 maximum_yaw_rate_rps{0.95};
   float64 maximum_lateral_acceleration_mps2{0.40};
   float64 maximum_acceleration_mps2{0.25};
   float64 maximum_deceleration_mps2{0.50};

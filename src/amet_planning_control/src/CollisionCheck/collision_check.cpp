@@ -1,6 +1,6 @@
 #include "CollisionCheck/collision_check.hpp"
 
-constexpr double EgoRadius = 0.1;
+constexpr double EgoRadius = 0.11;
 
 bool IsCollision(const Obstacle2D & obstacle)
 {

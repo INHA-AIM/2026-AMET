@@ -252,6 +252,79 @@ TEST(LanePick, TurnDegreesIsTheChordBearing)
   EXPECT_GT(CorridorTurnDegrees(left.path), 0.0);
 }
 
+// 왼쪽으로 90도 꺾이는 코리도. 반경 0.5 m 원호를 0.05 m 간격으로 표본한다 —
+// 실제 코리도 경로점 간격(0.10 m)과 같은 자릿수이고, 90도 코너에서 인지가
+// 내주는 곡선의 모양이다.
+PlanningLane QuarterTurnLane(double straight_m = 0.0, double radius_m = 0.50)
+{
+  PlanningLane lane;
+  lane.valid = true;
+  lane.confidence = 1.0;
+  double x = 0.20;
+  for (double s = 0.0; s < straight_m - 1.0e-9; s += 0.05) {
+    lane.path.push_back(Point2D{x + s, 0.0});
+  }
+  x += straight_m;
+  for (int index = 0; index <= 16; ++index) {
+    const double angle = (M_PI / 2.0) * static_cast<double>(index) / 16.0;
+    lane.path.push_back(Point2D{
+        x + radius_m * std::sin(angle),
+        radius_m * (1.0 - std::cos(angle))});
+  }
+  return lane;
+}
+
+TEST(LanePick, CornerDistanceIsNegativeOnAStraight)
+{
+  // 직선에는 코너가 없다. 음수는 "이 프레임에 코너 없음"을 뜻한다.
+  EXPECT_LT(CorridorCornerDistance(StraightLane(0.0).path, 20.0), 0.0);
+  // 점이 모자라거나 문턱이 0 이하면 판정하지 않는다.
+  EXPECT_LT(CorridorCornerDistance({}, 20.0), 0.0);
+  EXPECT_LT(CorridorCornerDistance(QuarterTurnLane().path, 0.0), 0.0);
+}
+
+TEST(LanePick, CornerDistanceGrowsWithTheStraightBeforeTheCorner)
+{
+  // 코너가 바로 앞이면 거리가 짧고, 앞에 직선이 붙으면 그만큼 멀어진다.
+  const double near_m = CorridorCornerDistance(QuarterTurnLane(0.0).path, 20.0);
+  const double far_m = CorridorCornerDistance(QuarterTurnLane(0.40).path, 20.0);
+  ASSERT_GT(near_m, 0.0);
+  ASSERT_GT(far_m, 0.0);
+  EXPECT_GT(far_m, near_m + 0.30);
+  // 호길이이므로 경로 전체 길이를 넘지 않는다.
+  EXPECT_LT(near_m, 1.60);
+}
+
+TEST(LanePick, CornerReachesControlOnWhiteLanesToo)
+{
+  // 회귀 방지: 예전에는 흰 선을 고르면 has_corner 를 지웠고, 인지도 그 값을
+  // 채우지 않아 코너 감속과 코너 lookahead 가 한 번도 걸리지 않았다.
+  PerceivedLaneGeometry lanes;
+  lanes.yellow = PlanningLane{};              // 노란선 없음 -> 흰 선을 고른다
+  lanes.white_center = QuarterTurnLane();
+  lanes.white_line1 = QuarterTurnLane();
+  lanes.white_line2 = QuarterTurnLane();
+  lanes.white_left = QuarterTurnLane();
+  lanes.white_right = QuarterTurnLane();
+
+  const auto pick = PickLane(lanes, {}, PlanningParameters{});
+  ASSERT_TRUE(pick.valid);
+  ASSERT_NE(pick.source, LaneSource::kYellow);
+  EXPECT_TRUE(pick.lane.has_corner);
+  EXPECT_GT(pick.lane.distance_to_corner_m, 0.0);
+  EXPECT_NEAR(pick.lane.distance_to_corner_m, pick.corner_distance_m, 1.0e-9);
+}
+
+TEST(LanePick, StraightWhiteLaneReportsNoCorner)
+{
+  PerceivedLaneGeometry lanes = FiveLines();
+  lanes.yellow = PlanningLane{};
+  const auto pick = PickLane(lanes, {}, PlanningParameters{});
+  ASSERT_TRUE(pick.valid);
+  EXPECT_FALSE(pick.lane.has_corner);
+  EXPECT_DOUBLE_EQ(pick.lane.distance_to_corner_m, 0.0);
+}
+
 TEST(LanePick, CornerTargetAimsInsideAndScalesWithSeverity)
 {
   EXPECT_EQ(CornerTargetStep(5.0, 20.0), 0);      // 직선

@@ -112,6 +112,7 @@ struct LanePickResult
   std::size_t obstacles_on_road{0};
   std::size_t obstacles_seen{0};
   float64 corner_deg{0.0};   // 코리도 끝점 방위각. 왼쪽으로 굽으면 양수
+  float64 corner_distance_m{-1.0};   // 코너까지 경로거리. 음수면 코너 없음
   int target_step{0};
   bool holding{false};        // 점유 시간을 채우느라 아직 못 옮기는 중
   std::vector<LanePickCandidate> candidates;
@@ -133,6 +134,27 @@ struct LanePickResult
 // 평시에 노리는 칸. 직선에서는 0(중앙), 코너에서는 안쪽으로 한두 칸.
 // threshold_deg 가 0 이하면 편향을 끈다.
 [[nodiscard]] int CornerTargetStep(float64 turn_deg, float64 threshold_deg) noexcept;
+
+// 코너까지의 **경로 거리**(호길이). 시작점에서 각 점까지 그은 현의 방위각이
+// 처음으로 threshold_deg 를 넘는 지점까지의 거리다. 끝까지 넘지 않으면 음수를
+// 돌려주고, 그것이 "이 프레임에는 코너가 없다"는 뜻이다.
+//
+// 왜 인지가 아니라 여기서 내나
+// ----------------------------
+// road_sem 코리도 경로(corridor_to_five_lines)는 LaneResult.has_corner 를
+// **False 로 하드코딩**해서 내려보낸다. 코너 검출은 구 HSV 파이프라인
+// (opencv/bev.py)에만 있고 지금 쓰는 경로에는 연결되어 있지 않다. 그래서
+// corner_speed_mps / corner_lookahead_m 가 한 번도 걸리지 않았고, 차는 90도
+// 코너를 순항 속도 그대로 진입해 바깥으로 밀렸다(2026-08-26 시뮬 실측).
+//
+// 코리도 방위각은 이미 실측으로 검증된 지표다 — 다음 1 초의 실제 yaw rate 와
+// 상관 +0.817. 같은 곡선에서 거리까지 함께 내면 인지 메시지 계약을 바꾸지 않고
+// 모든 차선 소스(yellow/white)에 같은 판정을 줄 수 있다.
+//
+// 방위각을 재기 전에 현이 0.2 m 는 되어야 한다. CorridorTurnDegrees 와 같은
+// 이유다 — 경로점 간격이 0.10 m 라 짧은 현의 방위각은 대부분 잡음이다.
+[[nodiscard]] float64 CorridorCornerDistance(
+  const std::vector<Point2D> & path, float64 threshold_deg) noexcept;
 
 // 다섯 경로 중 장애물을 비켜가면서 목표 칸에 가장 가까운 것.
 // memory/dt_sec 를 주면 한 칸씩 경유하는 전환과 점유 시간이 적용된다.

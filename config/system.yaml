@@ -56,7 +56,7 @@ lidar_obstacle_detector:
     wall_fragment_gap_max: 0.12
     wall_fragment_min_count: 2
     physical_cone_radius: 0.13
-    obstacle_radius: 0.17
+    obstacle_radius: 0.12
     lidar_x_offset: -0.027
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00
@@ -135,7 +135,18 @@ amet_planning_control:
     maximum_speed_mps: 1.0
     maximum_steering_angle_rad: 0.3490658504
     maximum_steering_rate_rps: 10.471975512
-    maximum_yaw_rate_rps: 0.80
+    # 0.80 이었을 때 90도 코너에서 **조향 능력을 깎았다**. 조향 한계 20 deg 와
+    # 휠베이스 0.18 m 로 낼 수 있는 최소 선회반경은 0.495 m 인데, 횡가속 한계가
+    # 최대조향 시 속도를 sqrt(0.40 / (tan20/0.18)) = 0.445 m/s 로 자르므로 그때
+    # 필요한 yaw rate 는 0.445 * tan20 / 0.18 = 0.899 rad/s 다. 0.80 클램프는
+    # 그보다 낮아서 실효 조향을 17.9 deg 로 되돌리고 반경을 0.556 m 로 넓혔다.
+    # 실측(2026-08-26 시뮬 /cmd_vel 262 샘플): 코너 0.9 초 동안 w 가 정확히
+    # +0.800 에 붙어 있었고 차는 코너 바깥으로 밀렸다.
+    #
+    # 이 값은 운동학 상한(0.899)보다 위에 두어 **평시에는 절대 물지 않는**
+    # 안전망으로만 쓴다. 여기서 속도를 줄이고 싶으면 클램프가 아니라
+    # maximum_lateral_acceleration_mps2 나 corner_speed_mps 를 내린다.
+    maximum_yaw_rate_rps: 0.95
     maximum_lateral_acceleration_mps2: 0.40
     maximum_acceleration_mps2: 0.25
     maximum_deceleration_mps2: 0.50
@@ -148,3 +159,229 @@ amet_mock_sensors:
     planning_lane_topic: /amet/perception/planning_lane
     publish_rate_hz: 10.0
     stop_after_sec: 0.0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

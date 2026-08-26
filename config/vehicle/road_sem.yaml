@@ -8,7 +8,17 @@ amet_road_sem:
     input_height: 192
     input_width: 320
     # Metric BEV is imported from opencv/bev.py so path and road use one map.
-    min_road_width_m: 0.4
+    # min 을 0.4 로 두면 **90도 코너에서 semantic 을 통째로 버린다**. 이 게이트가
+    # 재는 x=0.2~0.6 m 구간은 road_sem_core.py 주석대로 도로 폭이 아니라 카메라
+    # 절두체 폭이다(87 deg 화각에서 0.9 m 아래는 양쪽 경계가 물리적으로 안 보임).
+    # 실측(2026-08-26 시뮬 339 프레임): 직선 정상 주행에서도 중앙값이 0.44 로
+    # 임계 0.40 에 여유가 0.04 m 뿐이었고, 코너에서 0.20~0.225 로 무너져
+    # implausible_width 가 221 프레임 연속 발생 -> cv_fallback -> 차선 무효 ->
+    # 정지였다. 하한은 "마스크가 실질적으로 비었는가"만 걸러야 한다. 빈 마스크와
+    # 행 부족은 empty / insufficient_near_rows 가 이미 따로 잡는다.
+    # max 1.1 은 BEV 창이 y in [-0.5, +0.5] 라 폭이 1.0 m 를 넘을 수 없어 원래
+    # 발동하지 않는다. 남겨 두는 것은 창을 넓힐 때를 위한 것이다.
+    min_road_width_m: 0.15
     max_road_width_m: 1.1
     cv_fallback_enabled: true
     publish_debug_image: false

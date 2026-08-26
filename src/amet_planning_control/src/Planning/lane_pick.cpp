@@ -135,6 +135,23 @@ float64 CorridorTurnDegrees(const std::vector<Point2D> & path) noexcept
   return std::atan2(dy, dx) * 180.0 / c_PI;
 }
 
+float64 CorridorCornerDistance(
+  const std::vector<Point2D> & path, float64 threshold_deg) noexcept
+{
+  if (path.size() < 4U || !IsFinite(threshold_deg) || threshold_deg <= 0.0) return -1.0;
+  float64 arc_length = 0.0;
+  for (std::size_t index = 1U; index < path.size(); ++index) {
+    arc_length += std::hypot(
+      path[index].x - path[index - 1U].x, path[index].y - path[index - 1U].y);
+    const float64 dx = path[index].x - path.front().x;
+    const float64 dy = path[index].y - path.front().y;
+    // 짧은 현의 방위각은 잡음이다. CorridorTurnDegrees 와 같은 문턱을 쓴다.
+    if (std::hypot(dx, dy) < 0.2) continue;
+    if (std::abs(std::atan2(dy, dx)) * 180.0 / c_PI >= threshold_deg) return arc_length;
+  }
+  return -1.0;
+}
+
 int CornerTargetStep(float64 turn_deg, float64 threshold_deg) noexcept
 {
   // 코너 안쪽을 노린다. 바깥으로 밀리고 나서 되돌리는 것보다, 처음부터 안쪽에
@@ -165,6 +182,8 @@ LanePickResult PickLane(
                                                  : std::vector<Point2D>{});
 
   result.corner_deg = CorridorTurnDegrees(centre_path);
+  result.corner_distance_m =
+    CorridorCornerDistance(centre_path, parameters.corner_inside_deg);
   result.target_step = CornerTargetStep(result.corner_deg, parameters.corner_inside_deg);
 
   const std::pair<LaneSource, const PlanningLane *> order[] = {
@@ -276,9 +295,21 @@ LanePickResult PickLane(
   result.lane = *best->lane;
   result.lane.drivable_grid = lanes.drivable_grid;
   if (best->source != LaneSource::kYellow) {
+    // 흰 선은 코리도의 평행 이동이라 신뢰도라는 개념이 없다.
     result.lane.confidence = 1.0;
+  }
+
+  // 코너는 코리도 기하에서 낸다. 예전에는 흰 선을 고르면 has_corner 를 지웠고,
+  // 인지도 그 값을 채우지 않아(항상 false) 코너 감속과 코너 lookahead 가 한
+  // 번도 걸리지 않았다. 이제 어느 칸을 고르든 같은 판정을 준다.
+  if (result.corner_distance_m >= 0.0) {
+    result.lane.has_corner = true;
+    result.lane.distance_to_corner_m = result.corner_distance_m;
+  } else if (best->source != LaneSource::kYellow) {
+    // 흰 선에는 인지가 실어 보낸 코너 정보가 없다. 남은 값을 끌고 가지 않는다.
     result.lane.has_corner = false;
     result.lane.distance_to_corner_m = 0.0;
   }
+  // yellow 는 구 HSV 파이프라인이 코너를 실어 보낼 수 있으므로 그대로 둔다.
   return result;
 }
