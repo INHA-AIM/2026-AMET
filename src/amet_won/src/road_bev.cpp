@@ -24,21 +24,20 @@ RoadBevProcessor::RoadBevProcessor(RoadBevConfig config)
   if (config_.image_width <= 0 || config_.image_height <= 0) {
     throw std::invalid_argument("image dimensions must be positive");
   }
-  if (config_.scan_y_start < 0 || config_.scan_y_start >= config_.image_height ||
-    config_.scan_row_step_px <= 0)
-  {
-    throw std::invalid_argument("scan row parameters are invalid");
-  }
   if (config_.camera_z_m <= 0.0 || config_.bev_resolution_m <= 0.0 ||
     config_.bev_x_max_m <= config_.bev_x_min_m ||
     config_.bev_y_max_m <= config_.bev_y_min_m)
   {
     throw std::invalid_argument("camera or BEV geometry is invalid");
   }
-  if (config_.minimum_road_width_m <= 0.0 ||
-    config_.maximum_road_width_m <= config_.minimum_road_width_m)
+  if (config_.drivable_center_min_area_px <= 0.0 ||
+    config_.center_heading_threshold_deg < 0.0 ||
+    config_.center_heading_threshold_deg >= 90.0 ||
+    config_.center_heading_gain < 1.0 || config_.center_length_gain < 1.0 ||
+    config_.center_max_heading_deg <= config_.center_heading_threshold_deg ||
+    config_.center_max_heading_deg >= 90.0)
   {
-    throw std::invalid_argument("road width limits are invalid");
+    throw std::invalid_argument("drivable centre parameters are invalid");
   }
 
   fx_ = static_cast<double>(config_.image_width) /
@@ -86,26 +85,6 @@ void RoadBevProcessor::build_bev_maps()
       bev_map_y_.at<float>(row, column) = static_cast<float>(source_y);
     }
   }
-}
-
-std::optional<MetricPoint> RoadBevProcessor::pixel_to_ground(double u, double v) const
-{
-  const double normalized_x = (u - cx_) / fx_;
-  const double normalized_y = (v - cy_) / fy_;
-  const double ray_x = pitch_cos_ - pitch_sin_ * normalized_y;
-  const double ray_y = -normalized_x;
-  const double ray_z = -pitch_sin_ - pitch_cos_ * normalized_y;
-  if (ray_z >= -kEpsilon) {
-    return std::nullopt;
-  }
-  const double scale = -config_.camera_z_m / ray_z;
-  if (scale <= 0.0) {
-    return std::nullopt;
-  }
-  return MetricPoint{
-    config_.camera_x_m + scale * ray_x,
-    config_.camera_y_m + scale * ray_y,
-  };
 }
 
 cv::Mat RoadBevProcessor::keep_vehicle_connected(const cv::Mat & road_mask) const
@@ -171,6 +150,74 @@ cv::Mat RoadBevProcessor::keep_vehicle_connected(const cv::Mat & road_mask) cons
   return connected;
 }
 
+MetricPoint RoadBevProcessor::bev_pixel_to_metric(double column, double row) const
+{
+  return {
+    config_.bev_x_max_m - (row + 0.5) * config_.bev_resolution_m,
+    config_.bev_y_max_m - (column + 0.5) * config_.bev_resolution_m,
+  };
+}
+
+bool RoadBevProcessor::extract_drivable_center(
+  const cv::Mat & drivable_bev,
+  MetricPoint & center) const
+{
+  std::vector<std::vector<cv::Point>> contours;
+  cv::findContours(
+    drivable_bev.clone(), contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+  if (contours.empty()) {
+    return false;
+  }
+
+  const auto largest = std::max_element(
+    contours.begin(), contours.end(),
+    [](const auto & lhs, const auto & rhs) {
+      return cv::contourArea(lhs) < cv::contourArea(rhs);
+    });
+  const double area = cv::contourArea(*largest);
+  const cv::Moments moments = cv::moments(*largest);
+  if (area < config_.drivable_center_min_area_px || moments.m00 <= kEpsilon) {
+    return false;
+  }
+
+  double center_column = moments.m10 / moments.m00;
+  double center_row = moments.m01 / moments.m00;
+  const int rounded_column = cvRound(center_column);
+  const int rounded_row = cvRound(center_row);
+  const bool inside =
+    rounded_column >= 0 && rounded_column < drivable_bev.cols &&
+    rounded_row >= 0 && rounded_row < drivable_bev.rows &&
+    drivable_bev.at<unsigned char>(rounded_row, rounded_column) != 0U;
+
+  // 오목한 영역의 모멘트 중심은 영역 밖에 생길 수 있다. Python bev.py와
+  // 동일하게 가장 가까운 contour 내부 픽셀로 옮긴다.
+  if (!inside) {
+    cv::Mat component = cv::Mat::zeros(drivable_bev.size(), CV_8UC1);
+    cv::drawContours(
+      component, contours, static_cast<int>(largest - contours.begin()),
+      cv::Scalar(255), cv::FILLED);
+    std::vector<cv::Point> pixels;
+    cv::findNonZero(component, pixels);
+    if (pixels.empty()) {
+      return false;
+    }
+    const auto nearest = std::min_element(
+      pixels.begin(), pixels.end(),
+      [&](const cv::Point & lhs, const cv::Point & rhs) {
+        const double lhs_dx = static_cast<double>(lhs.x) - center_column;
+        const double lhs_dy = static_cast<double>(lhs.y) - center_row;
+        const double rhs_dx = static_cast<double>(rhs.x) - center_column;
+        const double rhs_dy = static_cast<double>(rhs.y) - center_row;
+        return lhs_dx * lhs_dx + lhs_dy * lhs_dy < rhs_dx * rhs_dx + rhs_dy * rhs_dy;
+      });
+    center_column = static_cast<double>(nearest->x);
+    center_row = static_cast<double>(nearest->y);
+  }
+
+  center = bev_pixel_to_metric(center_column, center_row);
+  return true;
+}
+
 RoadBevResult RoadBevProcessor::process(const cv::Mat & road_mask) const
 {
   if (road_mask.empty() || road_mask.type() != CV_8UC1 ||
@@ -185,51 +232,52 @@ RoadBevResult RoadBevProcessor::process(const cv::Mat & road_mask) const
     result.connected_road_mask, result.drivable_bev,
     bev_map_x_, bev_map_y_, cv::INTER_NEAREST,
     cv::BORDER_CONSTANT, cv::Scalar(0));
-
-  const int left_limit = config_.image_edge_margin_px;
-  const int right_limit = config_.image_width - 1 - config_.image_edge_margin_px;
-  for (int image_y = config_.image_height - 1;
-    image_y >= config_.scan_y_start; image_y -= config_.scan_row_step_px)
-  {
-    const unsigned char * row = result.connected_road_mask.ptr<unsigned char>(image_y);
-    int left_image_x = 0;
-    while (left_image_x < config_.image_width && row[left_image_x] == 0U) {
-      ++left_image_x;
-    }
-    if (left_image_x == config_.image_width) {
-      continue;
-    }
-    int right_image_x = config_.image_width - 1;
-    while (right_image_x > left_image_x && row[right_image_x] == 0U) {
-      --right_image_x;
-    }
-    if (left_image_x <= left_limit || right_image_x >= right_limit ||
-      right_image_x <= left_image_x)
-    {
-      continue;
-    }
-
-    const auto left = pixel_to_ground(left_image_x, image_y);
-    const auto right = pixel_to_ground(right_image_x, image_y);
-    if (!left.has_value() || !right.has_value()) {
-      continue;
-    }
-    const double x = 0.5 * (left->x + right->x);
-    const double width = left->y - right->y;
-    if (x < config_.bev_x_min_m || x > config_.bev_x_max_m ||
-      left->y < config_.bev_y_min_m || left->y > config_.bev_y_max_m ||
-      right->y < config_.bev_y_min_m || right->y > config_.bev_y_max_m ||
-      width < config_.minimum_road_width_m || width > config_.maximum_road_width_m)
-    {
-      continue;
-    }
-
-    result.rows.push_back({image_y, left_image_x, right_image_x, *left, *right});
-    result.left_boundary.push_back(*left);
-    result.right_boundary.push_back(*right);
-  }
-  result.valid = result.rows.size() >= 3U && cv::countNonZero(result.drivable_bev) > 0;
+  result.valid = extract_drivable_center(result.drivable_bev, result.drivable_center);
   return result;
+}
+
+MetricPoint RoadBevProcessor::postprocess_drivable_target(const MetricPoint & center) const
+{
+  const MetricPoint anchor{config_.bev_x_min_m, 0.0};
+  const double delta_x = center.x - anchor.x;
+  const double delta_y = center.y - anchor.y;
+  const double original_length = std::hypot(delta_x, delta_y);
+  if (original_length <= kEpsilon) {
+    return center;
+  }
+
+  double heading = std::atan2(delta_y, delta_x);
+  const double threshold = config_.center_heading_threshold_deg * kPi / 180.0;
+  if (std::abs(heading) <= threshold) {
+    return center;
+  }
+
+  const double maximum_heading = config_.center_max_heading_deg * kPi / 180.0;
+  heading = std::clamp(
+    heading * config_.center_heading_gain,
+    -maximum_heading, maximum_heading);
+  const double requested_length = original_length * config_.center_length_gain;
+  const double direction_x = std::cos(heading);
+  const double direction_y = std::sin(heading);
+
+  // 목표점이 BEV를 벗어나면 방향은 유지하고 경계까지의 길이만 사용한다.
+  double available_length = requested_length;
+  if (direction_x > kEpsilon) {
+    available_length = std::min(
+      available_length, (config_.bev_x_max_m - anchor.x) / direction_x);
+  }
+  if (direction_y > kEpsilon) {
+    available_length = std::min(
+      available_length, (config_.bev_y_max_m - anchor.y) / direction_y);
+  } else if (direction_y < -kEpsilon) {
+    available_length = std::min(
+      available_length, (config_.bev_y_min_m - anchor.y) / direction_y);
+  }
+  available_length = std::max(0.0, available_length);
+  return {
+    anchor.x + available_length * direction_x,
+    anchor.y + available_length * direction_y,
+  };
 }
 
 cv::Point RoadBevProcessor::metric_to_bev_pixel(const MetricPoint & point) const

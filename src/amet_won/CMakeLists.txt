@@ -12,7 +12,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 find_package(ament_cmake REQUIRED)
-find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core highgui imgcodecs imgproc)
 find_package(rclcpp REQUIRED)
@@ -58,7 +57,7 @@ if(ncnn_FOUND)
     ${OpenCV_LIBRARIES}
   )
   ament_target_dependencies(
-    road_bev_node geometry_msgs nav_msgs rclcpp sensor_msgs std_msgs)
+    road_bev_node nav_msgs rclcpp sensor_msgs std_msgs)
 
   install(
     TARGETS road_semantic_ncnn road_bev_node

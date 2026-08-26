@@ -7,7 +7,6 @@
 
 namespace amet_won
 {
-
 RoadBevVisualizer::RoadBevVisualizer(
   const RoadBevProcessor & processor,
   std::string window_name)
@@ -32,37 +31,30 @@ cv::Mat RoadBevVisualizer::render(
   cv::addWeighted(canvas, 0.65, green, 0.35, 0.0, blended);
   blended.copyTo(canvas, result.drivable_bev);
 
-  // 모델 출력의 각 가로행 양 끝을 각각 IPM한 결과다. 이미지에서 먼저
-  // 검출했기 때문에 빨간 선 하나가 한 시점의 실제 좌우 도로폭을 나타낸다.
-  for (const RoadRowSample & row : result.rows) {
+  if (result.valid) {
+    const cv::Point vehicle_anchor(canvas.cols / 2, canvas.rows - 1);
+    const MetricPoint processed_target =
+      processor_.postprocess_drivable_target(result.drivable_center);
+    const cv::Point processed_pixel = processor_.metric_to_bev_pixel(processed_target);
     cv::line(
-      canvas,
-      processor_.metric_to_bev_pixel(row.left),
-      processor_.metric_to_bev_pixel(row.right),
-      cv::Scalar(0, 0, 255), 1, cv::LINE_AA);
-  }
-
-  for (std::size_t index = 1; index < result.left_boundary.size(); ++index) {
-    cv::line(
-      canvas,
-      processor_.metric_to_bev_pixel(result.left_boundary[index - 1U]),
-      processor_.metric_to_bev_pixel(result.left_boundary[index]),
-      cv::Scalar(255, 255, 0), 2, cv::LINE_AA);
-  }
-  for (std::size_t index = 1; index < result.right_boundary.size(); ++index) {
-    cv::line(
-      canvas,
-      processor_.metric_to_bev_pixel(result.right_boundary[index - 1U]),
-      processor_.metric_to_bev_pixel(result.right_boundary[index]),
-      cv::Scalar(255, 0, 255), 2, cv::LINE_AA);
+      canvas, vehicle_anchor, processed_pixel,
+      cv::Scalar(0, 0, 255), 2, cv::LINE_AA);
+    cv::circle(
+      canvas, processed_pixel,
+      6, cv::Scalar(0, 255, 255), cv::FILLED, cv::LINE_AA);
   }
 
   cv::putText(
     canvas,
     cv::format(
-      "road=%s rows=%zu  green=drivable red=row cyan/magenta=boundaries",
-      result.valid ? "valid" : "invalid", result.rows.size()),
+      "road=%s center=(%.2f, %.2f)m  green=drivable",
+      result.valid ? "valid" : "invalid",
+      result.drivable_center.x, result.drivable_center.y),
     cv::Point(8, 22), cv::FONT_HERSHEY_SIMPLEX, 0.42,
+    cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+  cv::putText(
+    canvas, "red=postprocessed line  yellow=postprocessed target",
+    cv::Point(8, 42), cv::FONT_HERSHEY_SIMPLEX, 0.34,
     cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
   return canvas;
 }

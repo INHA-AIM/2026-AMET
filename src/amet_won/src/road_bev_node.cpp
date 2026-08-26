@@ -4,16 +4,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <vector>
 
 #include <opencv2/imgcodecs.hpp>
 
 #include "amet_won/road_bev.hpp"
 #include "amet_won/road_bev_visualizer.hpp"
 #include "amet_won/road_semantic_ncnn.hpp"
-#include "geometry_msgs/msg/pose_stamped.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
-#include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/compressed_image.hpp"
 #include "std_msgs/msg/header.hpp"
@@ -28,9 +25,6 @@ RoadBevConfig declare_bev_config(rclcpp::Node & node)
   RoadBevConfig config;
   config.image_width = node.declare_parameter<int>("image_width", 480);
   config.image_height = node.declare_parameter<int>("image_height", 360);
-  config.scan_y_start = node.declare_parameter<int>("scan_y_start", 121);
-  config.scan_row_step_px = node.declare_parameter<int>("scan_row_step_px", 4);
-  config.image_edge_margin_px = node.declare_parameter<int>("image_edge_margin_px", 2);
   config.min_component_area_px = node.declare_parameter<int>("min_component_area_px", 200);
   config.horizontal_fov_rad = node.declare_parameter<double>("horizontal_fov_rad", 1.7453);
   config.camera_pitch_down_deg = node.declare_parameter<double>(
@@ -43,10 +37,16 @@ RoadBevConfig declare_bev_config(rclcpp::Node & node)
   config.bev_y_min_m = node.declare_parameter<double>("bev_y_min_m", -0.5);
   config.bev_y_max_m = node.declare_parameter<double>("bev_y_max_m", 0.5);
   config.bev_resolution_m = node.declare_parameter<double>("bev_resolution_m", 0.005);
-  config.minimum_road_width_m = node.declare_parameter<double>(
-    "minimum_road_width_m", 0.20);
-  config.maximum_road_width_m = node.declare_parameter<double>(
-    "maximum_road_width_m", 1.20);
+  config.drivable_center_min_area_px = node.declare_parameter<double>(
+    "drivable_center_min_area_px", 1000.0);
+  config.center_heading_threshold_deg = node.declare_parameter<double>(
+    "center_heading_threshold_deg", 17.0);
+  config.center_heading_gain = node.declare_parameter<double>(
+    "center_heading_gain", 1.30);
+  config.center_length_gain = node.declare_parameter<double>(
+    "center_length_gain", 1.30);
+  config.center_max_heading_deg = node.declare_parameter<double>(
+    "center_max_heading_deg", 80.0);
   return config;
 }
 
@@ -64,25 +64,6 @@ RoadSemanticConfig declare_semantic_config(
   config.logit_threshold = static_cast<float>(
     node.declare_parameter<double>("logit_threshold", 0.0));
   return config;
-}
-
-nav_msgs::msg::Path make_path(
-  const std_msgs::msg::Header & source_header,
-  const std::vector<MetricPoint> & points)
-{
-  nav_msgs::msg::Path path;
-  path.header = source_header;
-  path.header.frame_id = "base_link";
-  path.poses.reserve(points.size());
-  for (const MetricPoint & point : points) {
-    geometry_msgs::msg::PoseStamped pose;
-    pose.header = path.header;
-    pose.pose.position.x = point.x;
-    pose.pose.position.y = point.y;
-    pose.pose.orientation.w = 1.0;
-    path.poses.push_back(pose);
-  }
-  return path;
 }
 
 }  // namespace
@@ -110,17 +91,8 @@ public:
       "camera_topic", "/camera/image_raw/compressed");
     const std::string grid_topic = declare_parameter<std::string>(
       "drivable_grid_topic", "/amet/perception/drivable_bev");
-    const std::string left_topic = declare_parameter<std::string>(
-      "left_boundary_topic", "/amet/perception/road_left_boundary");
-    const std::string right_topic = declare_parameter<std::string>(
-      "right_boundary_topic", "/amet/perception/road_right_boundary");
-
     grid_publisher_ = create_publisher<nav_msgs::msg::OccupancyGrid>(
       grid_topic, rclcpp::QoS(rclcpp::KeepLast(1)).reliable());
-    left_publisher_ = create_publisher<nav_msgs::msg::Path>(
-      left_topic, rclcpp::QoS(rclcpp::KeepLast(1)).reliable());
-    right_publisher_ = create_publisher<nav_msgs::msg::Path>(
-      right_topic, rclcpp::QoS(rclcpp::KeepLast(1)).reliable());
     camera_subscription_ = create_subscription<sensor_msgs::msg::CompressedImage>(
       camera_topic, rclcpp::SensorDataQoS().keep_last(1),
       std::bind(&RoadBevNode::on_camera, this, std::placeholders::_1));
@@ -168,8 +140,9 @@ private:
       std::chrono::steady_clock::now() - frame_started).count();
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 1000,
-      "road=%s rows=%zu inference=%.2fms total=%.2fms BEV_pixels=%d",
-      bev_result.valid ? "valid" : "invalid", bev_result.rows.size(),
+      "road=%s center=(%.2f,%.2f)m inference=%.2fms total=%.2fms BEV_pixels=%d",
+      bev_result.valid ? "valid" : "invalid",
+      bev_result.drivable_center.x, bev_result.drivable_center.y,
       semantic_result.inference_ms, total_ms, cv::countNonZero(bev_result.drivable_bev));
   }
 
@@ -199,16 +172,12 @@ private:
       }
     }
     grid_publisher_->publish(grid);
-    left_publisher_->publish(make_path(source_header, result.left_boundary));
-    right_publisher_->publish(make_path(source_header, result.right_boundary));
   }
 
   std::unique_ptr<RoadSemanticNcnn> semantic_;
   std::unique_ptr<RoadBevProcessor> processor_;
   std::unique_ptr<RoadBevVisualizer> visualizer_;
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr grid_publisher_;
-  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr left_publisher_;
-  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr right_publisher_;
   rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr camera_subscription_;
   bool visualization_enabled_{true};
 };
