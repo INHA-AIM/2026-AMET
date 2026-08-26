@@ -105,14 +105,10 @@ amet_planning_control:
     obstacle_timeout_sec: 0.5
     odom_timeout_sec: 0.5
     # 출발선에서 확정 GREEN을 한 번 받을 때까지 실제 cmd_vel을 차단한다.
-    # 신호등을 몇 초 기다릴지. -1=초록까지 무한정, 0=즉시 출발, 5=5초 뒤 자동 출발.
-    # 기본은 -1 — 대회에서 빨간불에 자동 출발(10초 페널티)하는 사고를 막는다.
-    # 신호등 없이 주행만 시험할 때는 traffic_light_source:=off 와
-    # start_timeout_sec:=0(또는 유한값)을 **명시적으로** 같이 준다.
+    # 신호등을 몇 초 기다릴지. -1=초록까지 무한정, 0=즉시 출발, 20=20초 뒤 자동 출발.
+    # 기본 -1 — 20초 자동출발 폴백은 아직 적용 안 함(검증 전).
     start_timeout_sec: -1.0
     enable_avoidance: true
-    # 확실히 비켜가려고 최소 여유에 더 얹는 값. 0 이면 마진 없이 최소 여유만.
-    avoid_margin_m: 0.06
     start_signal_topic: /traffic_light/green_flag
 
     # 후보 경로 생성 및 비용

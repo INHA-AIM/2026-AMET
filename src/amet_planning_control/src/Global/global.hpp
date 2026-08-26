@@ -111,9 +111,6 @@ struct PlanningParameters
   float64 long_preview_horizon_m{1.80};
   std::size_t preview_cost_spread_candidates{2U};
   float64 preview_cost_spread_decay{0.65};
-  // 확실히 비켜가는 선을 고르려고 최소 여유(c_LANE_PICK_CLEARANCE_M)에 더
-  // 얹는 값. 0 이면 마진 없이 최소 여유만 본다(이전 동작).
-  float64 avoid_margin_m{0.06};
 };
 
 // ==================== 출발 신호 게이트 ====================

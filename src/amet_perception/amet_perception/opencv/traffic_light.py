@@ -27,11 +27,15 @@ CAMERA_TOPIC = "/camera/image_raw/compressed"
 # ============================================================
 # ROI
 #
-# x = 0 ~ 299   : 제거
-# x = 300 ~ 끝  : 사용
+# 안승현의 traffic_light_roi.py ROI_PRESETS["current"] 와 같은 박스 —
+# 08-25 실측 램프 위치에 맞춘 가장 좁은 창(오검이 제일 적다). 예전엔
+# x>=300 전체 높이를 다 봐서 관중석·트랙 마커까지 들어왔다.
 # ============================================================
 
-ROI_X_START = 300
+ROI_X0 = 360
+ROI_Y0 = 85
+ROI_X1 = 470
+ROI_Y1 = 165
 
 
 # ============================================================
@@ -121,13 +125,14 @@ class TrafficLightDetector(Node):
 
         super().__init__("traffic_light_detector")
 
-        # ROI 를 파라미터로 연다. **기본값은 기존 상수 그대로**라 동작은 안 바뀐다.
+        # ROI 를 파라미터로 연다. 기본값은 안승현의 현재 박스와 같다.
         # 실차에서는 출발 위치와 신호등 위치가 고정이라 이 창 하나로 충분하지만,
         # 그 위치가 카메라 화각 안 어디에 오는지는 그날 재봐야 한다.
-        #   ros2 run amet_perception traffic_light_node --ros-args -p roi_x_start:=280
-        self._roi_x_start = int(
-            self.declare_parameter("roi_x_start", ROI_X_START).value
-        )
+        #   ros2 run amet_perception traffic_light_node --ros-args -p roi_x0:=330 -p roi_y0:=60 -p roi_x1:=480 -p roi_y1:=210
+        self._roi_x0 = int(self.declare_parameter("roi_x0", ROI_X0).value)
+        self._roi_y0 = int(self.declare_parameter("roi_y0", ROI_Y0).value)
+        self._roi_x1 = int(self.declare_parameter("roi_x1", ROI_X1).value)
+        self._roi_y1 = int(self.declare_parameter("roi_y1", ROI_Y1).value)
 
         # GREEN 연속 검출 횟수
         self.green_count = 0
@@ -283,20 +288,17 @@ class TrafficLightDetector(Node):
         # ROI Check
         # ====================================================
 
-        if width <= self._roi_x_start:
+        if width <= self._roi_x0 or height <= self._roi_y0:
             return
 
 
         # ====================================================
-        # ROI
-        #
-        # x = 0 ~ 299 제거
-        # x = 300 ~ 끝 사용
+        # ROI — 안승현의 박스와 같은 창(x0,y0)-(x1,y1)
         # ====================================================
 
         roi = frame[
-            :,
-            self._roi_x_start:width
+            self._roi_y0:self._roi_y1,
+            self._roi_x0:self._roi_x1
         ]
 
 
@@ -496,11 +498,11 @@ class TrafficLightDetector(Node):
         debug = frame.copy()
 
 
-        # ROI 시작 위치 표시
-        cv2.line(
+        # ROI 박스 표시
+        cv2.rectangle(
             debug,
-            (self._roi_x_start, 0),
-            (self._roi_x_start, height - 1),
+            (self._roi_x0, self._roi_y0),
+            (self._roi_x1, self._roi_y1),
             (255, 255, 255),
             2
         )

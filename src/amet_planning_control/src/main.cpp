@@ -39,11 +39,9 @@ public:
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
     // 신호등을 몇 초 기다릴지. 이것 하나로 세 가지가 다 표현된다.
-    //   -1  초록이 올 때까지 무한정 기다린다 (기본 — 대회에서 빨간불에
-    //       자동 출발하는 사고를 막는다)
+    //   -1  초록이 올 때까지 무한정 기다린다 (기본)
     //    0  신호등을 보지 않고 즉시 출발 (신호등 없이 시험할 때)
-    //    5  5 초 안에 초록이 오면 그때, 안 오면 5 초 뒤 출발
-    // 인식이 실패해도 주행 시험을 계속하고 싶으면 이 값을 **명시적으로** 유한하게 준다.
+    //   20  20 초 안에 초록이 오면 그때, 안 오면 20 초 뒤 출발
     start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", -1.0);
     const auto start_signal_topic = declare_parameter<std::string>(
       "start_signal_topic", "/traffic_light/green_flag");
@@ -80,8 +78,6 @@ public:
     if (preview_cost_spread_candidates < 0) throw std::invalid_argument("preview_cost_spread_candidates must be non-negative");
     planning_parameters_.preview_cost_spread_candidates = static_cast<std::size_t>(preview_cost_spread_candidates);
     planning_parameters_.preview_cost_spread_decay = declare_parameter<float64>("preview_cost_spread_decay", 0.65);
-    // 확실히 비켜가려고 최소 여유에 더 얹는 값. 0 이면 마진 없이 최소 여유만.
-    planning_parameters_.avoid_margin_m = declare_parameter<float64>("avoid_margin_m", 0.06);
     avoidance_direction_hold_sec_ = declare_parameter<float64>("avoidance_direction_hold_sec", 0.80);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
@@ -370,7 +366,7 @@ private:
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{-1.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{20.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 test_creep_speed_mps_{0.0}; bool test_creep_reported_{false};
   float64 avoidance_direction_hold_sec_{0.80};
   bool publish_planning_debug_{true};

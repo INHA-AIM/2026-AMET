@@ -53,7 +53,6 @@ struct LanePickCandidate
   float64 mean_abs_offset_m{0.0};
   float64 obstacle_clearance_m{0.0};
   bool clear{false};
-  bool clear_with_margin{false};   // 확실히 비켜가는가 (clear + avoid_margin_m)
 };
 
 struct LanePickResult

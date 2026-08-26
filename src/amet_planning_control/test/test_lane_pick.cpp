@@ -73,12 +73,10 @@ TEST(LanePick, ConeOffCentreMovesToTheNearestClearLane)
 {
   auto lanes = FiveLines();
   lanes.drivable_grid = WideOpenGrid();
-  // 콘이 왼쪽으로 살짝 치우치면 오른쪽으로 비킨다. 반 차로(line2, y=-0.18)는
-  // 여유가 0.15 m 라 최소 문턱 0.1275 는 넘지만 마진 0.06 을 얹은 0.1875 는
-  // 못 넘는다 — 그래서 목적지는 확실히 비켜가는 오른쪽 경계다.
+  // 콘이 왼쪽으로 살짝 치우치면 오른쪽 차로 중심이면 충분하다.
   const auto pick = PickLane(lanes, Cone(0.70, +0.10), PlanningParameters{});
   ASSERT_TRUE(pick.valid);
-  EXPECT_EQ(pick.source, LaneSource::kWhiteRight);
+  EXPECT_EQ(pick.source, LaneSource::kWhiteLine2);
 }
 
 TEST(LanePick, ConeOnTheCentreFallsOutToABoundary)
@@ -166,19 +164,4 @@ TEST(LanePick, ClearanceUsesSegmentsNotJustVertices)
   lane.path = {Point2D{0.0, 0.0}, Point2D{1.0, 0.0}};
   const auto clearance = PathObstacleClearance(lane.path, Cone(0.50, 0.05, 0.0));
   EXPECT_NEAR(clearance, 0.05, 1.0e-6);
-}
-
-TEST(LanePick, AvoidMarginPrefersALaneThatDefinitelyClears)
-{
-  auto lanes = FiveLines();
-  lanes.drivable_grid = WideOpenGrid();
-  // 중앙에서 딱 문턱만큼 떨어진 콘. 마진이 없으면 중앙선이 "통과"로 판정돼
-  // 그대로 스쳐 지나간다 — 실차에서 첫 콘을 스친 것이 이 경우다.
-  const auto cone = Cone(0.70, c_LANE_PICK_CLEARANCE_M + 0.13 + 0.01);
-  PlanningParameters loose;
-  loose.avoid_margin_m = 0.0;
-  EXPECT_EQ(PickLane(lanes, cone, loose).source, LaneSource::kYellow);
-  PlanningParameters tight = loose;
-  tight.avoid_margin_m = 0.06;
-  EXPECT_NE(PickLane(lanes, cone, tight).source, LaneSource::kYellow);
 }

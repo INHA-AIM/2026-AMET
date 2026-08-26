@@ -102,6 +102,7 @@ LanePickResult PickLane(
   const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
+  (void)parameters;
   LanePickResult result;
   result.obstacles_seen = obstacles.size();
   const auto on_road = KeepObstaclesOnRoad(obstacles, lanes.drivable_grid);
@@ -130,8 +131,6 @@ LanePickResult PickLane(
     candidate.mean_abs_offset_m = DeviationFromCentre(lane->path, centre_path);
     candidate.obstacle_clearance_m = PathObstacleClearance(lane->path, on_road);
     candidate.clear = candidate.obstacle_clearance_m >= c_LANE_PICK_CLEARANCE_M;
-    candidate.clear_with_margin = candidate.obstacle_clearance_m >=
-      c_LANE_PICK_CLEARANCE_M + std::max(parameters.avoid_margin_m, 0.0);
     result.candidates.push_back(candidate);
   }
   if (result.candidates.empty()) return result;
@@ -140,24 +139,12 @@ LanePickResult PickLane(
   // the car nearest the middle of the road.  Falling back to "least bad" rather
   // than stopping is deliberate: a stop on a track with nowhere to go is worse
   // than brushing past, and the controller still has its own limits.
-  //
-  // 여유를 둔 선(clear_with_margin)을 먼저 본다: 마진 없이 최소 여유만 보면
-  // 문턱을 간신히 넘는 중앙선이 "통과"로 판정돼 옆 선으로 옮길 이유가 없어져
-  // 콘을 스칠 수 있다(avoid_margin_m 0 이면 clear 와 동일해 이전 동작 그대로).
-  const auto pick_nearest = [&](bool (*accept)(const LanePickCandidate &)) {
-      const LanePickCandidate * chosen = nullptr;
-      for (const auto & candidate : result.candidates) {
-        if (!accept(candidate)) continue;
-        if (chosen == nullptr || candidate.mean_abs_offset_m < chosen->mean_abs_offset_m) {
-          chosen = &candidate;
-        }
-      }
-      return chosen;
-    };
-  const LanePickCandidate * best =
-    pick_nearest([](const LanePickCandidate & c) {return c.clear_with_margin;});
-  if (best == nullptr) {
-    best = pick_nearest([](const LanePickCandidate & c) {return c.clear;});
+  const LanePickCandidate * best = nullptr;
+  for (const auto & candidate : result.candidates) {
+    if (!candidate.clear) continue;
+    if (best == nullptr || candidate.mean_abs_offset_m < best->mean_abs_offset_m) {
+      best = &candidate;
+    }
   }
   if (best == nullptr) {
     for (const auto & candidate : result.candidates) {

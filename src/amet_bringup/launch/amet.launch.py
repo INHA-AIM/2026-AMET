@@ -48,7 +48,6 @@ def _launch_nodes(context):
         ("maximum_speed_mps", float),
         ("start_timeout_sec", float),
         ("test_creep_speed_mps", float),
-        ("avoid_margin_m", float),
     ):
         raw = LaunchConfiguration(name).perform(context)
         if raw:
@@ -252,18 +251,10 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "start_timeout_sec", default_value="",
                 description=(
-                    "신호등을 몇 초 기다릴지. 비우면 config 값(-1, 초록까지 무한정). "
-                    "-1=초록이 latch 될 때까지 무한정(대회 본주행, 기본), "
-                    "0=신호등 보지 않고 즉시 출발(traffic_light_source:=off 와 함께), "
-                    "5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발 — 인식 실패 시에도 "
-                    "주행 시험을 계속하고 싶을 때만 명시적으로 준다"
-                ),
-            ),
-            DeclareLaunchArgument(
-                "avoid_margin_m", default_value="",
-                description=(
-                    "비우면 config 값(0.06). 확실히 비켜가려고 최소 여유에 더 얹는 값. "
-                    "0 이면 마진 없이 최소 여유만 본다(이전 동작)"
+                    "신호등을 몇 초 기다릴지. 비우면 config 값(20, 20초 안에 초록이 "
+                    "오면 그때, 안 오면 20초 뒤 자동 출발 — 인식 실패로 못 움직이는 "
+                    "것보다 낫다는 판단). -1=초록이 latch 될 때까지 무한정, "
+                    "0=신호등 보지 않고 즉시 출발(traffic_light_source:=off 와 함께)"
                 ),
             ),
             DeclareLaunchArgument(

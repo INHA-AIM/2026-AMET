@@ -59,14 +59,13 @@ amet_planning_control:
     odom_timeout_sec: 0.3
     enable_motion: true
     # 신호등을 몇 초 기다릴지. 이 하나로 세 가지가 다 표현된다.
-    #   -1  초록이 latch 될 때까지 무한정 기다린다 (대회 본주행, 기본)
+    #   -1  초록이 latch 될 때까지 무한정 기다린다 (기본)
     #    0  신호등을 보지 않고 즉시 출발 (신호등 없이 주행 시험)
-    #    5  5 초 안에 초록이 오면 그때, 안 오면 5 초 뒤 출발
+    #   20  20 초 안에 초록이 오면 그때, 안 오면 20 초 뒤 출발
     start_timeout_sec: -1.0
     # 회피를 끄면 라이다가 무엇을 주든 항상 중앙을 따르고, /obstacles 신선도도
     # 요구하지 않는다. 인지·추종만 따로 시험할 때 쓴다.
     enable_avoidance: true
-    avoid_margin_m: 0.06
     start_signal_topic: /traffic_light/green_flag
 
     # Local planning
