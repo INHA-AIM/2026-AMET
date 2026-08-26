@@ -58,8 +58,11 @@ amet_planning_control:
     obstacle_timeout_sec: 0.3
     odom_timeout_sec: 0.3
     enable_motion: true
-    require_green_start: true
+    # -1=인지 토픽에서 초록이 올 때까지 무한정 기다렸다가 오는 즉시 출발(기본),
+    # 0=신호등 보지 않고 즉시 출발, 5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발(시험용).
+    start_timeout_sec: -1.0
     start_signal_topic: /traffic_light/green_flag
+    enable_avoidance: true
 
     # Local planning
     candidate_path_count: 11
@@ -80,6 +83,12 @@ amet_planning_control:
     preview_cost_spread_decay: 0.65
     avoidance_direction_hold_sec: 0.80
 
+    # Five-lane pick (PickLane). All three at 0 restores the old behaviour
+    # (centre-locked, instant switch, minimum clearance only).
+    corner_inside_deg: 20.0
+    lane_hold_scale: 1.0
+    avoid_margin_m: 0.06
+
     # Vehicle geometry
     wheelbase_m: 0.18
     control_point_offset_m: 0.0
@@ -87,6 +96,7 @@ amet_planning_control:
     # Speed
     cruise_speed_mps: 0.3
     corner_speed_mps: 0.1
+    minimum_speed_mps: 0.0
     corner_slow_distance_m: 0.65
     maximum_speed_mps: 2.0
     maximum_acceleration_mps2: 0.25

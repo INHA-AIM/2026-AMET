@@ -76,9 +76,14 @@ amet_planning_control:
     input_timeout_sec: 1.5
     obstacle_timeout_sec: 0.5
     odom_timeout_sec: 0.5
-    # 출발선에서 확정 GREEN을 한 번 받을 때까지 실제 cmd_vel을 차단한다.
-    require_green_start: true
+    # 신호등을 몇 초 기다릴지. -1=인지 토픽에서 초록이 올 때까지 무한정 기다렸다가
+    # 오는 즉시 출발(기본, 시간으로 자동 출발하지 않는다).
+    # 0=신호등 보지 않고 즉시 출발, 5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발(시험용).
+    start_timeout_sec: -1.0
     start_signal_topic: /traffic_light/green_flag
+    # 회피를 끄면 라이다가 무엇을 주든 항상 중앙을 따르고 /obstacles 신선도도
+    # 요구하지 않는다. 인지·추종만 따로 시험할 때 false로 둔다.
+    enable_avoidance: true
 
     # 후보 경로 생성 및 비용
     candidate_path_count: 11
@@ -100,15 +105,11 @@ amet_planning_control:
     preview_cost_spread_decay: 0.65
     avoidance_direction_hold_sec: 0.80
 
-    # 코너 선행 프리뷰: 기준 경로의 급격한 방향 변화를 미리 찾아 감속하고,
-    # 코너 직후에도 잠시 1단 장기 프리뷰와 코너 제어 상태를 유지한다.
-    corner_preview_distance_m: 1.80
-    corner_preview_min_angle_deg: 60.0
-    corner_preview_hold_sec: 0.90
-
-    # 1단 장기 프리뷰 경로의 전방 장애물이 이 거리 안에 들어오면 회피 전에 감속한다.
-    obstacle_slow_distance_m: 1.50
-    obstacle_slow_speed_mps: 0.2
+    # 다섯 경로 선택(PickLane). 셋 다 0 이면 이전 동작(중앙 고정, 즉시 전환,
+    # 최소 여유만)으로 돌아간다.
+    corner_inside_deg: 20.0    # 코너 안쪽 한 칸을 노리기 시작하는 코리도 방위각
+    lane_hold_scale: 1.0       # 경유 칸 점유 시간 배율. 0 이면 경유 없음
+    avoid_margin_m: 0.06       # 확실히 비켜가려고 최소 여유에 더 얹는 값
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18
@@ -126,6 +127,8 @@ amet_planning_control:
     # 속도 및 차량 한계
     cruise_speed_mps: 0.5
     corner_speed_mps: 0.15
+    # 코너·곡률 감속의 하한. 0 이면 하한 없음.
+    minimum_speed_mps: 0.0
     # 검출된 코너까지의 경로 거리가 이 값 이하면 corner_speed_mps로 선행 감속한다.
     corner_slow_distance_m: 1.00
     minimum_confidence: 0.0

@@ -21,6 +21,7 @@ void ValidateControlParameters(const ControlParameters & p)
   if (!IsFinite(p.control_point_offset_m)) throw invalid_argument("control_point_offset_m must be finite");
   RequireNonNegative(p.cruise_speed_mps, "cruise_speed_mps");
   RequireNonNegative(p.corner_speed_mps, "corner_speed_mps");
+  RequireNonNegative(p.minimum_speed_mps, "minimum_speed_mps");
   RequireNonNegative(p.corner_slow_distance_m, "corner_slow_distance_m");
   RequirePositive(p.lookahead_min_m, "lookahead_min_m");
   RequirePositive(p.lookahead_max_m, "lookahead_max_m");
@@ -83,6 +84,9 @@ ControlCommand AdvancedStanleyControl(
   const float64 curvature = tan(command.steering_angle_rad) / p.wheelbase_m;
   if (abs(curvature) > c_MIN_CURVATURE) desired_speed = min(desired_speed,
     sqrt(p.maximum_lateral_acceleration_mps2 / abs(curvature)));
+  // 감속의 하한. 순항보다 크게 두면 의미가 없으므로 순항으로 자른다. 부드러움은
+  // 아래 가감속 제한이 이미 만든다 — 하한은 "얼마나 느려질 수 있나"만 정한다.
+  desired_speed = max(desired_speed, min(p.minimum_speed_mps, p.cruise_speed_mps));
   if (!IsFinite(previous_speed)) previous_speed = 0.0;
   previous_speed = ClampValue(previous_speed, 0.0, p.maximum_speed_mps);
   command.linear_velocity_mps = ClampValue(desired_speed,

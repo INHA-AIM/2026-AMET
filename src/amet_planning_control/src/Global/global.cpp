@@ -170,51 +170,6 @@ float64 BicycleYawRate(
   return linear_velocity_mps / wheelbase_m * std::tan(steering_angle_rad);
 }
 
-CornerPreview DetectCornerAhead(
-  const std::vector<Point2D> & path, float64 preview_distance_m,
-  float64 minimum_heading_change_rad)
-{
-  CornerPreview result;
-  if (path.size() < 3U || !IsFinite(preview_distance_m) || preview_distance_m <= 0.0 ||
-    !IsFinite(minimum_heading_change_rad) || minimum_heading_change_rad <= 0.0 ||
-    minimum_heading_change_rad > c_PI)
-  {
-    return result;
-  }
-
-  std::size_t first_segment = 0U;
-  float64 initial_heading = 0.0;
-  bool initial_heading_valid = false;
-  for (; first_segment + 1U < path.size(); ++first_segment) {
-    const float64 dx = path[first_segment + 1U].x - path[first_segment].x;
-    const float64 dy = path[first_segment + 1U].y - path[first_segment].y;
-    if (Normalize2D(dx, dy) > std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
-      initial_heading = std::atan2(dy, dx);
-      initial_heading_valid = true;
-      break;
-    }
-  }
-  if (!initial_heading_valid) return result;
-
-  float64 traversed = Normalize2D(path.front().x, path.front().y);
-  for (std::size_t index = first_segment; index + 1U < path.size(); ++index) {
-    const float64 dx = path[index + 1U].x - path[index].x;
-    const float64 dy = path[index + 1U].y - path[index].y;
-    const float64 length = Normalize2D(dx, dy);
-    if (length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) continue;
-    if (traversed > preview_distance_m) break;
-    const float64 heading_change = std::abs(NormalizeAngle(std::atan2(dy, dx) - initial_heading));
-    if (heading_change >= minimum_heading_change_rad) {
-      result.detected = true;
-      result.distance_m = traversed;
-      result.heading_change_rad = heading_change;
-      return result;
-    }
-    traversed += length;
-  }
-  return result;
-}
-
 std::string_view PlanningStatusMessage(PlanningStatus status) noexcept
 {
   switch (status) {

@@ -28,8 +28,8 @@ def _launch_nodes(context):
     enable_motion = ParameterValue(
         LaunchConfiguration("enable_motion"), value_type=bool
     )
-    require_green_start = ParameterValue(
-        LaunchConfiguration("require_green_start"), value_type=bool
+    start_timeout_sec = ParameterValue(
+        LaunchConfiguration("start_timeout_sec"), value_type=float
     )
     mock_stop_after = ParameterValue(
         LaunchConfiguration("mock_stop_after_sec"), value_type=float
@@ -92,7 +92,7 @@ def _launch_nodes(context):
                 str(config),
                 {
                     "enable_motion": enable_motion,
-                    "require_green_start": require_green_start,
+                    "start_timeout_sec": start_timeout_sec,
                 },
             ],
         ),
@@ -129,10 +129,16 @@ def generate_launch_description():
                 description="Explicit motion safety gate",
             ),
             DeclareLaunchArgument(
-                "require_green_start",
-                default_value="true",
-                choices=["true", "false"],
-                description="Wait for /traffic_light/green_flag before motion",
+                "start_timeout_sec",
+                default_value="-1.0",
+                description=(
+                    "Seconds to wait for a confirmed GREEN before motion. Default "
+                    "-1 waits forever for GREEN and starts the moment it arrives on "
+                    "the perception topic -- no time-based auto-start. 0 starts "
+                    "immediately without checking the light. A positive value "
+                    "starts on GREEN or after that many seconds, whichever comes "
+                    "first (for testing without a working light)."
+                ),
             ),
             DeclareLaunchArgument(
                 "mock_stop_after_sec",

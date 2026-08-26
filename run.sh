@@ -8,7 +8,10 @@ _amet_run() (
   local profile="${AMET_PROFILE:-vehicle}"
   local enable_motion="${AMET_ENABLE_MOTION:-true}"
   local start_detector="${AMET_START_DETECTOR:-true}"
-  local require_green_start="${AMET_REQUIRE_GREEN_START:-true}"
+  # 신호등을 몇 초 기다릴지. -1=인지 토픽에서 초록이 올 때까지 무한정 기다렸다가
+  # 오는 즉시 출발(기본, 시간으로 자동 출발하지 않는다). 0=즉시 출발. 그 밖의
+  # 양수=그 초 뒤 자동 출발(시험용).
+  local start_timeout_sec="${AMET_START_TIMEOUT_SEC:--1.0}"
   local detector_model_path="${DETECTOR_MODEL_PATH:-${MODEL_PATH:-${workspace_root}/models/object_detection/v15_refined/best_ncnn_model}}"
   local road_model_path="${ROAD_MODEL_PATH:-${workspace_root}/models/road_segmentation/real_mix_v1/best_ncnn_model}"
   local ros_domain_id="${ROS_DOMAIN_ID:-0}"
@@ -83,8 +86,8 @@ _amet_run() (
     echo "AMET_START_DETECTOR must be true or false, got: ${start_detector}" >&2
     return 1
   fi
-  if [[ "${require_green_start}" != "true" && "${require_green_start}" != "false" ]]; then
-    echo "AMET_REQUIRE_GREEN_START must be true or false, got: ${require_green_start}" >&2
+  if ! [[ "${start_timeout_sec}" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; then
+    echo "AMET_START_TIMEOUT_SEC must be a number, got: ${start_timeout_sec}" >&2
     return 1
   fi
   if [[ "${start_detector}" == "true" && "${profile}" == "sim" && ! -d "${detector_model_path}" ]]; then
@@ -175,16 +178,18 @@ _amet_run() (
     profile:="${profile}" \
     road_model_path:="${road_model_path}" \
     enable_motion:="${enable_motion}" \
-    require_green_start:="${require_green_start}" &
+    start_timeout_sec:="${start_timeout_sec}" &
   local pipeline_pid="$!"
   child_pids+=("${pipeline_pid}")
 
   echo
-  echo "All processes started: profile=${profile}, motion=${enable_motion}, green_gate=${require_green_start}, ROS_DOMAIN_ID=${ROS_DOMAIN_ID}."
-  if [[ "${require_green_start}" == "true" ]]; then
+  echo "All processes started: profile=${profile}, motion=${enable_motion}, start_timeout_sec=${start_timeout_sec}, ROS_DOMAIN_ID=${ROS_DOMAIN_ID}."
+  if [[ "${start_timeout_sec}" == "-1" || "${start_timeout_sec}" == "-1.0" ]]; then
     echo "The vehicle will wait until confirmed GREEN is published."
-  else
+  elif [[ "${start_timeout_sec}" == "0" || "${start_timeout_sec}" == "0.0" ]]; then
     echo "WARNING: GREEN start gate is bypassed; motion may begin as soon as sensor inputs are valid."
+  else
+    echo "The vehicle waits for confirmed GREEN, or starts automatically after ${start_timeout_sec}s."
   fi
   echo "Press Ctrl+C once to stop the complete pipeline."
 

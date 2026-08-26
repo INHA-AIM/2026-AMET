@@ -111,17 +111,54 @@ struct PlanningParameters
   float64 long_preview_horizon_m{1.80};
   std::size_t preview_cost_spread_candidates{2U};
   float64 preview_cost_spread_decay{0.65};
+
+  //: 다섯 경로 선택의 시험용 손잡이. 셋 다 0 으로 두면 이전 동작(중앙 고정,
+  //: 즉시 전환, 최소 여유만)으로 돌아간다 — 실차에서 무엇 때문에 달라졌는지
+  //: 하나씩 가를 수 있어야 한다.
+  float64 corner_inside_deg{20.0};      // 0 이면 코너 안쪽 편향 없음
+  float64 lane_hold_scale{1.0};         // 0 이면 경유 점유 시간 없음
+  float64 avoid_margin_m{0.06};         // 0 이면 마진 없이 최소 여유만
 };
 
 // ==================== 출발 신호 게이트 ====================
+// 출발 게이트. 파라미터는 **초 하나**다.
+//
+//   start_timeout_sec < 0   초록불이 latch 될 때까지 무한정 기다린다
+//   start_timeout_sec = 0   신호등을 보지 않고 즉시 출발한다
+//   start_timeout_sec > 0   그 시간 안에 초록이 오면 그때, 안 오면 시간 뒤 출발
+//
+// 이전에는 require_green_start / start_signal_topic / 노드 쪽 대기 로직이 따로
+// 있었는데, 실제로 정해야 하는 것은 "신호등을 얼마나 기다릴 것인가" 하나뿐이다.
+// 대회에서는 5 초쯤 주고, 신호등 없이 시험할 때는 0 을 준다.
 class StartGate
 {
 public:
-  explicit StartGate(bool require_green = true) noexcept : released_(!require_green) {}
+  StartGate() = default;
+  explicit StartGate(float64 timeout_sec) noexcept
+  : timeout_sec_(timeout_sec), released_(timeout_sec == 0.0) {}
+
   void Update(bool green) noexcept {released_ = released_ || green;}
+
+  // 초록을 못 본 채 흐른 시간. 음수 timeout 은 시간으로 열리지 않는다.
+  void Tick(float64 dt_sec) noexcept
+  {
+    if (released_ || timeout_sec_ < 0.0) return;
+    waited_sec_ += dt_sec;
+    if (waited_sec_ >= timeout_sec_) {
+      released_ = true;
+      timed_out_ = true;
+    }
+  }
+
   [[nodiscard]] bool released() const noexcept {return released_;}
+  // 초록이 아니라 시간이 열었는가. 로그에서 둘을 구분하려고 남긴다.
+  [[nodiscard]] bool timed_out() const noexcept {return timed_out_;}
+  [[nodiscard]] float64 waited_sec() const noexcept {return waited_sec_;}
 
 private:
+  float64 timeout_sec_{-1.0};
+  float64 waited_sec_{0.0};
+  bool timed_out_{false};
   bool released_{false};
 };
 
@@ -131,6 +168,10 @@ struct ControlParameters
   float64 wheelbase_m{0.18};
   float64 control_point_offset_m{0.0};
   float64 cruise_speed_mps{0.10};
+  // 코너·곡률 감속이 이 아래로는 못 내린다. 감속 자체는 필요하지만, 곡률
+  // 한 프레임이 튀었다고 기어가면 랩타임만 잃고 안정성은 얻지 못한다 —
+  // 조향에는 이미 자체 각도·변화율 제한이 있다. 0 이면 하한 없음.
+  float64 minimum_speed_mps{0.0};
   float64 corner_speed_mps{0.06};
   float64 corner_slow_distance_m{0.65};
   float64 lookahead_min_m{0.12};
@@ -209,13 +250,6 @@ struct PathTarget
   bool valid{false}; Point2D point; float64 tangent_x{1.0}; float64 tangent_y{0.0};
 };
 
-struct CornerPreview
-{
-  bool detected{false};
-  float64 distance_m{0.0};
-  float64 heading_change_rad{0.0};
-};
-
 // 플래닝과 제어가 함께 사용하는 공용 수학·경로 함수 선언.
 [[nodiscard]] bool IsFinite(float64 value) noexcept;
 [[nodiscard]] float64 ClampValue(float64 value, float64 minimum, float64 maximum);
@@ -234,9 +268,6 @@ struct CornerPreview
   float64 low_speed_gain, float64 high_speed_gain);
 [[nodiscard]] float64 BicycleYawRate(
   float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
-[[nodiscard]] CornerPreview DetectCornerAhead(
-  const std::vector<Point2D> & path, float64 preview_distance_m,
-  float64 minimum_heading_change_rad);
 [[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
 [[nodiscard]] std::string_view LaneSourceName(LaneSource source) noexcept;
 [[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;

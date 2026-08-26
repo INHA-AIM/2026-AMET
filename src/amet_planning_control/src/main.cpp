@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -8,6 +7,7 @@
 #include <string>
 
 #include "Control/control.hpp"
+#include "Planning/lane_pick.hpp"
 #include "Planning/planning.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
 #include "amet_msgs/msg/planning_lane_result.hpp"
@@ -38,10 +38,18 @@ public:
     obstacle_timeout_sec_ = declare_parameter<float64>("obstacle_timeout_sec", 0.5);
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
-    require_green_start_ = declare_parameter<bool>("require_green_start", true);
+    // 신호등을 몇 초 기다릴지. 이것 하나로 세 가지가 다 표현된다.
+    //   -1  초록이 올 때까지 무한정 기다린다 (기본. 시간으로 자동 출발하지
+    //       않는다 — 인지 토픽에서 초록이 들어오면 그 즉시 출발한다)
+    //    0  신호등을 보지 않고 즉시 출발 (신호등 없이 시험할 때)
+    //    5  5 초 안에 초록이 오면 그때, 안 오면 5 초 뒤 출발 (시험용)
+    start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", -1.0);
     const auto start_signal_topic = declare_parameter<std::string>(
       "start_signal_topic", "/traffic_light/green_flag");
-    start_gate_ = StartGate(require_green_start_);
+    start_gate_ = StartGate(start_timeout_sec_);
+    // 장애물 회피를 끄면 라이다가 무엇을 주든 항상 중앙을 따른다. 회피가
+    // 의심스러울 때 인지·추종만 따로 시험하기 위한 스위치다.
+    enable_avoidance_ = declare_parameter<bool>("enable_avoidance", true);
 
     const int candidate_count = declare_parameter<int>("candidate_path_count", 11);
     if (candidate_count < 1) throw std::invalid_argument("candidate_path_count must be positive");
@@ -63,19 +71,17 @@ public:
     if (preview_cost_spread_candidates < 0) throw std::invalid_argument("preview_cost_spread_candidates must be non-negative");
     planning_parameters_.preview_cost_spread_candidates = static_cast<std::size_t>(preview_cost_spread_candidates);
     planning_parameters_.preview_cost_spread_decay = declare_parameter<float64>("preview_cost_spread_decay", 0.65);
+    //: 다섯 경로 선택의 시험용 손잡이. 셋 다 0 이면 이전 동작으로 돌아간다.
+    planning_parameters_.corner_inside_deg = declare_parameter<float64>("corner_inside_deg", 20.0);
+    planning_parameters_.lane_hold_scale = declare_parameter<float64>("lane_hold_scale", 1.0);
+    planning_parameters_.avoid_margin_m = declare_parameter<float64>("avoid_margin_m", 0.06);
     avoidance_direction_hold_sec_ = declare_parameter<float64>("avoidance_direction_hold_sec", 0.80);
-    corner_preview_distance_m_ = declare_parameter<float64>("corner_preview_distance_m", 1.80);
-    const float64 corner_preview_min_angle_deg = declare_parameter<float64>(
-      "corner_preview_min_angle_deg", 60.0);
-    corner_preview_min_heading_change_rad_ = corner_preview_min_angle_deg * c_PI / 180.0;
-    corner_preview_hold_sec_ = declare_parameter<float64>("corner_preview_hold_sec", 0.90);
-    obstacle_slow_distance_m_ = declare_parameter<float64>("obstacle_slow_distance_m", 1.50);
-    obstacle_slow_speed_mps_ = declare_parameter<float64>("obstacle_slow_speed_mps", 0.15);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
     control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
     control_parameters_.cruise_speed_mps = declare_parameter<float64>("cruise_speed_mps", 0.10);
     control_parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.06);
+    control_parameters_.minimum_speed_mps = declare_parameter<float64>("minimum_speed_mps", 0.0);
     control_parameters_.corner_slow_distance_m = declare_parameter<float64>("corner_slow_distance_m", 0.65);
     control_parameters_.lookahead_min_m = declare_parameter<float64>("lookahead_min_m", 0.12);
     control_parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 0.40);
@@ -97,16 +103,9 @@ public:
 
     if (!IsFinite(rate) || rate <= 0.0 || input_timeout_sec_ <= 0.0 ||
       obstacle_timeout_sec_ <= 0.0 || odom_timeout_sec_ <= 0.0 ||
-      !IsFinite(avoidance_direction_hold_sec_) || avoidance_direction_hold_sec_ < 0.0 ||
-      !IsFinite(corner_preview_distance_m_) || corner_preview_distance_m_ <= 0.0 ||
-      !IsFinite(corner_preview_min_heading_change_rad_) ||
-      corner_preview_min_heading_change_rad_ <= 0.0 || corner_preview_min_heading_change_rad_ > c_PI ||
-      !IsFinite(corner_preview_hold_sec_) || corner_preview_hold_sec_ < 0.0 ||
-      !IsFinite(obstacle_slow_distance_m_) || obstacle_slow_distance_m_ <= 0.0 ||
-      !IsFinite(obstacle_slow_speed_mps_) || obstacle_slow_speed_mps_ <= 0.0 ||
-      obstacle_slow_speed_mps_ > control_parameters_.maximum_speed_mps)
+      !IsFinite(avoidance_direction_hold_sec_) || avoidance_direction_hold_sec_ < 0.0)
     {
-      throw std::invalid_argument("invalid preview or obstacle slowdown parameter");
+      throw std::invalid_argument("invalid rate, timeout, or avoidance direction hold");
     }
     ValidatePlanningParameters(planning_parameters_);
     ValidateControlParameters(control_parameters_);
@@ -131,7 +130,9 @@ public:
     RCLCPP_WARN(get_logger(),
       "Integrated planning+Advanced Stanley %s; lane=%s obstacles=%s output=%s start_gate=%s topic=%s",
       enable_motion_ ? "ENABLED" : "DISABLED", lane_topic.c_str(), obstacle_topic.c_str(),
-      output_topic.c_str(), require_green_start_ ? "WAITING" : "BYPASSED",
+      output_topic.c_str(),
+      start_timeout_sec_ < 0.0 ? "GREEN ONLY" :
+      (start_timeout_sec_ == 0.0 ? "IMMEDIATE" : "GREEN OR TIMEOUT"),
       start_signal_topic.c_str());
   }
 
@@ -212,6 +213,7 @@ private:
   {
     publisher_->publish(geometry_msgs::msg::Twist{});
     previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0;
+    lane_pick_memory_ = LanePickMemory{};
     if (reason != last_reported_state_) {RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str()); last_reported_state_ = reason;}
   }
 
@@ -224,10 +226,8 @@ private:
     publisher_->publish(message);
   }
 
-  // 기준·후보·폐기·선택 경로를 base_link 버드아이뷰용 RViz 마커로 발행한다.
-  void PublishPlanningDebug(
-    const PlanningLane & reference, const PlanningResult & plan,
-    const PlanningResult * long_preview)
+  // 기준·선택 경로를 base_link 버드아이뷰용 RViz 마커로 발행한다.
+  void PublishPlanningDebug(const PlanningLane & reference, const LanePickResult & pick)
   {
     if (!planning_debug_publisher_) return;
     visualization_msgs::msg::MarkerArray message;
@@ -255,30 +255,21 @@ private:
       };
 
     add_path(reference.path, "01_reference_lane", 0, 1.0F, 0.85F, 0.0F, 0.018F, 0.02F);
-    if (long_preview != nullptr) {
-      for (size_t index = 0; index < long_preview->candidates.size(); ++index) {
-        add_path(long_preview->candidates[index].path, "02_long_preview_orange",
-          static_cast<int>(index), 1.0F, 0.55F, 0.0F, 0.010F, 0.025F);
-      }
+    for (size_t index = 0; index < pick.candidates.size(); ++index) {
+      const auto & candidate = pick.candidates[index];
+      if (candidate.lane == nullptr) continue;
+      const bool rejected = !candidate.clear;
+      add_path(candidate.lane->path, rejected ? "02_rejected_gray" : "03_safe_green",
+        static_cast<int>(index), rejected ? 0.55F : 0.0F, rejected ? 0.55F : 0.85F,
+        rejected ? 0.55F : 0.20F, 0.012F, 0.03F);
     }
-    for (size_t index = 0; index < plan.candidates.size(); ++index) {
-      const auto & candidate = plan.candidates[index];
-      if (candidate.collision || candidate.boundary_violation) {
-        add_path(candidate.path, "02_rejected_gray", static_cast<int>(index),
-          0.55F, 0.55F, 0.55F, 0.012F, 0.03F);
-      } else {
-        add_path(candidate.path, "03_safe_green", static_cast<int>(index),
-          0.0F, 0.85F, 0.20F, 0.012F, 0.03F);
-      }
-    }
-    if (plan.valid()) {
-      add_path(plan.selected_lane.path, "04_selected_red", 0,
-        1.0F, 0.05F, 0.05F, 0.035F, 0.05F);
+    if (pick.valid) {
+      add_path(pick.lane.path, "04_selected_red", 0, 1.0F, 0.05F, 0.05F, 0.035F, 0.05F);
     }
     planning_debug_publisher_->publish(message);
   }
 
-  // 한 타이머 주기에서 후보 경로 선택과 경로 추종을 메모리 내부 함수 호출로 연속 실행한다.
+  // 한 타이머 주기에서 다섯 경로 선택과 경로 추종을 메모리 내부 함수 호출로 연속 실행한다.
   void RunPlanningAndControl()
   {
     const auto now = steady_clock_.now();
@@ -286,103 +277,85 @@ private:
     last_control_time_ = now;
     SharedDrivingState snapshot;
     rclcpp::Time lane_time(0, 0, RCL_STEADY_TIME), obstacle_time(0, 0, RCL_STEADY_TIME), odom_time(0, 0, RCL_STEADY_TIME);
-    bool lane_ready, obstacles_ready, odom_ready, start_released;
-    {std::lock_guard<std::mutex> lock(state_mutex_); snapshot = state_; lane_time = last_lane_time_; obstacle_time = last_obstacle_time_; odom_time = last_odom_time_; lane_ready = has_lane_; obstacles_ready = has_obstacles_; odom_ready = has_odometry_; start_released = start_gate_.released();}
+    bool lane_ready, obstacles_ready, odom_ready, start_released, start_timed_out;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      snapshot = state_; lane_time = last_lane_time_; obstacle_time = last_obstacle_time_;
+      odom_time = last_odom_time_; lane_ready = has_lane_; obstacles_ready = has_obstacles_;
+      odom_ready = has_odometry_; start_released = start_gate_.released();
+      start_timed_out = start_gate_.timed_out();
+    }
     if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) return PublishStop("lane missing or stale");
-    if (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_) return PublishStop("obstacles missing or stale");
+    // 출발 시계는 **주행 준비가 된 뒤부터** 흐른다. 노드 시작부터 세면 인지
+    // 모델이 로딩되는 몇 초가 그대로 카운트에 들어가, 5 초를 줘도 데이터가
+    // 들어오자마자 열린다. 초록이 오면 시계와 무관하게 즉시 열린다.
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      start_gate_.Tick(dt);
+      start_released = start_gate_.released();
+      start_timed_out = start_gate_.timed_out();
+    }
+    // 회피를 껐으면 장애물이 없어도 달린다. 켰을 때만 신선도를 요구한다 —
+    // 라이다가 죽은 채로 회피를 켜고 달리면 콘을 못 본 채 지나간다.
+    if (enable_avoidance_ &&
+      (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_))
+    {
+      return PublishStop("obstacles missing or stale");
+    }
     if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
-    const ReferenceLaneSelection reference = SelectReferenceLane(
-      snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
-    if (!reference.valid()) return PublishStop("no usable perceived lane");
-    snapshot.reference_lane = SmoothReferenceLane(
-      reference.lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_);
-    const CornerPreview corner_preview = DetectCornerAhead(
-      snapshot.reference_lane.path, corner_preview_distance_m_,
-      corner_preview_min_heading_change_rad_);
-    if (corner_preview.detected) {
-      last_corner_preview_time_ = now;
-    }
-    const bool corner_hold_active = last_corner_preview_time_.nanoseconds() > 0 &&
-      (now - last_corner_preview_time_).seconds() <= corner_preview_hold_sec_;
-    if (corner_preview.detected || corner_hold_active) {
-      snapshot.reference_lane.has_corner = true;
-      snapshot.reference_lane.distance_to_corner_m =
-        corner_preview.detected ? corner_preview.distance_m : 0.0;
-    }
-    PlanningParameters long_parameters = planning_parameters_;
-    long_parameters.planning_horizon_m = planning_parameters_.long_preview_horizon_m;
-    const PlanningResult long_preview_plan = PlanLocalPath(
-      snapshot.reference_lane, snapshot.perceived_lanes, snapshot.obstacles, long_parameters);
-    std::vector<float64> preview_collision_costs;
-    preview_collision_costs.reserve(long_preview_plan.candidates.size());
-    for (const auto & candidate : long_preview_plan.candidates) {
-      preview_collision_costs.push_back(candidate.obstacle_collision_cost);
-    }
-    if (long_preview_plan.preferred_avoidance_direction != 0) {
-      held_avoidance_direction_ = long_preview_plan.preferred_avoidance_direction;
-      last_avoidance_direction_time_ = now;
-    }
-    const bool direction_hold_active = held_avoidance_direction_ != 0 &&
-      last_avoidance_direction_time_.nanoseconds() > 0 &&
-      (now - last_avoidance_direction_time_).seconds() <= avoidance_direction_hold_sec_;
-    if (!direction_hold_active) held_avoidance_direction_ = 0;
-    const PlanningResult plan = PlanLocalPathWithPreviewCosts(
-      snapshot.reference_lane, snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_,
-      preview_collision_costs, held_avoidance_direction_);
-    PublishPlanningDebug(snapshot.reference_lane, plan, &long_preview_plan);
-    if (!plan.valid()) return PublishStop(std::string(PlanningStatusMessage(plan.status)));
-    snapshot.selected_lane = plan.selected_lane;
+
+    // 다섯 경로 중 장애물을 비켜가면서 중앙(또는 코너 안쪽)에서 가장 가까운
+    // 것을 고른다. 후보 격자를 다시 만들지 않는다 — 인지가 이미 한 곡선에서
+    // 다섯을 평행 이동으로 내주므로, 그 위에 후보를 얹는 것은 같은 일을 두 번
+    // 하는 것이다. 흰 경계 포함검사(x에서 y를 찾는 방식)도 쓰지 않는다 —
+    // 경로가 90도에 가깝게 꺾이면 x가 단조가 아니게 되어 엉뚱한 세그먼트와
+    // 비교되고, 그게 곡선에서 후보가 통째로 거부되어 멈추던 원인이었다.
+    const LanePickResult pick = PickLane(
+      snapshot.perceived_lanes,
+      enable_avoidance_ ? snapshot.obstacles : std::vector<Obstacle2D>{},
+      planning_parameters_, &lane_pick_memory_, dt, snapshot.measured_speed_mps);
+    PublishPlanningDebug(snapshot.perceived_lanes.yellow, pick);
+    if (!pick.valid) return PublishStop("no usable perceived lane");
+    snapshot.reference_lane = pick.lane;
+    snapshot.selected_lane = pick.lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
     // 출발 전에도 경로 생성과 RViz는 유지하고 실제 구동 명령만 차단한다.
-    if (!start_released) return PublishStop("waiting for confirmed GREEN start signal");
+    if (!start_released) {
+      return PublishStop("waiting for start signal");
+    }
+    if (start_timed_out && !start_reported_) {
+      start_reported_ = true;
+      RCLCPP_WARN(get_logger(),
+        "started on the %.1fs timeout without a GREEN latch", start_timeout_sec_);
+    }
     // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
     if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
-    ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
+    const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
       previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_);
     if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
-    float64 forward_speed_limit_mps = control_parameters_.maximum_speed_mps;
-    // 1단 장기 프리뷰의 전방 방해 장애물이 감속 거리 안에 있으면 회피 전에 속도를 낮춘다.
-    if (long_preview_plan.blocking_obstacle.valid &&
-      long_preview_plan.blocking_obstacle.longitudinal_m <= obstacle_slow_distance_m_)
-    {
-      forward_speed_limit_mps = std::min(forward_speed_limit_mps, obstacle_slow_speed_mps_);
-    }
-    if (command.linear_velocity_mps > forward_speed_limit_mps) {
-      command.linear_velocity_mps = forward_speed_limit_mps;
-      command.angular_velocity_rps = ClampValue(
-        BicycleYawRate(command.linear_velocity_mps, command.steering_angle_rad,
-        control_parameters_.wheelbase_m),
-        -control_parameters_.maximum_yaw_rate_rps,
-        control_parameters_.maximum_yaw_rate_rps);
-    }
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
-    const std::string tracking_state = "tracking:" + std::string(LaneSourceName(reference.source));
+    const std::string tracking_state = "tracking:" + std::string(LaneSourceName(pick.source));
     if (last_reported_state_ != tracking_state) {
-      RCLCPP_INFO(get_logger(), "Tracking %s reference: offset=%.3fm safe=%zu/%zu",
-        std::string(LaneSourceName(reference.source)).c_str(), plan.selected_lateral_offset_m,
-        plan.collision_free_count, plan.candidate_count);
+      RCLCPP_INFO(get_logger(),
+        "Tracking %s: clearance=%.3fm obstacles on road %zu/%zu",
+        std::string(LaneSourceName(pick.source)).c_str(),
+        pick.candidates.empty() ? 0.0 : pick.candidates.front().obstacle_clearance_m,
+        pick.obstacles_on_road, pick.obstacles_seen);
       last_reported_state_ = tracking_state;
     }
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; bool require_green_start_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{5.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 avoidance_direction_hold_sec_{0.80};
-  float64 corner_preview_distance_m_{1.80};
-  float64 corner_preview_min_heading_change_rad_{60.0 * c_PI / 180.0};
-  float64 corner_preview_hold_sec_{0.90};
-  float64 obstacle_slow_distance_m_{1.50};
-  float64 obstacle_slow_speed_mps_{0.15};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
   rclcpp::Time last_lane_time_{0, 0, RCL_STEADY_TIME}, last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
-  rclcpp::Time last_avoidance_direction_time_{0, 0, RCL_STEADY_TIME};
-  rclcpp::Time last_corner_preview_time_{0, 0, RCL_STEADY_TIME};
-  int held_avoidance_direction_{0};
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
+  LanePickMemory lane_pick_memory_{};
   std::string last_reported_state_;
   rclcpp::Subscription<amet_msgs::msg::PlanningLaneResult>::SharedPtr lane_subscription_;
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;
