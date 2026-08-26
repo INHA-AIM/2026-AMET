@@ -63,8 +63,8 @@ lidar_obstacle_detector:
     cone_diameter_max: 0.40
     min_cluster_points: 2
     max_cluster_points: 20
-    physical_cone_radius: 0.12
-    obstacle_radius: 0.13
+    physical_cone_radius: 0.2
+    obstacle_radius: 0.2
     lidar_x_offset: -0.027
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00
