@@ -139,7 +139,14 @@ class RoadSemNode(Node):
         self.get_logger().info(
             f"road Sem ready: {self._camera_topic} -> "
             f"{self._output_topic if self._publisher is not None else 'visualization-only'}; "
-            f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, threads={threads}"
+            f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, threads={threads}, "
+            # 보정과 BEV 폭을 배너에 찍는다. 이 값들은 config 에서 오는데 어느
+            # config 가 실렸는지는 로그 말고 확인할 방법이 없다 — amet.launch.py 는
+            # config/system.yaml 을, road_sem.launch.py 는 config/<profile>/road_sem.yaml
+            # 을 준다. 시뮬 기본값(fx 201.4, pitch 21)이 찍히면 실차 보정이 안 실린 것이다.
+            f"bev=(fx={lane_cv.FX:.1f}, cx={lane_cv.CX:.1f}, "
+            f"pitch={float(lane_cv.CAMERA_PITCH_DOWN_DEG):.1f}deg, "
+            f"z={float(lane_cv.CAMERA_POSITION[2]):.4f}m, y=+-{abs(lane_cv.BEV_Y_MAX):.2f}m)"
         )
 
     def _set_ncnn_threads(self, count: int) -> None:

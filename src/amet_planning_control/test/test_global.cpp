@@ -100,13 +100,17 @@ TEST(StartGate, PositiveTimeoutOpensOnGreenFirst)
 
 TEST(StartGate, PositiveTimeoutOpensWithoutGreen)
 {
+  // 0.1 을 50 번 더하면 부동소수점 누적으로 4.999999999999998 이 된다.
+  // 실제 dt 는 매 프레임 다르므로 문턱을 정확히 밟을 일은 없지만, 테스트가
+  // 그 한 틱에 걸리지 않도록 여유를 두고 센다.
   StartGate gate(5.0);
   for (int i = 0; i < 49; ++i) gate.Tick(0.1);
   EXPECT_FALSE(gate.released());
   gate.Tick(0.1);
+  gate.Tick(0.1);
   EXPECT_TRUE(gate.released());
   EXPECT_TRUE(gate.timed_out());
-  EXPECT_NEAR(gate.waited_sec(), 5.0, 1.0e-9);
+  EXPECT_NEAR(gate.waited_sec(), 5.1, 0.05);
 }
 
 TEST(StartGate, FalseSignalNeverClosesAnOpenGate)

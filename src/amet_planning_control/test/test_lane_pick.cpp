@@ -1,9 +1,11 @@
 // 다섯 경로 중 하나를 고르는 회피의 테스트.
 //
 // 케이스는 실차에서 잰 기하다. 도로 반폭 0.36 m, 차 반폭 0.0975 m, 콘 안전반경
-// 0.13 m 이므로 필요 횡거리는 0.2275 m 다. 이탈 판정은 중심선 기준
-// |lateral| > 0.4125 m 라 다섯 경로(최대 |0.36|)는 모두 합법이고, 바퀴 하나가
-// 경계선을 밟는 것은 이탈이 아니다.
+// 0.13 m. PathObstacleClearance 가 이미 콘 반경을 빼고 돌려주므로 문턱은 **차
+// 반폭 + 마진**이지 반경을 다시 더한 값이 아니다 — 그렇게 두면 콘 중심에서
+// 0.3575 m 를 요구하게 되고, 도로 반폭이 0.36 m 이라 어떤 선도 통과하지 못한다.
+// 이탈 판정은 중심선 기준 |lateral| > 0.4125 m 라 다섯 경로(최대 |0.36|)는 모두
+// 합법이고, 바퀴 하나가 경계선을 밟는 것은 이탈이 아니다.
 
 #include <cmath>
 #include <vector>
@@ -151,6 +153,8 @@ TEST(LanePick, ClearanceSubtractsTheObstacleRadius)
   const auto path = StraightLane(0.0).path;
   const auto clearance = PathObstacleClearance(path, Cone(0.70, 0.30, 0.13));
   EXPECT_NEAR(clearance, 0.30 - 0.13, 1.0e-6);
+  // 문턱은 차 반폭 + 마진이지 콘 반경을 다시 더한 값이 아니다.
+  EXPECT_LT(c_LANE_PICK_CLEARANCE_M, 0.195 / 2.0 + 0.05);
 }
 
 TEST(LanePick, ClearanceUsesSegmentsNotJustVertices)

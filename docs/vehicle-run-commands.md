@@ -11,12 +11,18 @@ git stash -u                      # merge_logic 쪽 미커밋이 있으면 보�
 git fetch origin --prune
 git checkout race_yuntae && git pull --rebase origin race_yuntae
 source /opt/ros/jazzy/setup.bash
-colcon build --symlink-install --packages-skip amet_traffic_light
+colcon build --symlink-install
 source install/setup.bash
 ```
 
-`amet_traffic_light` 는 건너뛴다 — OpenCV C++ 개발 헤더가 필요한 별개 패키지이고
-이 스택은 쓰지 않는다.
+빌드가 `OpenCVConfig.cmake 를 못 찾는다` 로 죽으면 **컨테이너 이미지가 낡은
+것**이다. `libopencv-dev` 는 `docker/Dockerfile.ml` 에 이미 있으므로 이미지를
+다시 만들면 된다. 패키지를 건너뛰지 말 것 — 건너뛰면 그 패키지의 테스트도
+같이 사라져서 로컬 검증이 조용히 얕아진다.
+
+`amet_msgs` 가 `rosidl_typesupport_c 를 import 할 수 없다` 로 죽으면 **빌드
+디렉터리가 섞인 것**이다(`--symlink-install` 과 일반 빌드를 오갔을 때).
+`rm -rf build install log` 후 다시 빌드하면 낫는다.
 
 **돌아갈 때**는 `git checkout merge_logic && colcon build --symlink-install` 이다.
 
