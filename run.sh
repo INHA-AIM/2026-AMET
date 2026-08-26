@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
 
+# 2026 AMET 대회용 단일 진입점.
+# 운영진이 OT 자료에 명시된 아래 명령을 출발 직전 한 번 실행한다.
+#
+#   source /home/physicar/physicar_ws/run.sh
+#
+# 따라서 인자나 인터넷 연결 없이 차량용 인지, 신호등, LiDAR, 판단·제어를 모두
+# 시작해야 한다. 대회 전 colcon 빌드와 모델 배치는 끝나 있어야 하며, 이 파일은
+# source 되어도 운영진의 셸을 exit 하지 않는다.
+
 _amet_run() (
   set -euo pipefail
 
   local workspace_root
   workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # 환경변수는 개발/모의주행 때만 쓰는 override다. 공식 명령은 아무 변수도
+  # 주지 않으므로 아래 대회 기본값(vehicle, 실제 주행, 신호등 사용)이 적용된다.
   local profile="${AMET_PROFILE:-vehicle}"
   local enable_motion="${AMET_ENABLE_MOTION:-true}"
   local start_detector="${AMET_START_DETECTOR:-true}"
@@ -202,4 +213,10 @@ _amet_run() (
 _amet_run "$@"
 _amet_status=$?
 unset -f _amet_run
+
+# OT의 공식 명령은 source다. 여기서 exit 하면 실행 실패나 Ctrl+C 뒤 운영진이
+# 쓰는 셸까지 닫히므로 source일 때는 return하고, ./run.sh일 때만 exit한다.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return "${_amet_status}"
+fi
 exit "${_amet_status}"
