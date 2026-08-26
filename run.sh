@@ -13,7 +13,7 @@
 #   AMET_PROFILE          vehicle(기본) | sim
 #   AMET_ENABLE_MOTION    false(기본) | true      <- true 라야 바퀴가 돈다
 #   AMET_ROAD_SOURCE      sem(기본) | cv
-#   AMET_TRAFFIC_LIGHT    roi(기본) | off | wontae
+#   AMET_TRAFFIC_LIGHT    wontae(기본 — 08-26 실차에서 roi가 안 됨) | off | roi
 #   AMET_START_TIMEOUT    신호등을 몇 초 기다릴지. -1=초록까지 무한정(본주행)
 #   AMET_ROI_PRESET       current(기본) | wide | wider   신호등 창
 #   AMET_HSV_PRESET       measured(기본, 내가 bag 으로 잰 값) | wontae(원태가 손으로 딴 값)
@@ -49,7 +49,7 @@ _amet_run() (
   local profile="${AMET_PROFILE:-vehicle}"
   local enable_motion="${AMET_ENABLE_MOTION:-false}"
   local road_source="${AMET_ROAD_SOURCE:-sem}"
-  local traffic_light="${AMET_TRAFFIC_LIGHT:-roi}"
+  local traffic_light="${AMET_TRAFFIC_LIGHT:-wontae}"
   local roi_preset="${AMET_ROI_PRESET:-current}"
   local hsv_preset="${AMET_HSV_PRESET:-measured}"
   local label="${AMET_LABEL:-}"
@@ -63,13 +63,26 @@ _amet_run() (
     trap - EXIT INT TERM
     [[ "${cleanup_started}" == true ]] && return
     cleanup_started=true
-    ((${#child_pids[@]} == 0)) && return
-    echo
-    echo "AMET 노드를 정지합니다..."
-    for pid in "${child_pids[@]}"; do
-      kill -0 "${pid}" 2>/dev/null && kill -INT "${pid}" 2>/dev/null || true
-    done
-    wait "${child_pids[@]}" 2>/dev/null || true
+    if ((${#child_pids[@]} > 0)); then
+      echo
+      echo "AMET 노드를 정지합니다..."
+      for pid in "${child_pids[@]}"; do
+        kill -0 "${pid}" 2>/dev/null && kill -INT "${pid}" 2>/dev/null || true
+      done
+      wait "${child_pids[@]}" 2>/dev/null || true
+    fi
+    # ros2 launch 가 내려가면 그 밑의 신호등 노드도 같이 죽어서 green_flag 의
+    # TRANSIENT_LOCAL 이력도 같이 사라지는 게 보통이지만, 갈무리 도중에
+    # 바로 재실행하면 아직 안 죽은 잔여 프로세스를 다음 실행이 물려받을 수
+    # 있다. 여기서 한 번 더 확실히 정리해 다음 시도가 항상 깨끗한 상태에서
+    # 시작하게 한다.
+    local -a leftover
+    mapfile -t leftover < <(pgrep -f "amet_perception/traffic_light_node|amet_perception/traffic_light_roi_node|amet_perception/detector_node|amet_traffic_light/traffic_light_node" 2>/dev/null || true)
+    if ((${#leftover[@]} > 0)); then
+      kill -TERM "${leftover[@]}" 2>/dev/null || true
+      sleep 1
+      kill -KILL "${leftover[@]}" 2>/dev/null || true
+    fi
   }
   trap cleanup EXIT INT TERM
 
@@ -127,6 +140,24 @@ _amet_run() (
       echo "  FORCE_RESTART=1 source ./run.sh" >&2
       return 1
     fi
+  fi
+
+  # 신호등 노드는 항상 정리한다(FORCE_RESTART 없이도) — 예전에 비교용으로
+  # 따로 띄운 traffic_light_roi_node/traffic_light_node/detector_node 가 안
+  # 죽은 채 남으면 /traffic_light/green_flag 에 latch 된 지난 주행의 true 를
+  # 이번 판제가 구독하자마자 그대로 받아버린다(TRANSIENT_LOCAL 이라 늦게
+  # 붙어도 마지막 표본을 즉시 받는다) — start_timeout_sec=-1(초록까지
+  # 무한정)이어도 초록 없이 출발하던 사고가 이 경로였다. 이 노드들은 죽여도
+  # 안전하고(모터 제어와 무관) 런치가 매번 새로 띄우므로 묻지 않고 정리한다.
+  local -a stale_light_pids=()
+  mapfile -t stale_light_pids < <(pgrep -f "amet_perception/traffic_light_node|amet_perception/traffic_light_roi_node|amet_perception/detector_node|amet_traffic_light/traffic_light_node" 2>/dev/null || true)
+  if ((${#stale_light_pids[@]} > 0)); then
+    echo "[0] 남아 있는 신호등/검출기 노드를 정리합니다 (pid: ${stale_light_pids[*]}) — green_flag 래치 초기화"
+    kill -TERM "${stale_light_pids[@]}" 2>/dev/null || true
+    sleep 1
+    kill -KILL "${stale_light_pids[@]}" 2>/dev/null || true
+    # DDS 가 죽은 발행자의 TRANSIENT_LOCAL 이력을 놓을 시간을 준다.
+    sleep 1
   fi
 
   set +u

@@ -23,9 +23,6 @@
 
 #include <cmath>
 #include <cstdlib>
-
-#include "Control/speed_governor.hpp"
-#include "Planning/corridor_guard.hpp"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -98,11 +95,6 @@ int main(int argc, char ** argv)
   // config/control.yaml 의 값을 그대로 쓴다. 구조체 기본값은 보수적인
   // 다른 값이라, 그것으로 재생하면 차가 실제로 낼 명령이 아니다.
   PlanningParameters planning{};
-  // 손잡이를 환경변수로 뺀다. 실차에서 무엇 때문에 달라졌는지 가르려면 bag
-  // 위에서 하나씩 껐다 켤 수 있어야 한다.
-  if (const char * v = std::getenv("LANE_CORNER_DEG")) planning.corner_inside_deg = std::stod(v);
-  if (const char * v = std::getenv("LANE_HOLD_SCALE")) planning.lane_hold_scale = std::stod(v);
-  if (const char * v = std::getenv("LANE_AVOID_MARGIN")) planning.avoid_margin_m = std::stod(v);
   ControlParameters control{};
   control.wheelbase_m = 0.18;
   control.control_point_offset_m = 0.0;
@@ -127,15 +119,6 @@ int main(int argc, char ** argv)
 
   double previous_steering = std::nan("");
   double previous_speed = 0.0;
-  LanePickMemory memory{};
-  CorridorGuard guard{};
-  CorridorGuardParameters guard_parameters{};
-  SpeedGovernorParameters governor{};
-  if (const char * v = std::getenv("CORRIDOR_MAX_K")) guard_parameters.max_curvature = std::stod(v);
-  if (const char * v = std::getenv("CORRIDOR_MEMORY")) guard_parameters.memory_sec = std::stod(v);
-  if (const char * v = std::getenv("SPEED_GOVERNOR")) governor.enable = std::stod(v) != 0.0;
-  if (const char * v = std::getenv("SPEED_PREVIEW")) governor.preview_time_sec = std::stod(v);
-  double yaw_rate = 0.0;
   const double dt = 1.0 / 15.0;
 
   std::string line;
@@ -151,9 +134,7 @@ int main(int argc, char ** argv)
       if (equals == std::string::npos) continue;
       const std::string key = field.substr(0, equals);
       const std::string value = field.substr(equals + 1);
-      if (key == "yaw") {
-        yaw_rate = std::stod(value);
-      } else if (key == "speed") {
+      if (key == "speed") {
         speed = std::stod(value);
         continue;
       }
@@ -181,37 +162,21 @@ int main(int argc, char ** argv)
       else if (key == "line2") lanes.white_line2 = lane;
     }
 
-    const auto report = guard.Apply(lanes, speed, yaw_rate, dt, guard_parameters);
-    const auto pick = PickLane(lanes, obstacles, planning, &memory, dt, speed);
+    const auto pick = PickLane(lanes, obstacles, planning);
     if (!pick.valid) {
-      std::cout << frame++ << "\tnone\tnan\t0\t0\tnone\t0\t0\t0\t0\t0\t0\n";
+      std::cout << frame++ << "\tnone\tnan\t0\t0\n";
       previous_steering = std::nan("");
       continue;
     }
     const PlanningLane & driven = pick.lane;
-    SpeedGovernorInput situation;
-    situation.corridor_curvature = ImpliedCurvature(driven.path);
-    if (!driven.path.empty()) situation.corridor_reach_m = driven.path.back().x;
-    situation.road_half_width_m = RoadHalfWidth(lanes);
-    if (pick.obstacles_on_road > 0U) {
-      double nearest = 1.0e9;
-      for (const auto & o : obstacles) if (o.x > 0.0) nearest = std::min(nearest, o.x);
-      if (nearest < 1.0e8) situation.obstacle_distance_m = nearest;
-    }
     const auto command = AdvancedStanleyControl(
-      driven, speed, previous_speed, previous_steering, dt, control,
-      &governor, &situation);
+      driven, speed, previous_speed, previous_steering, dt, control);
     previous_steering = command.steering_angle_rad;
     previous_speed = command.linear_velocity_mps;
     std::cout << frame++ << '\t' << SourceName(pick.source) << '\t'
               << command.steering_angle_rad << '\t'
               << command.linear_velocity_mps << '\t'
-              << pick.obstacles_on_road << '\t'
-              << SourceName(pick.desired) << '\t' << pick.corner_deg << '\t'
-              << pick.target_step << '\t' << (pick.holding ? 1 : 0) << '\t'
-              << (report.infeasible ? 1 : 0) << '\t'
-              << (report.filled_from_memory ? 1 : 0) << '\t'
-              << report.curvature << '\n';
+              << pick.obstacles_on_road << '\n';
   }
   return 0;
 }

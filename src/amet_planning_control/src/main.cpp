@@ -7,7 +7,6 @@
 #include <string>
 
 #include "Control/control.hpp"
-#include "Planning/corridor_guard.hpp"
 #include "Planning/lane_pick.hpp"
 #include "Planning/planning.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
@@ -16,10 +15,7 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include <sstream>
-
 #include "std_msgs/msg/bool.hpp"
-#include "std_msgs/msg/string.hpp"
 #include "visualization_msgs/msg/marker.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
@@ -43,14 +39,23 @@ public:
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
     // 신호등을 몇 초 기다릴지. 이것 하나로 세 가지가 다 표현된다.
-    //   -1  초록이 올 때까지 무한정 기다린다
+    //   -1  초록이 올 때까지 무한정 기다린다 (기본 — 대회에서 빨간불에
+    //       자동 출발하는 사고를 막는다)
     //    0  신호등을 보지 않고 즉시 출발 (신호등 없이 시험할 때)
-    //    5  5 초 안에 초록이 오면 그때, 안 오면 5 초 뒤 출발 (기본)
-    // 인식이 실패해도 주행 시험이 멈추지 않게 기본값을 유한하게 둔다.
-    start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", 5.0);
+    //    5  5 초 안에 초록이 오면 그때, 안 오면 5 초 뒤 출발
+    // 인식이 실패해도 주행 시험을 계속하고 싶으면 이 값을 **명시적으로** 유한하게 준다.
+    start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", -1.0);
     const auto start_signal_topic = declare_parameter<std::string>(
       "start_signal_topic", "/traffic_light/green_flag");
     start_gate_ = StartGate(start_timeout_sec_);
+    // **테스트 전용, 대회 전 반드시 0으로 되돌릴 것.** 0(기본)이면 아무 영향 없다.
+    // 0보다 크면 출발 신호가 열리는 즉시 차로 인지·장애물·주행 계획을 전부
+    // 건너뛰고 이 속도로 직진만 한다 — 원태 신호등 노드가 실제로 GO를 넘겨
+    // 바퀴까지 움직이는지만, 차로 인지 없이(트랙 없이) 확인하기 위한 손잡이다.
+    test_creep_speed_mps_ = declare_parameter<float64>("test_creep_speed_mps", 0.0);
+    if (!IsFinite(test_creep_speed_mps_) || test_creep_speed_mps_ < 0.0) {
+      throw std::invalid_argument("test_creep_speed_mps must be non-negative");
+    }
     // 장애물 회피를 끄면 라이다가 무엇을 주든 항상 중앙을 따른다. 회피가
     // 의심스러울 때 인지·추종만 따로 시험하기 위한 스위치다.
     enable_avoidance_ = declare_parameter<bool>("enable_avoidance", true);
@@ -75,29 +80,8 @@ public:
     if (preview_cost_spread_candidates < 0) throw std::invalid_argument("preview_cost_spread_candidates must be non-negative");
     planning_parameters_.preview_cost_spread_candidates = static_cast<std::size_t>(preview_cost_spread_candidates);
     planning_parameters_.preview_cost_spread_decay = declare_parameter<float64>("preview_cost_spread_decay", 0.65);
-    //: 다섯 경로 선택의 시험용 손잡이. 셋 다 0 이면 이전 동작으로 돌아간다.
-    planning_parameters_.corner_inside_deg = declare_parameter<float64>("corner_inside_deg", 20.0);
-    planning_parameters_.lane_hold_scale = declare_parameter<float64>("lane_hold_scale", 1.0);
+    // 확실히 비켜가려고 최소 여유에 더 얹는 값. 0 이면 마진 없이 최소 여유만.
     planning_parameters_.avoid_margin_m = declare_parameter<float64>("avoid_margin_m", 0.06);
-    //: A. 코리도가 시사하는 곡률이 이보다 급하면 인지 오류로 보고 버린다.
-    //: 0 이면 검사를 끈다. 기본은 차의 최대 곡률(최소 회전반경 0.4945 m).
-    corridor_guard_parameters_.max_curvature =
-      declare_parameter<float64>("corridor_max_curvature", 2.022);
-    //: B. 버린 자리를 직전 코리도로 몇 초까지 메울지. 0 이면 한 프레임만.
-    corridor_guard_parameters_.memory_sec =
-      declare_parameter<float64>("corridor_memory_sec", 0.5);
-    //: 동적 속도 조절기. false 면 예전 규칙(조향 곡률 + corner flag)만 쓴다.
-    governor_parameters_.enable = declare_parameter<bool>("enable_speed_governor", true);
-    governor_parameters_.preview_time_sec =
-      declare_parameter<float64>("speed_preview_time_sec", 2.0);
-    governor_parameters_.nominal_road_half_width_m =
-      declare_parameter<float64>("speed_nominal_road_half_width_m", 0.36);
-    governor_parameters_.minimum_road_half_width_m =
-      declare_parameter<float64>("speed_minimum_road_half_width_m", 0.22);
-    governor_parameters_.obstacle_slow_distance_m =
-      declare_parameter<float64>("speed_obstacle_slow_distance_m", 0.80);
-    governor_parameters_.blend_softness_mps =
-      declare_parameter<float64>("speed_blend_softness_mps", 0.10);
     avoidance_direction_hold_sec_ = declare_parameter<float64>("avoidance_direction_hold_sec", 0.80);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
@@ -123,8 +107,6 @@ public:
     control_parameters_.maximum_lateral_acceleration_mps2 = declare_parameter<float64>("maximum_lateral_acceleration_mps2", 0.40);
     control_parameters_.maximum_acceleration_mps2 = declare_parameter<float64>("maximum_acceleration_mps2", 0.25);
     control_parameters_.maximum_deceleration_mps2 = declare_parameter<float64>("maximum_deceleration_mps2", 0.50);
-    //: 이번 주행이 무슨 설정이었는지. run.sh 가 환경변수 요약을 넣어 준다.
-    run_label_ = declare_parameter<std::string>("run_label", "");
 
     if (!IsFinite(rate) || rate <= 0.0 || input_timeout_sec_ <= 0.0 ||
       obstacle_timeout_sec_ <= 0.0 || odom_timeout_sec_ <= 0.0 || !IsFinite(avoidance_direction_hold_sec_) || avoidance_direction_hold_sec_ < 0.0) throw std::invalid_argument("invalid rate, timeout, or avoidance direction hold");
@@ -145,26 +127,6 @@ public:
     start_signal_subscription_ = create_subscription<std_msgs::msg::Bool>(
       start_signal_topic, rclcpp::QoS(1).reliable().transient_local(),
       std::bind(&ControlNode::OnStartSignal, this, std::placeholders::_1));
-    // 이번 주행의 설정을 bag 에 남긴다. 녹화를 띄워 둔 채 옵션만 바꿔 여러 번
-    // 달릴 것이므로, bag 하나 안에서 어느 구간이 어떤 설정이었는지 구분할
-    // 방법이 없으면 나중에 무엇이 좋았는지 고를 수가 없다. transient_local 로
-    // 늦게 붙는 녹화도 받게 하고, 그래도 놓치는 경우가 있어 2 초마다 다시 낸다.
-    run_config_publisher_ = create_publisher<std_msgs::msg::String>(
-      "/amet/run_config", rclcpp::QoS(1).reliable().transient_local());
-    run_config_message_.data = DescribeRunConfiguration();
-    run_config_publisher_->publish(run_config_message_);
-    run_config_timer_ = create_wall_timer(std::chrono::seconds(2),
-      [this]() {run_config_publisher_->publish(run_config_message_);});
-    RCLCPP_WARN(get_logger(), "run_config: %s", run_config_message_.data.c_str());
-
-    // 지금까지 "Publishing stop: ..."/"Tracking ..."/속도 조절기 내역이 /rosout
-    // 로만 나가는데, 녹화 스크립트가 /rosout 을 기본 제외한다 — bag 만으로는
-    // 언제 왜 멈췄는지, 어느 순간 무엇이 속도를 눌렀는지 재구성할 수 없었다
-    // (2026-08-26 세션 분석 때 이 구멍 때문에 원인을 못 좁혔다). 매 주기
-    // publish 하는 순수 진단 토픽으로 뺀다 — 판단 로직은 손대지 않는다.
-    diag_publisher_ = create_publisher<std_msgs::msg::String>(
-      "/amet/planning_diag", rclcpp::QoS(10));
-
     timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::duration<float64>(1.0 / rate)), std::bind(&ControlNode::RunPlanningAndControl, this));
     last_control_time_ = steady_clock_.now();
@@ -246,52 +208,15 @@ private:
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     state_.measured_speed_mps = message->twist.twist.linear.x;
-    state_.measured_yaw_rate_rps = message->twist.twist.angular.z;
     last_odom_time_ = steady_clock_.now(); has_odometry_ = true;
   }
 
   // 안전 조건이 깨졌을 때 영속 상태를 초기화하고 0 속도 명령을 보낸다.
-  void PublishStop(const std::string & reason, const CorridorGuardReport * guard = nullptr)
+  void PublishStop(const std::string & reason)
   {
     publisher_->publish(geometry_msgs::msg::Twist{});
     previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0;
-    lane_pick_memory_ = LanePickMemory{};
-    corridor_guard_.Reset();
     if (reason != last_reported_state_) {RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str()); last_reported_state_ = reason;}
-    PublishDiag(reason, nullptr, guard, nullptr);
-  }
-
-  // /rosout 없이도 bag 만으로 "언제 왜 멈췄는지 / 무엇을 추종 중이었는지 /
-  // 조절기의 어느 항이 속도를 눌렀는지"를 재구성할 수 있게 매 주기 낸다.
-  void PublishDiag(
-    const std::string & state, const LanePickResult * pick,
-    const CorridorGuardReport * guard, const SpeedGovernorReport * governor)
-  {
-    std::ostringstream out;
-    out.setf(std::ios::fixed); out.precision(3);
-    out << "{\"state\":\"" << state << "\"";
-    if (pick != nullptr) {
-      out << ",\"source\":\"" << std::string(LaneSourceName(pick->source)) << "\""
-          << ",\"holding\":" << (pick->holding ? "true" : "false")
-          << ",\"obstacles_on_road\":" << pick->obstacles_on_road
-          << ",\"corner_deg\":" << pick->corner_deg;
-    }
-    if (guard != nullptr) {
-      out << ",\"corridor_curvature\":" << guard->curvature
-          << ",\"corridor_infeasible\":" << (guard->infeasible ? "true" : "false")
-          << ",\"corridor_from_memory\":" << (guard->filled_from_memory ? "true" : "false");
-    }
-    if (governor != nullptr) {
-      out << ",\"speed_curvature_limit\":" << governor->curvature_limit_mps
-          << ",\"speed_visibility_limit\":" << governor->visibility_limit_mps
-          << ",\"speed_width_limit\":" << governor->width_limit_mps
-          << ",\"speed_obstacle_limit\":" << governor->obstacle_limit_mps
-          << ",\"speed_blended\":" << governor->blended_mps;
-    }
-    out << "}";
-    std_msgs::msg::String message;
-    message.data = out.str();
-    diag_publisher_->publish(message);
   }
 
   // 계산된 제어값을 공식 /cmd_vel Twist 메시지로 변환해 전송한다.
@@ -365,6 +290,25 @@ private:
       odom_ready = has_odometry_; start_released = start_gate_.released();
       start_timed_out = start_gate_.timed_out();
     }
+    // **테스트 전용 손잡이.** test_creep_speed_mps 가 0보다 클 때만 들어온다
+    // (기본 0, 이 블록은 평소 동작에 영향이 없다). 차로 인지가 아예 없어도
+    // (lane_ready==false) 출발 신호만 열리면 저속 직진해, 신호등 노드가 실제로
+    // GO 를 넘겨 바퀴를 움직이는지를 트랙 없이 확인한다. 대회 주행에서는
+    // 반드시 0(또는 미지정)으로 둔다.
+    if (enable_motion_ && start_released && test_creep_speed_mps_ > 0.0) {
+      if (!test_creep_reported_) {
+        test_creep_reported_ = true;
+        RCLCPP_WARN(get_logger(),
+          "TEST CREEP ACTIVE: start signal released, driving straight at %.2f m/s "
+          "WITHOUT lane/obstacle checks (test_creep_speed_mps>0) — set it to 0 before the race",
+          test_creep_speed_mps_);
+      }
+      geometry_msgs::msg::Twist command;
+      command.linear.x = test_creep_speed_mps_;
+      publisher_->publish(command);
+      previous_speed_command_mps_ = test_creep_speed_mps_;
+      return;
+    }
     if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) return PublishStop("lane missing or stale");
     // 출발 시계는 **주행 준비가 된 뒤부터** 흐른다. 노드 시작부터 세면 인지
     // 모델이 로딩되는 몇 초가 그대로 카운트에 들어가, 5 초를 줘도 데이터가
@@ -389,23 +333,11 @@ private:
     // 이동으로 내주므로, 그 위에 11 개 후보를 얹는 것은 같은 일을 두 번 하는
     // 것이다. 게다가 그 후보 격자는 실차에서 한 번도 회피한 적이 없다:
     // require_camera_confirmation 이 켜져 있어 /obstacles 가 전부 빈 배열이었다.
-    // 인지가 낸 코리도를 먼저 거른다. 실현 불가능한 곡률은 급한 코너가 아니라
-    // 인지 오류이고(08-26 bag 에서 전체의 7.8%), 그대로 넘기면 조향이 포화한
-    // 채로 덜컥거린다.
-    const CorridorGuardReport guard = corridor_guard_.Apply(
-      snapshot.perceived_lanes, snapshot.measured_speed_mps, snapshot.measured_yaw_rate_rps,
-      dt, corridor_guard_parameters_);
-    if (guard.infeasible && !guard_reported_) {
-      guard_reported_ = true;
-      RCLCPP_WARN(get_logger(),
-        "corridor implied curvature %.2f 1/m exceeds %.2f; holding the last one",
-        guard.curvature, corridor_guard_parameters_.max_curvature);
-    }
     const LanePickResult pick = PickLane(
       snapshot.perceived_lanes,
       enable_avoidance_ ? snapshot.obstacles : std::vector<Obstacle2D>{},
-      planning_parameters_, &lane_pick_memory_, dt, snapshot.measured_speed_mps);
-    if (!pick.valid) return PublishStop("no usable perceived lane", &guard);
+      planning_parameters_);
+    if (!pick.valid) return PublishStop("no usable perceived lane");
     snapshot.reference_lane = pick.lane;
     snapshot.selected_lane = pick.lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
@@ -420,25 +352,8 @@ private:
     }
     // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
     if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
-    SpeedGovernorInput situation;
-    situation.corridor_curvature = ImpliedCurvature(snapshot.selected_lane.path);
-    if (!snapshot.selected_lane.path.empty()) {
-      situation.corridor_reach_m = snapshot.selected_lane.path.back().x;
-    }
-    // 도로폭은 좌우 경계 경로의 간격에서 온다. 한쪽만 보이면 모르는 것으로
-    // 두고 폭 제한을 걸지 않는다.
-    situation.road_half_width_m = RoadHalfWidth(snapshot.perceived_lanes);
-    if (pick.obstacles_on_road > 0U) {
-      float64 nearest = std::numeric_limits<float64>::infinity();
-      for (const auto & obstacle : snapshot.obstacles) {
-        if (obstacle.x > 0.0) nearest = std::min(nearest, obstacle.x);
-      }
-      if (std::isfinite(nearest)) situation.obstacle_distance_m = nearest;
-    }
-    SpeedGovernorReport governor_report;
     const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
-      previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_,
-      &governor_parameters_, &situation, &governor_report);
+      previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_);
     if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
@@ -452,11 +367,11 @@ private:
         pick.obstacles_on_road, pick.obstacles_seen);
       last_reported_state_ = tracking_state;
     }
-    PublishDiag("driving", &pick, &guard, &governor_report);
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{5.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{-1.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  float64 test_creep_speed_mps_{0.0}; bool test_creep_reported_{false};
   float64 avoidance_direction_hold_sec_{0.80};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
@@ -465,47 +380,6 @@ private:
   int held_avoidance_direction_{0};
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
-  // 사람이 읽고 grep 할 수 있는 한 줄. bag 에서 이 토픽만 뽑으면 구간별 설정이
-  // 그대로 나온다.
-  [[nodiscard]] std::string DescribeRunConfiguration() const
-  {
-    std::ostringstream out;
-    out.setf(std::ios::fixed);
-    out.precision(3);
-    out << "label=" << (run_label_.empty() ? "(none)" : run_label_)
-        << " motion=" << (enable_motion_ ? "on" : "off")
-        << " avoidance=" << (enable_avoidance_ ? "on" : "off")
-        << " start_timeout=" << start_timeout_sec_
-        << " cruise=" << control_parameters_.cruise_speed_mps
-        << " min=" << control_parameters_.minimum_speed_mps
-        << " max=" << control_parameters_.maximum_speed_mps
-        << " accel=" << control_parameters_.maximum_acceleration_mps2
-        << " decel=" << control_parameters_.maximum_deceleration_mps2
-        << " a_lat=" << control_parameters_.maximum_lateral_acceleration_mps2
-        << " steer_max=" << control_parameters_.maximum_steering_angle_rad
-        << " steer_rate=" << control_parameters_.maximum_steering_rate_rps
-        << " corner_inside_deg=" << planning_parameters_.corner_inside_deg
-        << " lane_hold_scale=" << planning_parameters_.lane_hold_scale
-        << " avoid_margin_m=" << planning_parameters_.avoid_margin_m
-        << " corridor_max_k=" << corridor_guard_parameters_.max_curvature
-        << " corridor_memory_sec=" << corridor_guard_parameters_.memory_sec
-        << " governor=" << (governor_parameters_.enable ? "on" : "off")
-        << " preview_sec=" << governor_parameters_.preview_time_sec
-        << " obstacle_slow_m=" << governor_parameters_.obstacle_slow_distance_m
-        << " blend_mps=" << governor_parameters_.blend_softness_mps;
-    return out.str();
-  }
-
-  std::string run_label_;
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr run_config_publisher_;
-  std_msgs::msg::String run_config_message_;
-  rclcpp::TimerBase::SharedPtr run_config_timer_;
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr diag_publisher_;
-  LanePickMemory lane_pick_memory_{};
-  CorridorGuard corridor_guard_{};
-  CorridorGuardParameters corridor_guard_parameters_{};
-  SpeedGovernorParameters governor_parameters_{};
-  bool guard_reported_{false};
   std::string last_reported_state_;
   rclcpp::Subscription<amet_msgs::msg::PlanningLaneResult>::SharedPtr lane_subscription_;
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;

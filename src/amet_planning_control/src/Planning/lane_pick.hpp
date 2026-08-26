@@ -42,36 +42,9 @@
 //: 조건은 사실상 아무 선도 만족하지 못하고, 회피가 늘 바깥 경계로 튄다.
 constexpr float64 c_LANE_PICK_CLEARANCE_M = 0.1275;   // 0.0975 + 3 cm
 
-//: 이미 회피 중일 때 요구하는 여유. 문턱을 넘나드는 값에서 왕복하지 않도록
-//: 벗어날 때보다 크게 잡는다. 실차에서 첫 콘을 스친 것은 문턱을 겨우 넘는
-//: 선을 골랐기 때문이다 — 확실히 비켜가는 선을 고르게 여유를 더 준다.
-constexpr float64 c_LANE_PICK_AVOID_MARGIN_M = 0.06;
-
-//: 장애물을 이 거리 안에서 보면 **미리** 선을 옮긴다. 콘이 인식되는 시점은
-//: 늦지 않았다(영상 확인) — 늦은 것은 반응이다. 라이다는 3 m 까지 정확하지만
-//: road 마스크는 1.5 m 밖에서 10 cm 가 1.6 픽셀이라 못 믿는다. 그래서 판정
-//: 거리는 늘리되 마스크 필터는 가까운 곳에만 건다(c_LANE_PICK_MASK_TRUST_M).
-constexpr float64 c_LANE_PICK_HORIZON_M = 1.80;
-constexpr float64 c_LANE_PICK_MASK_TRUST_M = 1.20;
-
-//: 한 칸(0.18 m)을 20 deg 조향으로 실제로 옮겨가는 데 필요한 거리.
-//: hold_sec = 이 값 / 속도. 그보다 짧게 잡으면 다 옮기기 전에 지시가 바뀐다.
-//: v=0.30 -> 1.75 s, v=0.60 -> 0.88 s.
-constexpr float64 c_LANE_PICK_STEP_TRAVEL_M = 0.526;
-constexpr float64 c_LANE_PICK_HOLD_MIN_SEC = 0.30;
-constexpr float64 c_LANE_PICK_HOLD_MAX_SEC = 2.00;
-
-//: 코너의 세기는 **코리도 끝점의 방위각**으로 잰다. 처음에 곡률(heading 차를
-//: 호길이로 나눈 값)을 썼는데 실제 조향과의 상관이 +0.135 밖에 안 됐다 —
-//: 경로점 간격이 0.10 m 이고 BEV 끝에서 그 간격이 한두 픽셀이라 국소 heading
-//: 차가 대부분 잡음이다. 끝점 방위각은 같은 bag 에서 다음 1 초의 실제 yaw
-//: rate 와 상관 +0.817 이었다(끝점 y 는 +0.831 로 사실상 같은 값이다).
-//:
-//:   |방위각| > 20 deg 인 프레임 28.4%, 그때 실제 |yaw rate| 중앙값 0.68 rad/s
-//:                     나머지 71.6%,                          0.09 rad/s
-//:
-//: 20 deg 를 넘으면 안쪽으로 한 칸, 두 배를 넘으면 두 칸(p90 = 40.2 deg).
-constexpr float64 c_LANE_PICK_CORNER_DEG = 20.0;
+//: 이 거리 안의 장애물만 본다. 계획지평이 1.20 m 이고 그 밖의 콘은 다음
+//: 프레임에 다시 보인다.
+constexpr float64 c_LANE_PICK_HORIZON_M = 1.40;
 
 struct LanePickCandidate
 {
@@ -79,40 +52,17 @@ struct LanePickCandidate
   const PlanningLane * lane{nullptr};
   float64 mean_abs_offset_m{0.0};
   float64 obstacle_clearance_m{0.0};
-  bool clear{false};          // 최소 여유를 넘는가
-  bool clear_with_margin{false};   // 확실히 비켜가는가
-  int step{0};                // 중앙에서 몇 칸인가 (오른쪽 음수)
-};
-
-// 다섯 경로의 사다리. 오른쪽이 음수다:
-//     right -2, line2 -1, yellow/center 0, line1 +1, left +2
-// 전환은 **한 칸씩**만 한다 — 두 칸을 한 번에 뛰면 기준이 0.36 m 점프하고
-// Stanley 의 cross-track 항만으로 조향이 포화한다. 옆 칸을 경유하면 같은
-// 목적지에 가면서 조향이 두 번에 나뉜다(아웃-인).
-[[nodiscard]] int LaneStep(LaneSource source) noexcept;
-
-// 한 칸을 점유해야 하는 시간. 속도에 반비례한다 — 한 칸(0.18 m)을 실제로
-// 옮겨가는 데 걸리는 시간보다 짧으면 다 옮기기 전에 지시가 바뀐다.
-[[nodiscard]] float64 LaneHoldSeconds(float64 speed_mps, float64 scale = 1.0) noexcept;
-
-// 프레임 사이에 남는 것. 지금 어느 칸에 있고 얼마나 있었는지.
-struct LanePickMemory
-{
-  LaneSource held{LaneSource::kNone};
-  float64 held_for_sec{0.0};
+  bool clear{false};
+  bool clear_with_margin{false};   // 확실히 비켜가는가 (clear + avoid_margin_m)
 };
 
 struct LanePickResult
 {
   bool valid{false};
-  LaneSource source{LaneSource::kNone};   // 실제로 따라가는 칸(경유 중일 수 있다)
-  LaneSource desired{LaneSource::kNone};  // 목적지 칸
+  LaneSource source{LaneSource::kNone};
   PlanningLane lane;
   std::size_t obstacles_on_road{0};
   std::size_t obstacles_seen{0};
-  float64 corner_deg{0.0};   // 코리도 끝점 방위각. 왼쪽으로 굽으면 양수
-  int target_step{0};
-  bool holding{false};        // 점유 시간을 채우느라 아직 못 옮기는 중
   std::vector<LanePickCandidate> candidates;
 };
 
@@ -125,19 +75,9 @@ struct LanePickResult
 [[nodiscard]] float64 PathObstacleClearance(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles);
 
-// 코리도 끝점의 방위각(도). 왼쪽으로 굽으면 양수. 코너 안쪽이 어느 쪽인지
-// 말해 준다.
-[[nodiscard]] float64 CorridorTurnDegrees(const std::vector<Point2D> & path) noexcept;
-
-// 평시에 노리는 칸. 직선에서는 0(중앙), 코너에서는 안쪽으로 한두 칸.
-// threshold_deg 가 0 이하면 편향을 끈다.
-[[nodiscard]] int CornerTargetStep(float64 turn_deg, float64 threshold_deg) noexcept;
-
-// 다섯 경로 중 장애물을 비켜가면서 목표 칸에 가장 가까운 것.
-// memory/dt_sec 를 주면 한 칸씩 경유하는 전환과 점유 시간이 적용된다.
+// 다섯 경로 중 장애물을 비켜가면서 중앙에서 가장 가까운 것.
 [[nodiscard]] LanePickResult PickLane(
   const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters, LanePickMemory * memory = nullptr,
-  float64 dt_sec = 0.0, float64 speed_mps = 0.30);
+  const PlanningParameters & parameters);
 
 #endif  // AMET_PLANNING_CONTROL__PLANNING__LANE_PICK_HPP_
