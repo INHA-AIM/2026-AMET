@@ -61,6 +61,9 @@ def _launch_nodes(context):
         raw = LaunchConfiguration(name).perform(context)
         if raw:
             control_overrides[name] = cast(raw)
+    raw_label = LaunchConfiguration("run_label").perform(context)
+    if raw_label:
+        control_overrides["run_label"] = raw_label
     raw_governor = LaunchConfiguration("enable_speed_governor").perform(context)
     if raw_governor:
         if raw_governor not in {"true", "false"}:
@@ -106,14 +109,21 @@ def _launch_nodes(context):
                     },
                 ],
             ),
-            Node(
-                package="amet_perception",
-                executable="camera_pose_hold",
-                name="camera_pose_hold",
-                output="screen",
-                parameters=[str(config)],
-            ),
         ]
+        # 녹화 스크립트가 이미 camera_pose_hold 를 띄웠으면 또 띄우지 않는다.
+        # 둘이 뜨면 같은 이름의 노드가 둘이라 `ros2 param get /camera_pose_hold`
+        # 가 어느 쪽을 읽는지 알 수 없고, 런치를 내릴 때 녹화 쪽 각도까지 같이
+        # 사라진다. 값 자체는 둘이 같다(둘 다 -0.261799 rad, 실측 확인).
+        if LaunchConfiguration("start_camera_pose_hold").perform(context) != "false":
+            camera_nodes.append(
+                Node(
+                    package="amet_perception",
+                    executable="camera_pose_hold",
+                    name="camera_pose_hold",
+                    output="screen",
+                    parameters=[str(config)],
+                ),
+            )
     else:
         camera_nodes = [
             Node(
@@ -326,6 +336,21 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "maximum_deceleration_mps2", default_value="",
                 description="비우면 config 값(0.90). 가속보다 크게 둔다 — 줄이는 쪽이 안전하다",
+            ),
+            DeclareLaunchArgument(
+                "start_camera_pose_hold", default_value="true",
+                choices=["true", "false"],
+                description=(
+                    "road_source:=sem 일 때 camera_pose_hold 를 띄울지. 녹화 "
+                    "스크립트가 이미 띄웠으면 false — run.sh 가 자동으로 판단해서 "
+                    "넘긴다. 둘이 뜨면 같은 이름의 노드가 둘이 된다"),
+            ),
+            DeclareLaunchArgument(
+                "run_label", default_value="",
+                description=(
+                    "이번 주행이 무슨 설정이었는지 한 줄. /amet/run_config 로 "
+                    "발행돼 bag 에 남는다 — 녹화를 띄워 둔 채 옵션만 바꿔 여러 번 "
+                    "달릴 때 구간을 구분하는 유일한 방법이다"),
             ),
             DeclareLaunchArgument(
                 "hsv_preset", default_value="measured",

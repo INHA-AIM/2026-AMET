@@ -16,7 +16,10 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include <sstream>
+
 #include "std_msgs/msg/bool.hpp"
+#include "std_msgs/msg/string.hpp"
 #include "visualization_msgs/msg/marker.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
@@ -120,6 +123,8 @@ public:
     control_parameters_.maximum_lateral_acceleration_mps2 = declare_parameter<float64>("maximum_lateral_acceleration_mps2", 0.40);
     control_parameters_.maximum_acceleration_mps2 = declare_parameter<float64>("maximum_acceleration_mps2", 0.25);
     control_parameters_.maximum_deceleration_mps2 = declare_parameter<float64>("maximum_deceleration_mps2", 0.50);
+    //: 이번 주행이 무슨 설정이었는지. run.sh 가 환경변수 요약을 넣어 준다.
+    run_label_ = declare_parameter<std::string>("run_label", "");
 
     if (!IsFinite(rate) || rate <= 0.0 || input_timeout_sec_ <= 0.0 ||
       obstacle_timeout_sec_ <= 0.0 || odom_timeout_sec_ <= 0.0 || !IsFinite(avoidance_direction_hold_sec_) || avoidance_direction_hold_sec_ < 0.0) throw std::invalid_argument("invalid rate, timeout, or avoidance direction hold");
@@ -140,6 +145,18 @@ public:
     start_signal_subscription_ = create_subscription<std_msgs::msg::Bool>(
       start_signal_topic, rclcpp::QoS(1).reliable().transient_local(),
       std::bind(&ControlNode::OnStartSignal, this, std::placeholders::_1));
+    // 이번 주행의 설정을 bag 에 남긴다. 녹화를 띄워 둔 채 옵션만 바꿔 여러 번
+    // 달릴 것이므로, bag 하나 안에서 어느 구간이 어떤 설정이었는지 구분할
+    // 방법이 없으면 나중에 무엇이 좋았는지 고를 수가 없다. transient_local 로
+    // 늦게 붙는 녹화도 받게 하고, 그래도 놓치는 경우가 있어 2 초마다 다시 낸다.
+    run_config_publisher_ = create_publisher<std_msgs::msg::String>(
+      "/amet/run_config", rclcpp::QoS(1).reliable().transient_local());
+    run_config_message_.data = DescribeRunConfiguration();
+    run_config_publisher_->publish(run_config_message_);
+    run_config_timer_ = create_wall_timer(std::chrono::seconds(2),
+      [this]() {run_config_publisher_->publish(run_config_message_);});
+    RCLCPP_WARN(get_logger(), "run_config: %s", run_config_message_.data.c_str());
+
     timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::duration<float64>(1.0 / rate)), std::bind(&ControlNode::RunPlanningAndControl, this));
     last_control_time_ = steady_clock_.now();
@@ -405,6 +422,41 @@ private:
   int held_avoidance_direction_{0};
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
+  // 사람이 읽고 grep 할 수 있는 한 줄. bag 에서 이 토픽만 뽑으면 구간별 설정이
+  // 그대로 나온다.
+  [[nodiscard]] std::string DescribeRunConfiguration() const
+  {
+    std::ostringstream out;
+    out.setf(std::ios::fixed);
+    out.precision(3);
+    out << "label=" << (run_label_.empty() ? "(none)" : run_label_)
+        << " motion=" << (enable_motion_ ? "on" : "off")
+        << " avoidance=" << (enable_avoidance_ ? "on" : "off")
+        << " start_timeout=" << start_timeout_sec_
+        << " cruise=" << control_parameters_.cruise_speed_mps
+        << " min=" << control_parameters_.minimum_speed_mps
+        << " max=" << control_parameters_.maximum_speed_mps
+        << " accel=" << control_parameters_.maximum_acceleration_mps2
+        << " decel=" << control_parameters_.maximum_deceleration_mps2
+        << " a_lat=" << control_parameters_.maximum_lateral_acceleration_mps2
+        << " steer_max=" << control_parameters_.maximum_steering_angle_rad
+        << " steer_rate=" << control_parameters_.maximum_steering_rate_rps
+        << " corner_inside_deg=" << planning_parameters_.corner_inside_deg
+        << " lane_hold_scale=" << planning_parameters_.lane_hold_scale
+        << " avoid_margin_m=" << planning_parameters_.avoid_margin_m
+        << " corridor_max_k=" << corridor_guard_parameters_.max_curvature
+        << " corridor_memory_sec=" << corridor_guard_parameters_.memory_sec
+        << " governor=" << (governor_parameters_.enable ? "on" : "off")
+        << " preview_sec=" << governor_parameters_.preview_time_sec
+        << " obstacle_slow_m=" << governor_parameters_.obstacle_slow_distance_m
+        << " blend_mps=" << governor_parameters_.blend_softness_mps;
+    return out.str();
+  }
+
+  std::string run_label_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr run_config_publisher_;
+  std_msgs::msg::String run_config_message_;
+  rclcpp::TimerBase::SharedPtr run_config_timer_;
   LanePickMemory lane_pick_memory_{};
   CorridorGuard corridor_guard_{};
   CorridorGuardParameters corridor_guard_parameters_{};

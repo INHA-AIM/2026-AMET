@@ -1,3 +1,7 @@
+# 주의: amet.launch.py 는 이 파일을 읽지 않는다. 실차/시뮬 모두
+# config/system.yaml 하나만 쓴다(launch 의 config = .../system.yaml).
+# 여기 값은 amet_control 단독 실행과 테스트용이다. 실차 값을 바꾸려면
+# system.yaml 을 고칠 것 — 여기만 고치면 조용히 아무 일도 일어나지 않는다.
 amet_control:
   ros__parameters:
     # Camera lane path -> Advanced Stanley controller (no local planner/obstacles)

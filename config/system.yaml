@@ -162,11 +162,18 @@ amet_planning_control:
     stanley_softening_mps: 0.3
 
     # 속도 및 차량 한계
-    cruise_speed_mps: 0.5
+    # 세션이 두 번 남았다. 탑다운으로 모든 옵션을 켠 채 **적당히 빠른** 값에서
+    # 시작해서 올린다. 조절기가 켜져 있으면 순항이 아니라 maximum_speed_mps 가
+    # 실제 상한이므로, 첫 주행의 안전은 cruise 가 아니라 그쪽이 정한다.
+    cruise_speed_mps: 0.35
     corner_speed_mps: 0.1
     corner_slow_distance_m: 0.65
     minimum_confidence: 0.0
-    maximum_speed_mps: 1.0
+    # 감속의 하한. 없으면(0) 곡률 한 프레임에 기어간다.
+    minimum_speed_mps: 0.15
+    # 조절기의 천장. 1.0 은 도로 반폭 0.36 m 에 최소 회전반경 0.4945 m 인
+    # 차에게 첫 주행부터 줄 값이 아니다. 되면 0.7 -> 0.8 로 올린다.
+    maximum_speed_mps: 0.60
     maximum_steering_angle_rad: 0.3490658504
     maximum_steering_rate_rps: 10.471975512
     maximum_yaw_rate_rps: 0.80

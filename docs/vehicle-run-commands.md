@@ -1,5 +1,57 @@
 # 실차 연습 세션 명령어 (2026-08-26)
 
+## 다음 세션 순서 (세션 2회 남음)
+
+```bash
+# 1) 녹화를 먼저 띄운다. 이후 옵션만 바꿔 계속 재실행한다.
+./tools/perception/vehicle_logging/record_vehicle_session.sh session7
+
+# 2) 기본 주행 — 분석해서 추가한 옵션을 전부 켠 상태
+AMET_ENABLE_MOTION=true source ./run.sh
+
+# 3) 되면 속도만 올려 재실행 (녹화는 그대로 둔다)
+AMET_ENABLE_MOTION=true AMET_MAXIMUM_SPEED=0.70 source ./run.sh
+AMET_ENABLE_MOTION=true AMET_MAXIMUM_SPEED=0.80 AMET_CRUISE_SPEED=0.45 source ./run.sh
+```
+
+**녹화를 끄지 않아도 된다.** `ros2 bag record -a` 라 재실행으로 새로 뜨는
+노드의 토픽도 계속 잡고, `camera_pose_hold` 가 이미 떠 있으면 run.sh 가
+알아서 건너뛴다(둘이 뜨면 같은 이름의 노드가 둘이 된다).
+
+주행마다 `/amet/run_config` 에 **그때의 설정 전부가 한 줄로 남는다.** bag 하나
+안에서 어느 구간이 어떤 설정이었는지 이걸로 가른다:
+
+```bash
+ros2 topic echo /amet/run_config --field data      # 지금 설정
+# 나중에 bag 에서: /amet/run_config 만 뽑으면 구간별 설정이 그대로 나온다
+```
+
+## 기능이 실패하면 — 하나씩 끈다
+
+증상별로 **한 번에 하나만** 끄고 재실행한다. 전부 환경변수라 재빌드가 없다.
+
+| 증상 | 끌 것 |
+|---|---|
+| 출발 안 함 | `AMET_START_TIMEOUT=0` (신호등 배제) |
+| 초록 인식 안 됨 | `AMET_HSV_PRESET=wontae` → 그래도면 `AMET_ROI_PRESET=wide` |
+| 콘을 못 피함 / 이상하게 피함 | `AMET_ENABLE_AVOIDANCE=false` |
+| 속도가 이상하게 오르내림 | `AMET_SPEED_GOVERNOR=false` |
+| 코너에서 밖으로 나감 | `AMET_CORNER_INSIDE=30` → 그래도면 `0` |
+| 경로가 튀거나 멈춤 | `AMET_CORRIDOR_GUARD=false` |
+| 좌우로 떰 | `AMET_MAXIMUM_SPEED=0.45` 로 낮춤 |
+| 전부 의심스러움 | 아래 "08-26 동작으로 완전 복귀" |
+
+```bash
+# 08-26 실차와 같은 동작으로 완전 복귀
+AMET_ENABLE_MOTION=true AMET_SPEED_GOVERNOR=false AMET_CORRIDOR_GUARD=false \
+  AMET_CORNER_INSIDE=0 AMET_MAXIMUM_SPEED=0.60 \
+  AMET_EXTRA="lane_hold_scale:=0 avoid_margin_m:=0" source ./run.sh
+```
+
+**신호등 HSV 기본은 내가 bag 으로 잰 `measured` 다.** 원태가 손으로 딴 값은
+`AMET_HSV_PRESET=wontae` 로 바꾼다 — 08-25 bag 에서 둘 다 같은 시각(18.1 s)에
+latch 했고, wontae 쪽이 조금 더 보수적이다(정검 90 vs 108, 오검 13 vs 19).
+
 ## 대회 본주행 — run.sh 한 줄
 
 규정은 `run.sh` 를 **source** 해서 팀 코드를 실행한다. 동작은 환경변수로 고른다.
@@ -19,6 +71,11 @@ AMET_ENABLE_MOTION=true AMET_START_TIMEOUT=-1 source ./run.sh
 | `AMET_TRAFFIC_LIGHT` | roi | `off` 면 신호등 노드를 안 띄움 |
 | `AMET_START_TIMEOUT` | (config 5.0) | `-1` 초록까지 / `0` 즉시 / `5` 5 초 뒤 |
 | `AMET_ROI_PRESET` | current | 신호등 창. 안 잡히면 `wide` |
+| `AMET_HSV_PRESET` | measured | 초록 HSV. 안 잡히면 `wontae` |
+| `AMET_SPEED_GOVERNOR` | (config true) | `false` 면 동적 속도 끔 |
+| `AMET_CORRIDOR_GUARD` | (config on) | `false` 면 코리도 거르기 A+B 끔 |
+| `AMET_CORNER_INSIDE` | (config 20) | 코너 안쪽 편향 임계(도). `0` 이면 항상 중앙 |
+| `AMET_LABEL` | 자동 생성 | bag 에 남길 이 주행의 이름 |
 | `AMET_CRUISE_SPEED` / `AMET_MAXIMUM_SPEED` / `AMET_MINIMUM_SPEED` | (config) | 속도 |
 | `AMET_ENABLE_AVOIDANCE` | (config true) | `false` 면 항상 중앙 |
 | `AMET_EXTRA` | | 런치에 그대로 붙일 인자 (`"corner_inside_deg:=0"`) |
