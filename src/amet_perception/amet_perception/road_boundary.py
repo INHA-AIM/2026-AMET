@@ -795,6 +795,61 @@ def _corridor_normals(corridor):
     return centre_xy, normals, bev.normalize_angle(heading)
 
 
+def _visible_camera_path(points):
+    """Return the longest contiguous part of one path visible in the camera.
+
+    The five corridor offsets do not share an image-space horizon: on a bend,
+    the outside offset reaches the left/right image edge before the inside
+    offset.  Keeping the shared corridor indices made all five paths extend to
+    the same artificial endpoint.  Project each offset back into the original
+    camera image and clip it independently instead.
+    """
+
+    runs = []
+    current = []
+    for point in points:
+        pixel = bev.ground_to_pixel(float(point.x), float(point.y))
+        visible = (
+            pixel is not None
+            and 0.0 <= pixel[0] < float(bev.IMAGE_WIDTH)
+            and 0.0 <= pixel[1] < float(bev.IMAGE_HEIGHT)
+        )
+        if visible:
+            current.append(point)
+        elif current:
+            runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+    if not runs:
+        return []
+
+    # A path can cross an image edge more than once in a tight corner.  Joining
+    # those islands would command a segment that was never observed, so retain
+    # one continuous run; arc length is a better criterion than point count.
+    def arc_length(run):
+        return sum(
+            math.hypot(b.x - a.x, b.y - a.y)
+            for a, b in zip(run, run[1:])
+        )
+
+    longest = max(runs, key=arc_length)
+    return list(longest) if len(longest) >= 2 else []
+
+
+def _visible_white_path(points):
+    """Build a path result from only the part actually inside the image."""
+
+    visible = _visible_camera_path(points)
+    if len(visible) < 2:
+        return bev.empty_white_path_result()
+    heading = bev.normalize_angle(math.atan2(
+        visible[min(2, len(visible) - 1)].y - visible[0].y,
+        visible[min(2, len(visible) - 1)].x - visible[0].x,
+    ))
+    return bev.WhitePathResult(True, visible, heading)
+
+
 def corridor_to_five_lines(corridor, frame_sequence):
     """Fill all five white paths from the one corridor curve.
 
@@ -814,9 +869,10 @@ def corridor_to_five_lines(corridor, frame_sequence):
     inside the boundaries the containment check uses.
 
     Every path here is a rigid offset of one curve, so none of them can jump
-    independently of the others.  That is the whole point: the old five fits
-    moved separately, and planning could select a rung that disagreed with the
-    boundaries it was checked against.
+    independently of the others.  After offsetting, however, each path is
+    clipped independently to the real camera image: at a corner the outside
+    line leaves the field of view earlier than the inside line and must be
+    shorter.  Points beyond that edge are inferred geometry, not observations.
     """
 
     empty = bev.empty_white_path_result()
@@ -826,7 +882,7 @@ def corridor_to_five_lines(corridor, frame_sequence):
             float(corridor.confidence), 0, 0,
         ), bev.empty_white_lane_result()
 
-    centre_xy, normals, heading = _corridor_normals(corridor)
+    centre_xy, normals, _heading = _corridor_normals(corridor)
     left, right, centre, line1, line2 = [], [], [], [], []
     for index, (xy_value, point) in enumerate(zip(centre_xy, corridor.points)):
         normal = normals[index]
@@ -836,16 +892,25 @@ def corridor_to_five_lines(corridor, frame_sequence):
         line1.append(bev.MetricPoint(*(xy_value + 0.5 * point.left_clearance_m * normal)))
         line2.append(bev.MetricPoint(*(xy_value - 0.5 * point.right_clearance_m * normal)))
 
+    visible_center = _visible_camera_path(centre)
+    lane_valid = len(visible_center) >= 2
+    visible_heading = (
+        bev.normalize_angle(math.atan2(
+            visible_center[min(2, len(visible_center) - 1)].y - visible_center[0].y,
+            visible_center[min(2, len(visible_center) - 1)].x - visible_center[0].x,
+        ))
+        if lane_valid else None
+    )
     lane = bev.LaneResult(
-        True, int(frame_sequence), list(centre), False, None, heading,
-        float(corridor.confidence), len(centre), len(centre),
+        lane_valid, int(frame_sequence), visible_center, False, None, visible_heading,
+        float(corridor.confidence), len(centre), len(visible_center),
     )
     boundary = bev.WhiteLaneResult(
-        bev.WhitePathResult(True, left, heading),
-        bev.WhitePathResult(True, right, heading),
-        bev.WhitePathResult(True, list(centre), heading),
-        bev.WhitePathResult(True, line1, heading),
-        bev.WhitePathResult(True, line2, heading),
+        _visible_white_path(left),
+        _visible_white_path(right),
+        _visible_white_path(centre),
+        _visible_white_path(line1),
+        _visible_white_path(line2),
     )
     return lane, boundary
 

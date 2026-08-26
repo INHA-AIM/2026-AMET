@@ -361,7 +361,7 @@ def test_degree_steps_down_when_data_is_thin():
 
 
 class CorridorToFiveLinesTest(unittest.TestCase):
-    """Filling five paths must not change the three that already existed."""
+    """Five rigid offsets, each clipped to what its camera pixels can see."""
 
     @staticmethod
     def _corridor(count=6):
@@ -377,13 +377,20 @@ class CorridorToFiveLinesTest(unittest.TestCase):
         lane3, white3 = rb.corridor_to_three_lines(corridor, 1)
         lane5, white5 = rb.corridor_to_five_lines(corridor, 1)
         self.assertEqual(lane5.valid, lane3.valid)
-        for a, b in zip(lane3.path, lane5.path):
-            self.assertAlmostEqual(a.x, b.x, places=9)
-            self.assertAlmostEqual(a.y, b.y, places=9)
+        # Five-line output may be shorter because it is camera-clipped, but it
+        # must remain an exact subset of the original shared geometry.
+        lane3_xy = {(round(p.x, 9), round(p.y, 9)) for p in lane3.path}
+        self.assertTrue(lane5.path)
+        for point in lane5.path:
+            self.assertIn((round(point.x, 9), round(point.y, 9)), lane3_xy)
         for side in ("left", "right"):
-            for a, b in zip(getattr(white3, side).path, getattr(white5, side).path):
-                self.assertAlmostEqual(a.x, b.x, places=9)
-                self.assertAlmostEqual(a.y, b.y, places=9)
+            original = {
+                (round(p.x, 9), round(p.y, 9))
+                for p in getattr(white3, side).path
+            }
+            self.assertTrue(getattr(white5, side).path)
+            for point in getattr(white5, side).path:
+                self.assertIn((round(point.x, 9), round(point.y, 9)), original)
 
     def test_three_line_mapping_leaves_the_other_paths_invalid(self):
         _lane, white = rb.corridor_to_three_lines(self._corridor(), 1)
@@ -395,15 +402,51 @@ class CorridorToFiveLinesTest(unittest.TestCase):
         for field in ("left", "right", "center", "line1", "line2"):
             self.assertTrue(getattr(white, field).valid, field)
 
+    def test_each_line_is_clipped_independently_to_camera_view(self):
+        """A turning outside line must end before the still-visible inside line."""
+
+        points = tuple(
+            rc.CorridorPoint(
+                x=0.25 + 0.10 * index,
+                y=0.055 * index * index,
+                left_clearance_m=0.36,
+                right_clearance_m=0.34,
+            )
+            for index in range(10)
+        )
+        corridor = rc.RoadCorridorResult(
+            True, points, 0.9, (), True, (0.7, 0.4))
+        _lane, white = rb.corridor_to_five_lines(corridor, 1)
+
+        lengths = {
+            field: len(getattr(white, field).path)
+            for field in ("left", "right", "center", "line1", "line2")
+        }
+        self.assertGreater(len(set(lengths.values())), 1, lengths)
+        for field in ("left", "right", "center", "line1", "line2"):
+            for point in getattr(white, field).path:
+                pixel = bev.ground_to_pixel(point.x, point.y)
+                self.assertIsNotNone(pixel, field)
+                self.assertGreaterEqual(pixel[0], 0.0, field)
+                self.assertLess(pixel[0], bev.IMAGE_WIDTH, field)
+                self.assertGreaterEqual(pixel[1], 0.0, field)
+                self.assertLess(pixel[1], bev.IMAGE_HEIGHT, field)
+
     def test_derived_lanes_sit_inside_the_boundaries(self):
         """Planning checks containment with left/right before using a rung."""
 
         _lane, white = rb.corridor_to_five_lines(self._corridor(), 1)
-        for index in range(len(white.center.path)):
-            left = white.left.path[index].y
-            right = white.right.path[index].y
+        by_x = {
+            field: {round(point.x, 9): point.y for point in getattr(white, field).path}
+            for field in ("left", "right", "center", "line1", "line2")
+        }
+        common_x = set.intersection(*(set(values) for values in by_x.values()))
+        self.assertTrue(common_x)
+        for x in common_x:
+            left = by_x["left"][x]
+            right = by_x["right"][x]
             for field in ("center", "line1", "line2"):
-                y = getattr(white, field).path[index].y
+                y = by_x[field][x]
                 self.assertLessEqual(y, left + 1e-9, field)
                 self.assertGreaterEqual(y, right - 1e-9, field)
 
