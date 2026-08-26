@@ -5,7 +5,13 @@ import numpy as np
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (
+    DurabilityPolicy,
+    HistoryPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+    qos_profile_sensor_data,
+)
 
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool
@@ -162,11 +168,20 @@ class TrafficLightDetector(Node):
         # True  : 출발 가능
         # ----------------------------------------------------
 
+        green_flag_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
         self.green_pub = self.create_publisher(
             Bool,
             "/traffic_light/green_flag",
-            10
+            green_flag_qos
         )
+        # 판제가 늦게 시작해도 현재 출발 상태를 즉시 받을 수 있게
+        # transient-local 표본으로 저장한다.
+        self.green_pub.publish(Bool(data=False))
 
 
     def publish_green_true(self):
