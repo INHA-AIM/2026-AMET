@@ -79,6 +79,7 @@ class TrafficLightStartTest(Node):
 
     def _on_timer(self):
         command = Twist()
+        elapsed = None
         if (
             self.enable_motion
             and self.green_received
@@ -93,6 +94,17 @@ class TrafficLightStartTest(Node):
                 self.get_logger().info("drive duration completed: stop command active")
 
         self.command_publisher.publish(command)
+
+        # 트랙에서 실제로 움직이는지 스크롤 없이 한 줄로 계속 보이게 한다 —
+        # enable_motion이 false로 떠 있거나 green_flag를 못 받는 경우를
+        # linear.x 값만 보고 바로 구분할 수 있다.
+        print(
+            f"\renable_motion={self.enable_motion} green={self.green_received} "
+            f"finished={self.finished} "
+            f"elapsed={f'{elapsed:.1f}s' if elapsed is not None else '-'} "
+            f"cmd_vel.linear.x={command.linear.x:.3f}",
+            end="", flush=True,
+        )
 
     def publish_stop(self):
         self.command_publisher.publish(Twist())

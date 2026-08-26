@@ -135,7 +135,21 @@ class TrafficLightRoiNode(Node):
             self._green_streak = 0
             self._first_green_stamp = None
 
+        # 트랙에서 직접 불을 비춰 보며 확인할 때 스크롤 없이 한 줄로 계속 보이게
+        # 한다 — roi가 안 맞으면 lamp가 계속 none으로 찍혀서 바로 알 수 있다.
+        lamp_text = (
+            f"{lamp.colour} area={lamp.area} cx={lamp.cx} cy={lamp.cy}"
+            if lamp is not None else "none"
+        )
+        print(
+            f"\rroi={self._roi} f{self._frames} lamp={lamp_text} "
+            f"streak={self._green_streak}/{self._confirm_frames} "
+            f"latched={self._latched}",
+            end="", flush=True,
+        )
+
         if not self._latched and self._green_streak >= self._confirm_frames:
+            print()
             self._latch()
         elif not self._latched:
             flag = Bool()

@@ -1,57 +1,5 @@
 # 실차 연습 세션 명령어 (2026-08-26)
 
-## 다음 세션 순서 (세션 2회 남음)
-
-```bash
-# 1) 녹화를 먼저 띄운다. 이후 옵션만 바꿔 계속 재실행한다.
-./tools/perception/vehicle_logging/record_vehicle_session.sh session7
-
-# 2) 기본 주행 — 분석해서 추가한 옵션을 전부 켠 상태
-AMET_ENABLE_MOTION=true source ./run.sh
-
-# 3) 되면 속도만 올려 재실행 (녹화는 그대로 둔다)
-AMET_ENABLE_MOTION=true AMET_MAXIMUM_SPEED=0.70 source ./run.sh
-AMET_ENABLE_MOTION=true AMET_MAXIMUM_SPEED=0.80 AMET_CRUISE_SPEED=0.45 source ./run.sh
-```
-
-**녹화를 끄지 않아도 된다.** `ros2 bag record -a` 라 재실행으로 새로 뜨는
-노드의 토픽도 계속 잡고, `camera_pose_hold` 가 이미 떠 있으면 run.sh 가
-알아서 건너뛴다(둘이 뜨면 같은 이름의 노드가 둘이 된다).
-
-주행마다 `/amet/run_config` 에 **그때의 설정 전부가 한 줄로 남는다.** bag 하나
-안에서 어느 구간이 어떤 설정이었는지 이걸로 가른다:
-
-```bash
-ros2 topic echo /amet/run_config --field data      # 지금 설정
-# 나중에 bag 에서: /amet/run_config 만 뽑으면 구간별 설정이 그대로 나온다
-```
-
-## 기능이 실패하면 — 하나씩 끈다
-
-증상별로 **한 번에 하나만** 끄고 재실행한다. 전부 환경변수라 재빌드가 없다.
-
-| 증상 | 끌 것 |
-|---|---|
-| 출발 안 함 | `AMET_START_TIMEOUT=0` (신호등 배제) |
-| 초록 인식 안 됨 | `AMET_HSV_PRESET=wontae` → 그래도면 `AMET_ROI_PRESET=wide` |
-| 콘을 못 피함 / 이상하게 피함 | `AMET_ENABLE_AVOIDANCE=false` |
-| 속도가 이상하게 오르내림 | `AMET_SPEED_GOVERNOR=false` |
-| 코너에서 밖으로 나감 | `AMET_CORNER_INSIDE=30` → 그래도면 `0` |
-| 경로가 튀거나 멈춤 | `AMET_CORRIDOR_GUARD=false` |
-| 좌우로 떰 | `AMET_MAXIMUM_SPEED=0.45` 로 낮춤 |
-| 전부 의심스러움 | 아래 "08-26 동작으로 완전 복귀" |
-
-```bash
-# 08-26 실차와 같은 동작으로 완전 복귀
-AMET_ENABLE_MOTION=true AMET_SPEED_GOVERNOR=false AMET_CORRIDOR_GUARD=false \
-  AMET_CORNER_INSIDE=0 AMET_MAXIMUM_SPEED=0.60 \
-  AMET_EXTRA="lane_hold_scale:=0 avoid_margin_m:=0" source ./run.sh
-```
-
-**신호등 HSV 기본은 내가 bag 으로 잰 `measured` 다.** 원태가 손으로 딴 값은
-`AMET_HSV_PRESET=wontae` 로 바꾼다 — 08-25 bag 에서 둘 다 같은 시각(18.1 s)에
-latch 했고, wontae 쪽이 조금 더 보수적이다(정검 90 vs 108, 오검 13 vs 19).
-
 ## 대회 본주행 — run.sh 한 줄
 
 규정은 `run.sh` 를 **source** 해서 팀 코드를 실행한다. 동작은 환경변수로 고른다.
@@ -68,14 +16,9 @@ AMET_ENABLE_MOTION=true AMET_START_TIMEOUT=-1 source ./run.sh
 | `AMET_PROFILE` | vehicle | `sim` 이면 시뮬레이터도 같이 띄운다 |
 | `AMET_ENABLE_MOTION` | **false** | `true` 라야 바퀴가 돈다 |
 | `AMET_ROAD_SOURCE` | sem | 학습 기반 인지 |
-| `AMET_TRAFFIC_LIGHT` | roi | `off` 면 신호등 노드를 안 띄움 |
-| `AMET_START_TIMEOUT` | (config 5.0) | `-1` 초록까지 / `0` 즉시 / `5` 5 초 뒤 |
+| `AMET_TRAFFIC_LIGHT` | wontae | `off` 면 신호등 노드를 안 띄움. `roi` 는 08-26 실차에서 안 돼서 기본에서 뺐다 |
+| `AMET_START_TIMEOUT` | (config -1, 초록까지 무한정) | `-1` 초록까지 / `0` 즉시 / `5` 5 초 뒤 |
 | `AMET_ROI_PRESET` | current | 신호등 창. 안 잡히면 `wide` |
-| `AMET_HSV_PRESET` | measured | 초록 HSV. 안 잡히면 `wontae` |
-| `AMET_SPEED_GOVERNOR` | (config true) | `false` 면 동적 속도 끔 |
-| `AMET_CORRIDOR_GUARD` | (config on) | `false` 면 코리도 거르기 A+B 끔 |
-| `AMET_CORNER_INSIDE` | (config 20) | 코너 안쪽 편향 임계(도). `0` 이면 항상 중앙 |
-| `AMET_LABEL` | 자동 생성 | bag 에 남길 이 주행의 이름 |
 | `AMET_CRUISE_SPEED` / `AMET_MAXIMUM_SPEED` / `AMET_MINIMUM_SPEED` | (config) | 속도 |
 | `AMET_ENABLE_AVOIDANCE` | (config true) | `false` 면 항상 중앙 |
 | `AMET_EXTRA` | | 런치에 그대로 붙일 인자 (`"corner_inside_deg:=0"`) |
@@ -174,7 +117,7 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 ```bash
 ros2 launch amet_bringup amet.launch.py profile:=vehicle \
   road_source:=sem enable_motion:=true \
-  traffic_light_source:=roi start_timeout_sec:=5 \
+  traffic_light_source:=wontae start_timeout_sec:=5 \
   enable_avoidance:=true cruise_speed_mps:=0.20
 ```
 
@@ -261,7 +204,7 @@ T2~T4 가 되면 속도만 올려 같은 명령을 다시 돌린다.
 ```bash
 ros2 launch amet_bringup amet.launch.py profile:=vehicle \
   road_source:=sem enable_motion:=true \
-  traffic_light_source:=roi start_timeout_sec:=-1 \
+  traffic_light_source:=wontae start_timeout_sec:=-1 \
   enable_avoidance:=true
 ```
 
@@ -272,7 +215,7 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 
 | 인자 | 기본 | 뜻 |
 |---|---|---|
-| `start_timeout_sec` | 5.0 | `-1` 초록까지 무한정 / `0` 즉시 / `5` 5 초 뒤 자동 |
+| `start_timeout_sec` | -1.0 | `-1` 초록까지 무한정(기본, 대회) / `0` 즉시 / `5` 5 초 뒤 자동(시험용, 명시적으로 줘야 함) |
 | `enable_avoidance` | true | false 면 항상 중앙, `/obstacles` 신선도도 안 봄 |
 | `cruise_speed_mps` | 0.30 | 순항 속도 |
 | `minimum_speed_mps` | 0.15 | 코너·곡률 감속의 하한. 0 이면 하한 없음 |
@@ -288,7 +231,7 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 | `roi_preset` | current | 신호등 창. 안 잡히면 `wide` |
 | `hsv_preset` | measured | 초록 HSV. `wontae` 는 원태가 손으로 딴 값 |
 | `road_source` | cv | `sem` 이 이번에 시험할 학습 기반 인지 |
-| `traffic_light_source` | roi | `off` 면 신호등 노드를 안 띄움 |
+| `traffic_light_source` | wontae | `off` 면 신호등 노드를 안 띄움. `roi` 는 08-26 실차 실패로 기본에서 뺌 |
 | `enable_motion` | false | true 라야 실제로 바퀴가 돈다 |
 
 빈 문자열을 주면 `config/system.yaml` 값을 그대로 쓴다.
@@ -309,6 +252,7 @@ ros2 topic echo /obstacles --field obstacles  # 회피가 뭘 보고 있나
 | 증상 | 먼저 볼 것 |
 |---|---|
 | 출발하지 않음 | 로그의 `waiting for start signal`. `start_timeout_sec:=0` 으로 신호등을 배제해 본다 |
+| `-1`(초록까지 무한정)인데도 빨간불에 바로 출발 | 이전에 띄운 `traffic_light_node`/`traffic_light_roi_node`/`detector_node` 가 안 죽고 남아 `/traffic_light/green_flag` 에 지난 주행의 `true` 를 latch 해 둔 것(TRANSIENT_LOCAL 이라 새 판제가 붙자마자 그 값을 받는다). `run.sh` 는 재실행 전에 이 프로세스들도 검사해 걸리면 멈춘다 — `FORCE_RESTART=1 source ./run.sh` 로 정리하고 다시 켠다. `ros2 launch` 로 직접 띄웠다면 `pkill -f traffic_light_node` 등으로 수동 정리 |
 | `obstacles missing or stale` 로 정지 | 라이다 노드가 떴는가. 급하면 `enable_avoidance:=false` |
 | `lane missing or stale` 로 정지 | `road_source:=sem` 인데 모델 로딩이 끝났는가. `T1` 으로 돌아간다 |
 | 좌우로 떰 | `cruise_speed_mps` 를 낮춘다. 그래도면 `enable_avoidance:=false` 로 원인을 가른다 |

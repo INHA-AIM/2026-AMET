@@ -47,6 +47,7 @@ def _launch_nodes(context):
         ("minimum_speed_mps", float),
         ("maximum_speed_mps", float),
         ("start_timeout_sec", float),
+        ("test_creep_speed_mps", float),
         ("corner_inside_deg", float),
         ("lane_hold_scale", float),
         ("avoid_margin_m", float),
@@ -157,15 +158,10 @@ def _launch_nodes(context):
             ),
         ]
 
-    # 출발선 GO 신호. 두 후보를 2026-08-25 대회 트랙 bag(114331_practice3,
-    # 정지->녹색 전환 포함)으로 비교했다 — 둘 다 그 전환은 맞게 잡지만 roi(승현)
-    # 쪽을 기본으로 쓴다: 이 bag 들의 실측 픽셀값(H/S/V)으로 임계를 잡았고,
-    # 대회장에서 조명이 다르면 --locate 로 그 자리에서 재보정하는 도구
-    # (tools/perception/traffic_light/replay_traffic_light.py)가 딸려 있다.
-    # wontae 쪽 코드가 나쁘다는 뜻은 아니다 — 시간 안에 직접 비교해 고른 것뿐이니
-    # 대회 전 트랙에서 재확인 권장. output topic 이 기본 /traffic_light/green_flag
-    # 가 아니므로(다른 후보와 비교하려고 일부러 분리해 둔 것) 판제가 구독하는
-    # 이름으로 remap 한다.
+    # 출발선 GO 신호. 08-25 bag 재생 비교에서는 roi(승현)를 기본으로 골랐었지만,
+    # 08-26 대회 트랙 실차 테스트에서 roi가 실제로 안 됐다(확정 안 됨/오검) —
+    # wontae(원태) 쪽으로 기본을 바꾼다. roi는 폐기가 아니라 traffic_light_source:=roi
+    # 로 여전히 켤 수 있으니, 다음에 재검증되면 언제든 되돌릴 수 있다.
     traffic_light_nodes = []
     if traffic_light_source == "roi":
         traffic_light_nodes = [
@@ -233,13 +229,15 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "traffic_light_source",
-                default_value="roi",
+                default_value="wontae",
                 choices=["off", "roi", "wontae"],
                 description=(
-                    "출발선 GO 신호 소스. roi=승현의 고정 ROI 검출기(기본, "
-                    "green_flag_roi->green_flag로 remap), wontae=원태의 룰베 "
-                    "검출기, off=신호등 노드 없이(start_timeout_sec:=0 과 "
-                    "같이 쓰지 않으면 판제가 GO를 영원히 못 받는다)"
+                    "출발선 GO 신호 소스. wontae=원태의 룰베 검출기(기본 — "
+                    "2026-08-26 실차에서 roi가 안 돼서 전환함), "
+                    "roi=승현의 고정 ROI 검출기(green_flag_roi->green_flag로 "
+                    "remap, 재검증 전까지 기본 아님), off=신호등 노드 없이 "
+                    "(start_timeout_sec:=0 과 같이 쓰지 않으면 판제가 GO를 "
+                    "영원히 못 받는다)"
                 ),
             ),
             DeclareLaunchArgument(
@@ -272,6 +270,15 @@ def generate_launch_description():
                 description="비우면 config/system.yaml 값 그대로",
             ),
             DeclareLaunchArgument(
+                "test_creep_speed_mps", default_value="",
+                description=(
+                    "**테스트 전용, 대회에서는 비워 둘 것.** 0보다 크면 출발 신호가 "
+                    "열리자마자 차로 인지·장애물 검사를 건너뛰고 이 속도(m/s)로 "
+                    "직진만 한다 — 원태 신호등 노드가 실제로 GO를 넘겨 바퀴를 "
+                    "움직이는지 트랙 없이 확인할 때만 쓴다"
+                ),
+            ),
+            DeclareLaunchArgument(
                 "require_camera_confirmation", default_value="",
                 choices=["", "true", "false"],
                 description=(
@@ -283,11 +290,11 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "start_timeout_sec", default_value="",
                 description=(
-                    "신호등을 몇 초 기다릴지. 비우면 config 값(5.0). "
-                    "-1=초록이 latch 될 때까지 무한정(대회 본주행), "
+                    "신호등을 몇 초 기다릴지. 비우면 config 값(-1, 초록까지 무한정). "
+                    "-1=초록이 latch 될 때까지 무한정(대회 본주행, 기본), "
                     "0=신호등 보지 않고 즉시 출발(traffic_light_source:=off 와 함께), "
-                    "5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발. "
-                    "인식이 실패해도 주행 시험이 멈추지 않게 기본을 유한하게 둔다"
+                    "5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발 — 인식 실패 시에도 "
+                    "주행 시험을 계속하고 싶을 때만 명시적으로 준다"
                 ),
             ),
             DeclareLaunchArgument(

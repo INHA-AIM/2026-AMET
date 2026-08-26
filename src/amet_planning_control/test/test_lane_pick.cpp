@@ -224,6 +224,7 @@ TEST(LanePick, TwoStepMoveGoesThroughTheAdjacentLane)
 TEST(LanePick, DangerOnTheHeldLaneBeatsTheHoldTime)
 {
   // 지금 칸이 위험하면 점유 시간을 기다리지 않는다. 안전이 조향감을 이긴다.
+  // 단, 이건 **중앙에 있다가 막 위험을 본** 경우다 — 다음 테스트와 대조.
   auto lanes = FiveLines();
   lanes.drivable_grid = WideOpenGrid();
   PlanningParameters parameters;
@@ -235,6 +236,30 @@ TEST(LanePick, DangerOnTheHeldLaneBeatsTheHoldTime)
   ASSERT_TRUE(pick.valid);
   EXPECT_FALSE(pick.holding);
   EXPECT_NE(pick.source, LaneSource::kYellow);
+}
+
+TEST(LanePick, AlreadyAvoidingKeepsTheLaneWhileStillPassingTheSameCone)
+{
+  // 실차 트랙은 콘이 좌우 한쪽에만 있다 — 이미 회피 칸으로 옮겨간 뒤에는
+  // "돌아가다 반대쪽 콘과 부딪힌다"는 경우가 없다. 그 콘 바로 옆을 지나는
+  // 중에는 지금 칸의 clearance가 문턱 아래로 떨어질 수 있는데, 그때마다
+  // 중앙 이탈과 같은 취급으로 새로 위험 판정을 걸면 콘을 다 지나기도 전에
+  // 중앙으로 튄다 — 2026-08-26 실차에서 관측된 증상. 중앙(step 0)이 아니라
+  // 이미 회피 칸(step != 0)에 있을 때는 점유 시간을 채울 때까지 그대로 있어야
+  // 한다.
+  auto lanes = FiveLines();
+  lanes.drivable_grid = WideOpenGrid();
+  PlanningParameters parameters;
+  parameters.corner_inside_deg = 0.0;
+  LanePickMemory memory;
+  memory.held = LaneSource::kWhiteLine2;   // 이미 회피 칸(step -1)에 있다
+  memory.held_for_sec = 0.0;               // 아직 점유 시간을 못 채웠다
+  // 회피 중이던 바로 그 콘이 line2 바로 위에 있어, 지금 칸의 clearance가
+  // 문턱 아래로 떨어진 상황을 흉내낸다.
+  const auto pick = PickLane(lanes, Cone(0.70, -0.18), parameters, &memory, 1.0 / 15.0, 0.30);
+  ASSERT_TRUE(pick.valid);
+  EXPECT_TRUE(pick.holding);
+  EXPECT_EQ(pick.source, LaneSource::kWhiteLine2);
 }
 
 // ==================== 코너 안쪽 ====================

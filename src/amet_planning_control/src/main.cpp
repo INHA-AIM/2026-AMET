@@ -43,14 +43,23 @@ public:
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
     enable_motion_ = declare_parameter<bool>("enable_motion", false);
     // 신호등을 몇 초 기다릴지. 이것 하나로 세 가지가 다 표현된다.
-    //   -1  초록이 올 때까지 무한정 기다린다
+    //   -1  초록이 올 때까지 무한정 기다린다 (기본 — 대회에서 빨간불에
+    //       자동 출발하는 사고를 막는다)
     //    0  신호등을 보지 않고 즉시 출발 (신호등 없이 시험할 때)
-    //    5  5 초 안에 초록이 오면 그때, 안 오면 5 초 뒤 출발 (기본)
-    // 인식이 실패해도 주행 시험이 멈추지 않게 기본값을 유한하게 둔다.
-    start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", 5.0);
+    //    5  5 초 안에 초록이 오면 그때, 안 오면 5 초 뒤 출발
+    // 인식이 실패해도 주행 시험을 계속하고 싶으면 이 값을 **명시적으로** 유한하게 준다.
+    start_timeout_sec_ = declare_parameter<float64>("start_timeout_sec", -1.0);
     const auto start_signal_topic = declare_parameter<std::string>(
       "start_signal_topic", "/traffic_light/green_flag");
     start_gate_ = StartGate(start_timeout_sec_);
+    // **테스트 전용, 대회 전 반드시 0으로 되돌릴 것.** 0(기본)이면 아무 영향 없다.
+    // 0보다 크면 출발 신호가 열리는 즉시 차로 인지·장애물·주행 계획을 전부
+    // 건너뛰고 이 속도로 직진만 한다 — 원태 신호등 노드가 실제로 GO를 넘겨
+    // 바퀴까지 움직이는지만, 차로 인지 없이(트랙 없이) 확인하기 위한 손잡이다.
+    test_creep_speed_mps_ = declare_parameter<float64>("test_creep_speed_mps", 0.0);
+    if (!IsFinite(test_creep_speed_mps_) || test_creep_speed_mps_ < 0.0) {
+      throw std::invalid_argument("test_creep_speed_mps must be non-negative");
+    }
     // 장애물 회피를 끄면 라이다가 무엇을 주든 항상 중앙을 따른다. 회피가
     // 의심스러울 때 인지·추종만 따로 시험하기 위한 스위치다.
     enable_avoidance_ = declare_parameter<bool>("enable_avoidance", true);
@@ -365,6 +374,26 @@ private:
       odom_ready = has_odometry_; start_released = start_gate_.released();
       start_timed_out = start_gate_.timed_out();
     }
+    // **테스트 전용 손잡이.** test_creep_speed_mps 가 0보다 클 때만 들어온다
+    // (기본 0, 이 블록은 평소 동작에 영향이 없다). 차로 인지가 아예 없어도
+    // (lane_ready==false) 출발 신호만 열리면 저속 직진해, 신호등 노드가 실제로
+    // GO 를 넘겨 바퀴를 움직이는지를 트랙 없이 확인한다. 대회 주행에서는
+    // 반드시 0(또는 미지정)으로 둔다.
+    if (enable_motion_ && start_released && test_creep_speed_mps_ > 0.0) {
+      if (!test_creep_reported_) {
+        test_creep_reported_ = true;
+        RCLCPP_WARN(get_logger(),
+          "TEST CREEP ACTIVE: start signal released, driving straight at %.2f m/s "
+          "WITHOUT lane/obstacle checks (test_creep_speed_mps>0) — set it to 0 before the race",
+          test_creep_speed_mps_);
+      }
+      geometry_msgs::msg::Twist command;
+      command.linear.x = test_creep_speed_mps_;
+      publisher_->publish(command);
+      previous_speed_command_mps_ = test_creep_speed_mps_;
+      PublishDiag("test creep (no lane/obstacle checks)", nullptr, nullptr, nullptr);
+      return;
+    }
     if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) return PublishStop("lane missing or stale");
     // 출발 시계는 **주행 준비가 된 뒤부터** 흐른다. 노드 시작부터 세면 인지
     // 모델이 로딩되는 몇 초가 그대로 카운트에 들어가, 5 초를 줘도 데이터가
@@ -456,7 +485,8 @@ private:
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{5.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{-1.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  float64 test_creep_speed_mps_{0.0}; bool test_creep_reported_{false};
   float64 avoidance_direction_hold_sec_{0.80};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;

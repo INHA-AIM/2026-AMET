@@ -242,8 +242,15 @@ LanePickResult PickLane(
       for (const auto & candidate : result.candidates) {
         if (candidate.source == memory->held) current = &candidate;
       }
-      // 지금 칸이 위험하면 점유 시간을 기다리지 않는다. 안전이 조향감을 이긴다.
-      const bool must_leave = current != nullptr && !current->clear;
+      // 지금 칸이 위험하면 점유 시간을 기다리지 않는다 — 단, **중앙에 있다가
+      // 막 위험을 본 경우만**이다. 이미 회피 칸으로 옮겨간 뒤라면 지금 피하는
+      // 바로 그 콘 옆을 지나는 중이라 clearance가 일시적으로 문턱 아래로
+      // 떨어질 수 있는데, 그때마다 여기로 새 위험 판정을 걸면 콘을 다 지나기도
+      // 전에 중앙으로 튀어 돌아간다. 실차 트랙은 콘이 좌우 어느 한쪽에만 있어
+      // "돌아가다 반대쪽 콘과 부딪힌다"는 경우가 없으므로, 이미 고른 회피 칸은
+      // 점유 시간이 끝나거나(그 사이 desired가 다시 중앙으로 돌아옴) 끝까지
+      // 믿는다. 안전이 조향감을 이기는 것은 중앙 이탈 판단 그 순간뿐이다.
+      const bool must_leave = held_step == 0 && current != nullptr && !current->clear;
       if (!must_leave &&
         memory->held_for_sec < LaneHoldSeconds(speed_mps, parameters.lane_hold_scale))
       {
