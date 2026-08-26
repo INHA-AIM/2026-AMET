@@ -14,23 +14,27 @@
 #   AMET_ENABLE_MOTION    false(기본) | true      <- true 라야 바퀴가 돈다
 #   AMET_ROAD_SOURCE      sem(기본) | cv
 #   AMET_TRAFFIC_LIGHT    wontae(기본 — 08-26 실차에서 roi가 안 됨) | off | roi
-#   AMET_START_TIMEOUT    신호등을 몇 초 기다릴지. -1=초록까지 무한정(본주행)
+#   AMET_START_TIMEOUT    신호등을 몇 초 기다릴지(기본 20 — 안 오면 20초 뒤 자동 출발).
+#                         -1=초록까지 무한정, 0=신호등 안 봄
 #   AMET_ROI_PRESET       current(기본) | wide | wider   신호등 창
 #   AMET_HSV_PRESET       measured(기본, 내가 bag 으로 잰 값) | wontae(원태가 손으로 딴 값)
 #   AMET_SPEED_GOVERNOR   true(기본) | false   동적 속도 조절기
 #   AMET_CORRIDOR_GUARD   true(기본) | false   코리도 거르기(A+B)
 #   AMET_CORNER_INSIDE    코너 안쪽 편향 임계(도). 0 이면 항상 도로 중앙
-#   AMET_CRUISE_SPEED / AMET_MAXIMUM_SPEED / AMET_MINIMUM_SPEED
+#   AMET_CRUISE_SPEED     기본 0.6 m/s
+#   AMET_MAXIMUM_SPEED    기본 0.8 m/s
+#   AMET_MINIMUM_SPEED    비우면 config 값 그대로
 #   AMET_ENABLE_AVOIDANCE true(기본) | false
 #   AMET_EXTRA            런치에 그대로 붙일 추가 인자 (예: "corner_inside_deg:=0")
 #   AMET_LABEL            이번 주행의 이름. /amet/run_config 로 bag 에 남는다
 #
 # 기본값은 **분석해서 추가한 옵션을 모두 켠 상태**다(코너 안쪽 편향, 한 칸씩
-# 경유, 회피 마진, 코리도 거르기 A+B, 동적 속도). 속도는 config/system.yaml 의
-# cruise 0.35 / max 0.60 에서 시작한다 — 되면 AMET_MAXIMUM_SPEED 로 올린다.
+# 경유, 회피 마진, 코리도 거르기 A+B, 동적 속도). 속도는 이 스크립트 자체
+# 기본값 cruise 0.6 / max 0.8 에서 시작한다(config/system.yaml 값과 무관하게
+# 항상 이 값이 적용된다) — AMET_CRUISE_SPEED / AMET_MAXIMUM_SPEED 로 바꾼다.
 #
-# 본주행 한 줄:
-#     AMET_ENABLE_MOTION=true AMET_START_TIMEOUT=-1 source ./run.sh
+# 본주행 한 줄 (AMET_START_TIMEOUT 기본 20초 — 안 주면 그대로 적용됨):
+#     AMET_ENABLE_MOTION=true source ./run.sh
 #
 # 녹화를 먼저 띄운 다음 이걸 여러 번 재실행한다. 녹화는 -a(전체 토픽)라
 # 다시 뜨는 노드의 토픽도 계속 잡고, camera_pose_hold 가 이미 있으면 여기서
@@ -53,6 +57,8 @@ _amet_run() (
   local roi_preset="${AMET_ROI_PRESET:-current}"
   local hsv_preset="${AMET_HSV_PRESET:-measured}"
   local label="${AMET_LABEL:-}"
+  local cruise_speed="${AMET_CRUISE_SPEED:-0.6}"
+  local maximum_speed="${AMET_MAXIMUM_SPEED:-0.8}"
   local ros_domain_id="${ROS_DOMAIN_ID:-0}"
   local simulator_wait_sec="${SIMULATOR_WAIT_SEC:-5}"
   local -a child_pids=()
@@ -183,8 +189,7 @@ _amet_run() (
   # 라벨을 안 주면 설정에서 만들어 준다 — 무명 주행이 bag 에 섞이지 않게.
   if [[ -z "${label}" ]]; then
     label="${profile}/${road_source}/tl-${traffic_light}-${hsv_preset}-${roi_preset}"
-    [[ -n "${AMET_MAXIMUM_SPEED:-}" ]] && label+="/max${AMET_MAXIMUM_SPEED}"
-    [[ -n "${AMET_CRUISE_SPEED:-}" ]] && label+="/cruise${AMET_CRUISE_SPEED}"
+    label+="/max${maximum_speed}/cruise${cruise_speed}"
     [[ -n "${AMET_ENABLE_AVOIDANCE:-}" ]] && label+="/avoid-${AMET_ENABLE_AVOIDANCE}"
     [[ -n "${AMET_SPEED_GOVERNOR:-}" ]] && label+="/gov-${AMET_SPEED_GOVERNOR}"
     [[ -n "${AMET_CORRIDOR_GUARD:-}" ]] && label+="/guard-${AMET_CORRIDOR_GUARD}"
@@ -204,8 +209,8 @@ _amet_run() (
   )
   # 비어 있는 값은 넘기지 않는다 — 런치가 빈 문자열을 "config 값 그대로"로 읽는다.
   [[ -n "${AMET_START_TIMEOUT:-}" ]] && launch_args+=("start_timeout_sec:=${AMET_START_TIMEOUT}")
-  [[ -n "${AMET_CRUISE_SPEED:-}" ]] && launch_args+=("cruise_speed_mps:=${AMET_CRUISE_SPEED}")
-  [[ -n "${AMET_MAXIMUM_SPEED:-}" ]] && launch_args+=("maximum_speed_mps:=${AMET_MAXIMUM_SPEED}")
+  launch_args+=("cruise_speed_mps:=${cruise_speed}")
+  launch_args+=("maximum_speed_mps:=${maximum_speed}")
   [[ -n "${AMET_MINIMUM_SPEED:-}" ]] && launch_args+=("minimum_speed_mps:=${AMET_MINIMUM_SPEED}")
   [[ -n "${AMET_ENABLE_AVOIDANCE:-}" ]] && launch_args+=("enable_avoidance:=${AMET_ENABLE_AVOIDANCE}")
   [[ -n "${AMET_SPEED_GOVERNOR:-}" ]] && launch_args+=("enable_speed_governor:=${AMET_SPEED_GOVERNOR}")
