@@ -7,6 +7,7 @@
 #include <string>
 
 #include "Control/control.hpp"
+#include "Planning/corridor_guard.hpp"
 #include "Planning/lane_pick.hpp"
 #include "Planning/planning.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
@@ -75,6 +76,25 @@ public:
     planning_parameters_.corner_inside_deg = declare_parameter<float64>("corner_inside_deg", 20.0);
     planning_parameters_.lane_hold_scale = declare_parameter<float64>("lane_hold_scale", 1.0);
     planning_parameters_.avoid_margin_m = declare_parameter<float64>("avoid_margin_m", 0.06);
+    //: A. 코리도가 시사하는 곡률이 이보다 급하면 인지 오류로 보고 버린다.
+    //: 0 이면 검사를 끈다. 기본은 차의 최대 곡률(최소 회전반경 0.4945 m).
+    corridor_guard_parameters_.max_curvature =
+      declare_parameter<float64>("corridor_max_curvature", 2.022);
+    //: B. 버린 자리를 직전 코리도로 몇 초까지 메울지. 0 이면 한 프레임만.
+    corridor_guard_parameters_.memory_sec =
+      declare_parameter<float64>("corridor_memory_sec", 0.5);
+    //: 동적 속도 조절기. false 면 예전 규칙(조향 곡률 + corner flag)만 쓴다.
+    governor_parameters_.enable = declare_parameter<bool>("enable_speed_governor", true);
+    governor_parameters_.preview_time_sec =
+      declare_parameter<float64>("speed_preview_time_sec", 2.0);
+    governor_parameters_.nominal_road_half_width_m =
+      declare_parameter<float64>("speed_nominal_road_half_width_m", 0.36);
+    governor_parameters_.minimum_road_half_width_m =
+      declare_parameter<float64>("speed_minimum_road_half_width_m", 0.22);
+    governor_parameters_.obstacle_slow_distance_m =
+      declare_parameter<float64>("speed_obstacle_slow_distance_m", 0.80);
+    governor_parameters_.blend_softness_mps =
+      declare_parameter<float64>("speed_blend_softness_mps", 0.10);
     avoidance_direction_hold_sec_ = declare_parameter<float64>("avoidance_direction_hold_sec", 0.80);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
@@ -201,6 +221,7 @@ private:
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     state_.measured_speed_mps = message->twist.twist.linear.x;
+    state_.measured_yaw_rate_rps = message->twist.twist.angular.z;
     last_odom_time_ = steady_clock_.now(); has_odometry_ = true;
   }
 
@@ -210,6 +231,7 @@ private:
     publisher_->publish(geometry_msgs::msg::Twist{});
     previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0;
     lane_pick_memory_ = LanePickMemory{};
+    corridor_guard_.Reset();
     if (reason != last_reported_state_) {RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str()); last_reported_state_ = reason;}
   }
 
@@ -308,6 +330,18 @@ private:
     // 이동으로 내주므로, 그 위에 11 개 후보를 얹는 것은 같은 일을 두 번 하는
     // 것이다. 게다가 그 후보 격자는 실차에서 한 번도 회피한 적이 없다:
     // require_camera_confirmation 이 켜져 있어 /obstacles 가 전부 빈 배열이었다.
+    // 인지가 낸 코리도를 먼저 거른다. 실현 불가능한 곡률은 급한 코너가 아니라
+    // 인지 오류이고(08-26 bag 에서 전체의 7.8%), 그대로 넘기면 조향이 포화한
+    // 채로 덜컥거린다.
+    const CorridorGuardReport guard = corridor_guard_.Apply(
+      snapshot.perceived_lanes, snapshot.measured_speed_mps, snapshot.measured_yaw_rate_rps,
+      dt, corridor_guard_parameters_);
+    if (guard.infeasible && !guard_reported_) {
+      guard_reported_ = true;
+      RCLCPP_WARN(get_logger(),
+        "corridor implied curvature %.2f 1/m exceeds %.2f; holding the last one",
+        guard.curvature, corridor_guard_parameters_.max_curvature);
+    }
     const LanePickResult pick = PickLane(
       snapshot.perceived_lanes,
       enable_avoidance_ ? snapshot.obstacles : std::vector<Obstacle2D>{},
@@ -327,8 +361,25 @@ private:
     }
     // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
     if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
+    SpeedGovernorInput situation;
+    situation.corridor_curvature = ImpliedCurvature(snapshot.selected_lane.path);
+    if (!snapshot.selected_lane.path.empty()) {
+      situation.corridor_reach_m = snapshot.selected_lane.path.back().x;
+    }
+    // 도로폭은 좌우 경계 경로의 간격에서 온다. 한쪽만 보이면 모르는 것으로
+    // 두고 폭 제한을 걸지 않는다.
+    situation.road_half_width_m = RoadHalfWidth(snapshot.perceived_lanes);
+    if (pick.obstacles_on_road > 0U) {
+      float64 nearest = std::numeric_limits<float64>::infinity();
+      for (const auto & obstacle : snapshot.obstacles) {
+        if (obstacle.x > 0.0) nearest = std::min(nearest, obstacle.x);
+      }
+      if (std::isfinite(nearest)) situation.obstacle_distance_m = nearest;
+    }
+    SpeedGovernorReport governor_report;
     const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
-      previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_);
+      previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_,
+      &governor_parameters_, &situation, &governor_report);
     if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
@@ -355,6 +406,10 @@ private:
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
   LanePickMemory lane_pick_memory_{};
+  CorridorGuard corridor_guard_{};
+  CorridorGuardParameters corridor_guard_parameters_{};
+  SpeedGovernorParameters governor_parameters_{};
+  bool guard_reported_{false};
   std::string last_reported_state_;
   rclcpp::Subscription<amet_msgs::msg::PlanningLaneResult>::SharedPtr lane_subscription_;
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;

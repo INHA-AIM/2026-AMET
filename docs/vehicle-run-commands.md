@@ -1,5 +1,32 @@
 # 실차 연습 세션 명령어 (2026-08-26)
 
+## 대회 본주행 — run.sh 한 줄
+
+규정은 `run.sh` 를 **source** 해서 팀 코드를 실행한다. 동작은 환경변수로 고른다.
+
+```bash
+AMET_ENABLE_MOTION=true AMET_START_TIMEOUT=-1 source ./run.sh
+```
+
+`AMET_START_TIMEOUT=-1` 은 **초록이 latch 될 때까지 출발하지 않는다.** 빨간불
+출발이 10 초 페널티이므로 본주행은 이 값이다.
+
+| 환경변수 | 기본 | 뜻 |
+|---|---|---|
+| `AMET_PROFILE` | vehicle | `sim` 이면 시뮬레이터도 같이 띄운다 |
+| `AMET_ENABLE_MOTION` | **false** | `true` 라야 바퀴가 돈다 |
+| `AMET_ROAD_SOURCE` | sem | 학습 기반 인지 |
+| `AMET_TRAFFIC_LIGHT` | roi | `off` 면 신호등 노드를 안 띄움 |
+| `AMET_START_TIMEOUT` | (config 5.0) | `-1` 초록까지 / `0` 즉시 / `5` 5 초 뒤 |
+| `AMET_ROI_PRESET` | current | 신호등 창. 안 잡히면 `wide` |
+| `AMET_CRUISE_SPEED` / `AMET_MAXIMUM_SPEED` / `AMET_MINIMUM_SPEED` | (config) | 속도 |
+| `AMET_ENABLE_AVOIDANCE` | (config true) | `false` 면 항상 중앙 |
+| `AMET_EXTRA` | | 런치에 그대로 붙일 인자 (`"corner_inside_deg:=0"`) |
+
+`source` 로 불러도 **셸이 닫히지 않는다.** 예전 판은 끝에서 `exit` 를 불러
+운영자의 터미널을 통째로 닫았다.
+
+
 실차는 `merge_logic` 상태다. 내 스택을 시험하려면 **브랜치를 바꿔 빌드**해야 한다.
 아래 순서를 위에서부터 따른다 — 앞이 안 되면 뒤는 의미가 없다.
 
@@ -131,6 +158,35 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle road_source:=sem \
 탔을 때 **코너가 실제로 쉬워지는 이득은 잡히지 않고 비용만 보인다.** 그래서
 실차에서 판단해야 하고, 그러라고 손잡이로 뺐다.
 
+### T4c. 코리도 거르기와 동적 속도
+
+```bash
+#: 전부 끄기 — 08-26 실차와 같은 동작
+  corridor_max_curvature:=0 corridor_memory_sec:=0 enable_speed_governor:=false
+
+#: 코리도 거르기만 (A+B). A 는 B 없이 쓰지 말 것 — 아래 표 참고
+  corridor_max_curvature:=2.022 corridor_memory_sec:=0.5 enable_speed_governor:=false
+
+#: 동적 속도까지 (기본)
+  maximum_speed_mps:=0.8      # 조절기가 쉬운 곳에서 여기까지 쓴다
+```
+
+같은 bag(`20260826_094102`) 재생:
+
+| 설정 | 조향 포화 | 불가능 코리도 | 기억으로 메움 | 평균 속도 |
+|---|---|---|---|---|
+| 전부 off | 13.5% | — | 0.3% | 0.291 |
+| A 만 | **14.4%** | 7.0% | 1.5% | 0.291 |
+| A + B | **12.4%** | 7.0% | 5.6% | 0.292 |
+| A + B + 속도 | 12.4% | 7.0% | 5.6% | **0.398** (+37%) |
+
+**A 는 혼자 쓰면 오히려 나쁘다**(13.5 → 14.4%). 버린 프레임을 움직임 보정 없이
+한 프레임 홀드하면 낡은 코리도가 나가기 때문이다. B 와 같이 켜야 12.4% 가 된다.
+
+속도 조절기는 평균 속도를 37% 올린다. **다만 재생은 오픈루프라 그 속도에서
+차가 길 위에 남는지는 알 수 없다** — `maximum_speed_mps` 를 한 단계씩 올리며
+실차에서 확인할 것.
+
 ### T5. 속도 올리기
 
 T2~T4 가 되면 속도만 올려 같은 명령을 다시 돌린다.
@@ -167,6 +223,13 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 | `corner_inside_deg` | 20.0 | 코너 안쪽 선을 노리기 시작하는 방위각. `0` 이면 항상 중앙 |
 | `lane_hold_scale` | 1.0 | 경유 칸 점유 시간 배율. `0` 이면 경유 없이 곧바로 |
 | `avoid_margin_m` | 0.06 | 확실히 비켜가려고 최소 여유에 얹는 값. `0` 이면 이전 동작 |
+| `corridor_max_curvature` | 2.022 | 이보다 급한 코리도는 인지 오류로 버림. `0` 이면 끔 |
+| `corridor_memory_sec` | 0.5 | 버린 자리를 직전 코리도로 메우는 시간. `0` 이면 한 프레임 |
+| `enable_speed_governor` | true | 곡률·가시거리·도로폭·장애물로 동적 감속. `false` 면 예전 규칙 |
+| `speed_preview_time_sec` | 2.0 | 보이는 거리를 몇 초로 칠지. 크면 보수적 |
+| `maximum_acceleration_mps2` | 0.60 | 예전 0.25 에 명령이 27.4% 프레임 붙어 있었다 |
+| `roi_preset` | current | 신호등 창. 안 잡히면 `wide` |
+| `hsv_preset` | measured | 초록 HSV. `wontae` 는 원태가 손으로 딴 값 |
 | `road_source` | cv | `sem` 이 이번에 시험할 학습 기반 인지 |
 | `traffic_light_source` | roi | `off` 면 신호등 노드를 안 띄움 |
 | `enable_motion` | false | true 라야 실제로 바퀴가 돈다 |

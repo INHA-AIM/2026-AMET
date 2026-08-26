@@ -82,6 +82,15 @@ class TrafficLightRoiNode(Node):
         else:
             self._roi = tlr.ROI_PRESETS[preset]
         self._roi_preset = preset
+
+        # 초록 구간도 이름으로 고른다. 기본은 실측값이고, 원태가 손으로 딴
+        # 값(wontae)이 옵션이다 — 둘 다 08-25 bag 에서 같은 시각에 latch 한다.
+        hsv_preset = str(self.declare_parameter("hsv_preset", "measured").value)
+        if hsv_preset not in tlr.GREEN_PRESETS:
+            raise ValueError(
+                f"hsv_preset must be one of {sorted(tlr.GREEN_PRESETS)}, got {hsv_preset}")
+        self._green_ranges = tlr.GREEN_PRESETS[hsv_preset]
+        self._hsv_preset = hsv_preset
         self._confirm_frames = int(
             self.declare_parameter("confirm_frames", DEFAULT_CONFIRM_FRAMES).value)
         self._publish_debug = bool(self.declare_parameter("publish_debug", True).value)
@@ -103,7 +112,7 @@ class TrafficLightRoiNode(Node):
             CompressedImage, CAMERA_TOPIC, self._on_frame, qos_profile_sensor_data)
 
         self.get_logger().info(
-            f"roi={self._roi} ({self._roi_preset}) "
+            f"roi={self._roi} ({self._roi_preset}) hsv={self._hsv_preset} "
             f"confirm_frames={self._confirm_frames} -> {flag_topic}"
             + ("" if flag_topic == "/traffic_light/green_flag"
                else "  (comparison topic; not the one the planner reads)"))
@@ -116,7 +125,7 @@ class TrafficLightRoiNode(Node):
             self.get_logger().warn("camera frame did not decode", throttle_duration_sec=5.0)
             return
         self._frames += 1
-        lamp = tlr.detect(frame, self._roi)
+        lamp = tlr.detect(frame, self._roi, self._green_ranges)
 
         if lamp is not None and lamp.colour == "green":
             if self._green_streak == 0:

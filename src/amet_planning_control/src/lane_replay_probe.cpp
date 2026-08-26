@@ -23,6 +23,9 @@
 
 #include <cmath>
 #include <cstdlib>
+
+#include "Control/speed_governor.hpp"
+#include "Planning/corridor_guard.hpp"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -125,6 +128,14 @@ int main(int argc, char ** argv)
   double previous_steering = std::nan("");
   double previous_speed = 0.0;
   LanePickMemory memory{};
+  CorridorGuard guard{};
+  CorridorGuardParameters guard_parameters{};
+  SpeedGovernorParameters governor{};
+  if (const char * v = std::getenv("CORRIDOR_MAX_K")) guard_parameters.max_curvature = std::stod(v);
+  if (const char * v = std::getenv("CORRIDOR_MEMORY")) guard_parameters.memory_sec = std::stod(v);
+  if (const char * v = std::getenv("SPEED_GOVERNOR")) governor.enable = std::stod(v) != 0.0;
+  if (const char * v = std::getenv("SPEED_PREVIEW")) governor.preview_time_sec = std::stod(v);
+  double yaw_rate = 0.0;
   const double dt = 1.0 / 15.0;
 
   std::string line;
@@ -140,7 +151,9 @@ int main(int argc, char ** argv)
       if (equals == std::string::npos) continue;
       const std::string key = field.substr(0, equals);
       const std::string value = field.substr(equals + 1);
-      if (key == "speed") {
+      if (key == "yaw") {
+        yaw_rate = std::stod(value);
+      } else if (key == "speed") {
         speed = std::stod(value);
         continue;
       }
@@ -168,15 +181,26 @@ int main(int argc, char ** argv)
       else if (key == "line2") lanes.white_line2 = lane;
     }
 
+    const auto report = guard.Apply(lanes, speed, yaw_rate, dt, guard_parameters);
     const auto pick = PickLane(lanes, obstacles, planning, &memory, dt, speed);
     if (!pick.valid) {
-      std::cout << frame++ << "\tnone\tnan\t0\t0\tnone\t0\t0\t0\n";
+      std::cout << frame++ << "\tnone\tnan\t0\t0\tnone\t0\t0\t0\t0\t0\t0\n";
       previous_steering = std::nan("");
       continue;
     }
     const PlanningLane & driven = pick.lane;
+    SpeedGovernorInput situation;
+    situation.corridor_curvature = ImpliedCurvature(driven.path);
+    if (!driven.path.empty()) situation.corridor_reach_m = driven.path.back().x;
+    situation.road_half_width_m = RoadHalfWidth(lanes);
+    if (pick.obstacles_on_road > 0U) {
+      double nearest = 1.0e9;
+      for (const auto & o : obstacles) if (o.x > 0.0) nearest = std::min(nearest, o.x);
+      if (nearest < 1.0e8) situation.obstacle_distance_m = nearest;
+    }
     const auto command = AdvancedStanleyControl(
-      driven, speed, previous_speed, previous_steering, dt, control);
+      driven, speed, previous_speed, previous_steering, dt, control,
+      &governor, &situation);
     previous_steering = command.steering_angle_rad;
     previous_speed = command.linear_velocity_mps;
     std::cout << frame++ << '\t' << SourceName(pick.source) << '\t'
@@ -184,7 +208,10 @@ int main(int argc, char ** argv)
               << command.linear_velocity_mps << '\t'
               << pick.obstacles_on_road << '\t'
               << SourceName(pick.desired) << '\t' << pick.corner_deg << '\t'
-              << pick.target_step << '\t' << (pick.holding ? 1 : 0) << '\n';
+              << pick.target_step << '\t' << (pick.holding ? 1 : 0) << '\t'
+              << (report.infeasible ? 1 : 0) << '\t'
+              << (report.filled_from_memory ? 1 : 0) << '\t'
+              << report.curvature << '\n';
   }
   return 0;
 }

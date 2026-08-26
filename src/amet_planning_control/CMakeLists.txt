@@ -18,6 +18,8 @@ add_library(amet_planning_control_core STATIC
   src/CollisionCheck/collision_check.cpp
   src/Planning/planning.cpp
   src/Planning/lane_pick.cpp
+  src/Control/speed_governor.cpp
+  src/Planning/corridor_guard.cpp
   src/Control/control.cpp
 )
 target_compile_features(amet_planning_control_core PUBLIC cxx_std_17)
@@ -63,6 +65,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_planning test/test_planning.cpp)
   target_compile_features(test_planning PUBLIC cxx_std_17)
   target_link_libraries(test_planning amet_planning_control_core)
+
+  ament_add_gtest(test_corridor_guard test/test_corridor_guard.cpp)
+  target_compile_features(test_corridor_guard PUBLIC cxx_std_17)
+  target_link_libraries(test_corridor_guard amet_planning_control_core)
 
   ament_add_gtest(test_lane_pick test/test_lane_pick.cpp)
   target_compile_features(test_lane_pick PUBLIC cxx_std_17)

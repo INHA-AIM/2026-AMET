@@ -50,10 +50,23 @@ def _launch_nodes(context):
         ("corner_inside_deg", float),
         ("lane_hold_scale", float),
         ("avoid_margin_m", float),
+        ("corridor_max_curvature", float),
+        ("corridor_memory_sec", float),
+        ("speed_preview_time_sec", float),
+        ("speed_obstacle_slow_distance_m", float),
+        ("speed_blend_softness_mps", float),
+        ("maximum_acceleration_mps2", float),
+        ("maximum_deceleration_mps2", float),
     ):
         raw = LaunchConfiguration(name).perform(context)
         if raw:
             control_overrides[name] = cast(raw)
+    raw_governor = LaunchConfiguration("enable_speed_governor").perform(context)
+    if raw_governor:
+        if raw_governor not in {"true", "false"}:
+            raise RuntimeError(
+                f"enable_speed_governor must be true/false or empty, got: {raw_governor}")
+        control_overrides["enable_speed_governor"] = raw_governor == "true"
     raw_avoidance = LaunchConfiguration("enable_avoidance").perform(context)
     if raw_avoidance:
         if raw_avoidance not in {"true", "false"}:
@@ -151,7 +164,8 @@ def _launch_nodes(context):
                 executable="traffic_light_roi_node",
                 name="traffic_light_roi",
                 output="screen",
-                parameters=[{"roi_preset": LaunchConfiguration("roi_preset")}],
+                parameters=[{"roi_preset": LaunchConfiguration("roi_preset"),
+                             "hsv_preset": LaunchConfiguration("hsv_preset")}],
                 remappings=[
                     ("/traffic_light/green_flag_roi", "/traffic_light/green_flag"),
                 ],
@@ -265,6 +279,61 @@ def generate_launch_description():
                     "5=5초 안에 초록이 오면 그때, 안 오면 5초 뒤 출발. "
                     "인식이 실패해도 주행 시험이 멈추지 않게 기본을 유한하게 둔다"
                 ),
+            ),
+            DeclareLaunchArgument(
+                "corridor_max_curvature", default_value="",
+                description=(
+                    "코리도가 시사하는 곡률이 이보다 급하면(1/m) 인지 오류로 보고 "
+                    "버린다. 비우면 config 값(2.022 = 차의 최대 곡률). 0 이면 검사를 "
+                    "끈다 — 08-26 bag 에서 이 검사가 걸러내는 프레임이 7.8% 이고, "
+                    "코리도가 직각처럼 꺾여 나오는 프레임의 100% 다"),
+            ),
+            DeclareLaunchArgument(
+                "corridor_memory_sec", default_value="",
+                description=(
+                    "버린 코리도 자리를 직전 것으로 몇 초까지 메울지. 비우면 config "
+                    "값(0.5). 0 이면 한 프레임만 쥔다. 시간 융합은 미리보기를 늘리지 "
+                    "못한다 — 과거 관측점은 자차가 전진한 만큼 가까워진다. 이건 "
+                    "튀는 프레임을 메우는 장치다"),
+            ),
+            DeclareLaunchArgument(
+                "enable_speed_governor", default_value="",
+                choices=["", "true", "false"],
+                description=(
+                    "동적 속도 조절기. 비우면 config 값(true). 곡률·가시거리·도로폭·"
+                    "장애물을 소프트민으로 섞어 쉬운 곳에서는 maximum_speed_mps 까지 "
+                    "올리고 어려운 곳에서 내린다. false 면 예전 규칙(조향 곡률만)"),
+            ),
+            DeclareLaunchArgument(
+                "speed_preview_time_sec", default_value="",
+                description="보이는 거리를 몇 초로 칠지. 비우면 config 값(2.0). 크면 보수적",
+            ),
+            DeclareLaunchArgument(
+                "speed_obstacle_slow_distance_m", default_value="",
+                description="이 거리 안의 콘에만 감속. 비우면 config 값(0.80)",
+            ),
+            DeclareLaunchArgument(
+                "speed_blend_softness_mps", default_value="",
+                description="소프트민의 부드러움. 비우면 config 값(0.10). 크면 뭉근하고 조금 느림",
+            ),
+            DeclareLaunchArgument(
+                "maximum_acceleration_mps2", default_value="",
+                description=(
+                    "비우면 config 값(0.60). 08-26 bag 에서 명령 속도가 예전 한계 "
+                    "0.25 에 27.4% 프레임 붙어 있었다 — 한계가 곧 랩타임이었다. "
+                    "쉬운 구간을 살리려면 이 값이 커야 한다"),
+            ),
+            DeclareLaunchArgument(
+                "maximum_deceleration_mps2", default_value="",
+                description="비우면 config 값(0.90). 가속보다 크게 둔다 — 줄이는 쪽이 안전하다",
+            ),
+            DeclareLaunchArgument(
+                "hsv_preset", default_value="measured",
+                choices=["measured", "wontae"],
+                description=(
+                    "초록불 HSV 구간. measured=08-25 bag 실측(H 26~88 S>=150 V>=185), "
+                    "wontae=원태가 손으로 딴 값(H 20~78 S>=152 V>=205). 둘 다 같은 "
+                    "시각에 latch 하고, wontae 쪽이 조금 더 보수적이다"),
             ),
             DeclareLaunchArgument(
                 "roi_preset", default_value="current",

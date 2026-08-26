@@ -81,6 +81,7 @@ struct SharedDrivingState
   PlanningLane selected_lane;
   std::vector<Obstacle2D> obstacles;
   float64 measured_speed_mps{0.0};
+  float64 measured_yaw_rate_rps{0.0};
 };
 
 // ==================== 플래닝 구조체 ====================

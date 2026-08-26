@@ -47,7 +47,9 @@ void ValidateControlParameters(const ControlParameters & p)
 // 선택된 회피 경로를 리팩터링 전 Advanced Stanley 방식으로 추종해 속도와 조향 명령을 계산한다.
 ControlCommand AdvancedStanleyControl(
   const PlanningLane & lane, float64 actual_speed, float64 previous_speed,
-  float64 previous_steering, float64 dt, const ControlParameters & p)
+  float64 previous_steering, float64 dt, const ControlParameters & p,
+  const SpeedGovernorParameters * governor, const SpeedGovernorInput * situation,
+  SpeedGovernorReport * governor_report)
 {
   if (!lane.valid) return StopCommand(ControlStatus::kInvalidLane);
   if (!IsFinite(lane.confidence) || lane.confidence < p.minimum_confidence) return StopCommand(ControlStatus::kLowConfidence);
@@ -79,11 +81,26 @@ ControlCommand AdvancedStanleyControl(
   command.steering_angle_rad = ClampValue(requested,
     previous_steering - maximum_change, previous_steering + maximum_change);
 
-  float64 desired_speed = min(p.cruise_speed_mps, p.maximum_speed_mps);
-  if (lane.has_corner && lane.distance_to_corner_m <= p.corner_slow_distance_m) desired_speed = min(desired_speed, p.corner_speed_mps);
   const float64 curvature = tan(command.steering_angle_rad) / p.wheelbase_m;
-  if (abs(curvature) > c_MIN_CURVATURE) desired_speed = min(desired_speed,
-    sqrt(p.maximum_lateral_acceleration_mps2 / abs(curvature)));
+  float64 desired_speed = 0.0;
+  if (governor != nullptr && situation != nullptr && governor->enable) {
+    // 조절기가 켜져 있으면 순항이 아니라 **상한까지** 쓸 수 있다. 랩타임은
+    // 어려운 곳이 아니라 쉬운 곳에서 번다.
+    SpeedGovernorInput filled = *situation;
+    filled.steering_curvature = abs(curvature);
+    SpeedGovernorReport report;
+    desired_speed = GovernSpeed(filled, p, *governor, report);
+    if (governor_report != nullptr) *governor_report = report;
+    if (lane.has_corner && lane.distance_to_corner_m <= p.corner_slow_distance_m) {
+      desired_speed = SoftMinimum(desired_speed, p.corner_speed_mps,
+        governor->blend_softness_mps);
+    }
+  } else {
+    desired_speed = min(p.cruise_speed_mps, p.maximum_speed_mps);
+    if (lane.has_corner && lane.distance_to_corner_m <= p.corner_slow_distance_m) desired_speed = min(desired_speed, p.corner_speed_mps);
+    if (abs(curvature) > c_MIN_CURVATURE) desired_speed = min(desired_speed,
+      sqrt(p.maximum_lateral_acceleration_mps2 / abs(curvature)));
+  }
   // 감속의 하한. 순항보다 크게 두면 의미가 없으므로 순항으로 자른다. 부드러움은
   // 아래 가감속 제한이 이미 만든다 — 하한은 "얼마나 느려질 수 있나"만 정한다.
   desired_speed = max(desired_speed, min(p.minimum_speed_mps, p.cruise_speed_mps));

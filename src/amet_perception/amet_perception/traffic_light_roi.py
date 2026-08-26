@@ -74,6 +74,20 @@ RED_RANGES = (
 #: from reading as a green light.
 GREEN_RANGES = (((26, 150, 185), (88, 255, 255)),)
 
+#: 초록 구간을 이름으로 고른다. 둘 다 08-25 신호등 bag 에서 같은 시각(18.1 s)에
+#: latch 했다 — 어느 쪽이든 출발한다. 차이는 얼마나 보수적이냐다:
+#:
+#:   measured  H 26~88 S>=150 V>=185   정검 108 프레임, 오검 19
+#:   wontae    H 20~78 S>=152 V>=205   정검  90 프레임, 오검 13
+#:
+#: wontae 쪽 V 하한 205 는 진짜 램프 픽셀의 8.9% 를 깎는다(내 값은 2.6%). 램프
+#: 가장자리를 더 잘라내므로 검출 수가 줄지만, 그만큼 배경도 덜 집는다. 어느
+#: 쪽도 형광 라바콘 문제는 못 고친다 — 그것은 MAX_AREA_PX 가 막는다.
+GREEN_PRESETS = {
+    "measured": GREEN_RANGES,
+    "wontae": (((20, 152, 205), (78, 255, 255)),),
+}
+
 MIN_AREA_PX = 45
 #: 램프는 작다. 08-25 신호등 bag 의 223 개 검출에서 면적은 97~627 px
 #: (11~29 x 9~28 px)였고, 이 상한은 그 최대에 43% 를 얹은 값이다.
@@ -141,7 +155,7 @@ def _largest_round_blob(mask: np.ndarray):
     return None
 
 
-def detect(frame: np.ndarray, roi=DEFAULT_ROI) -> Lamp | None:
+def detect(frame: np.ndarray, roi=DEFAULT_ROI, green_ranges=None) -> Lamp | None:
     """Find the start-line lamp in one BGR frame.
 
     Red wins a tie: reporting red when both fire delays the start, reporting
@@ -155,7 +169,8 @@ def detect(frame: np.ndarray, roi=DEFAULT_ROI) -> Lamp | None:
     if x1 - x0 < 2 or y1 - y0 < 2:
         return None
     hsv = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
-    for colour, ranges in (("red", RED_RANGES), ("green", GREEN_RANGES)):
+    green = GREEN_RANGES if green_ranges is None else green_ranges
+    for colour, ranges in (("red", RED_RANGES), ("green", green)):
         found = _largest_round_blob(_ranges_mask(hsv, ranges))
         if found is not None:
             area, bx, by, bw, bh = found

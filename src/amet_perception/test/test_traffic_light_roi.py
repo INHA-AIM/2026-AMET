@@ -187,3 +187,19 @@ def test_wider_presets_see_a_lamp_the_narrow_one_misses():
     _disc(frame, x0 - 15, y0 - 12, 9, (60, 220, 60))     # current 바로 바깥
     assert tlr.detect(frame, tlr.ROI_PRESETS["current"]) is None
     assert tlr.detect(frame, tlr.ROI_PRESETS["wide"]) is not None
+
+
+def test_green_presets_both_see_a_lamp():
+    """원태 값과 실측값 둘 다 램프를 본다. 08-25 bag 에서 latch 시각도 같았다."""
+
+    frame = np.zeros((360, 480, 3), np.uint8)
+    x0, y0, x1, y1 = tlr.DEFAULT_ROI
+    # 실측 램프에 가까운 색: H≈45, S≈220, V≈250
+    cv2.circle(frame, ((x0 + x1) // 2, (y0 + y1) // 2), 9, (40, 250, 60), -1)
+    for name, ranges in tlr.GREEN_PRESETS.items():
+        lamp = tlr.detect(frame, tlr.DEFAULT_ROI, ranges)
+        assert lamp is not None and lamp.colour == "green", name
+
+
+def test_measured_preset_is_the_default():
+    assert tlr.GREEN_PRESETS["measured"] == tlr.GREEN_RANGES
