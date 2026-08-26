@@ -108,7 +108,7 @@ amet_planning_control:
 
     # 1단 장기 프리뷰 경로의 전방 장애물이 이 거리 안에 들어오면 회피 전에 감속한다.
     obstacle_slow_distance_m: 1.50
-    obstacle_slow_speed_mps: 0.15
+    obstacle_slow_speed_mps: 0.2
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18
@@ -117,7 +117,7 @@ amet_planning_control:
     lookahead_max_m: 0.40
     lookahead_speed_gain_sec: 1.0
     corner_lookahead_m: 0.06
-    stanley_gain_low_speed: 1.4
+    stanley_gain_low_speed: 21.0
     stanley_gain_high_speed: 0.1
     gain_speed_min_mps: 0.0
     gain_speed_max_mps: 1.0
@@ -125,7 +125,7 @@ amet_planning_control:
 
     # 속도 및 차량 한계
     cruise_speed_mps: 0.5
-    corner_speed_mps: 0.1
+    corner_speed_mps: 0.15
     # 검출된 코너까지의 경로 거리가 이 값 이하면 corner_speed_mps로 선행 감속한다.
     corner_slow_distance_m: 1.00
     minimum_confidence: 0.0
