@@ -1,10 +1,10 @@
 {
-  "data": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/2026-AMET/data/training/road_real_mix_20260825_v1/amet_road_binary_sim2real.yaml",
-  "source_model": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/runs/semantic/road_sim2real_v1/weights/last.pt",
-  "best_pt": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/runs/semantic/road_real_mix_20260825_v1/weights/best.pt",
-  "last_pt": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/runs/semantic/road_real_mix_20260825_v1/weights/last.pt",
+  "data": "data/training/road_real_mix_20260825_v1/amet_road_binary_sim2real.yaml",
+  "source_model": "runs/semantic/road_sim2real_v1/weights/last.pt",
+  "best_pt": "models/road_segmentation/real_mix_v1/weights/best.pt",
+  "last_pt": "runs/semantic/road_real_mix_20260825_v1/weights/last.pt",
   "train_args": {
-    "data": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/2026-AMET/data/training/road_real_mix_20260825_v1/amet_road_binary_sim2real.yaml",
+    "data": "data/training/road_real_mix_20260825_v1/amet_road_binary_sim2real.yaml",
     "epochs": 40,
     "imgsz": 320,
     "rect": true,
@@ -26,7 +26,7 @@
     "scale": 0.2,
     "fliplr": 0.5,
     "degrees": 0.0,
-    "project": "/home/aim06/projects/2026-Autonomous driving Mobility Expo hackaThon/runs/semantic",
+    "project": "runs/semantic",
     "name": "road_real_mix_20260825_v1",
     "exist_ok": false
   }
