@@ -14,13 +14,15 @@ namespace
 // 반 차로만큼 벗어나 있다. 차축 기준으로 고르면 장애물이 없는데도 평시 주행이
 // 차로 중심으로 밀려난다 — 실제로 그렇게 만들었더니 빈 도로에서 yellow 선택이
 // 38.9% 로 떨어졌다.
-float64 DeviationFromCentre(
+float64 MeanOffsetFromCentre(
   const std::vector<Point2D> & path, const std::vector<Point2D> & centre)
 {
-  if (path.empty()) return std::numeric_limits<float64>::infinity();
+  if (path.empty()) {return std::numeric_limits<float64>::infinity();}
   if (centre.empty()) {
     float64 total = 0.0;
-    for (const auto & point : path) total += std::abs(point.y);
+    for (const auto & point : path) {
+      total += point.y;
+    }
     return total / static_cast<float64>(path.size());
   }
   float64 total = 0.0;
@@ -33,13 +35,13 @@ float64 DeviationFromCentre(
       const float64 d = std::abs(c.x - point.x);
       if (d < best) {best = d; nearest = c.y;}
     }
-    total += std::abs(point.y - nearest);
+    total += point.y - nearest;
   }
   return total / static_cast<float64>(path.size());
 }
 
 // Distance from a point to a segment, so a cone between two path samples is not
-// missed.  Sampling only the vertices would let a 0.13 m cone slip through a
+// missed.  Sampling only the vertices would let a 0.14 m cone slip through a
 // 0.20 m gap, which is exactly the spacing the corridor publishes.
 float64 PointSegmentDistance(
   const Point2D & point, const Point2D & from, const Point2D & to)
@@ -57,16 +59,21 @@ float64 PointSegmentDistance(
 
 }  // namespace
 
+float64 RequiredPathClearance(const PlanningParameters & parameters)
+{
+  return parameters.vehicle_half_width_m + parameters.clearance_margin_m;
+}
+
 std::vector<Obstacle2D> KeepObstaclesOnRoad(
   const std::vector<Obstacle2D> & obstacles, const DrivableGrid & grid)
 {
-  if (!IsDrivableGridValid(grid)) return obstacles;
+  if (!IsDrivableGridValid(grid)) {return obstacles;}
   std::vector<Obstacle2D> kept;
   kept.reserve(obstacles.size());
   for (const auto & obstacle : obstacles) {
-    if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y)) continue;
+    if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y)) {continue;}
     if (obstacle.x < c_LANE_PICK_REAR_HORIZON_M ||
-      obstacle.x > c_LANE_PICK_HORIZON_M) continue;
+      obstacle.x > c_LANE_PICK_HORIZON_M) {continue;}
     std::size_t x_index = 0U;
     std::size_t y_index = 0U;
     if (!WorldToDrivableGrid(Point2D{obstacle.x, obstacle.y}, grid, x_index, y_index)) {
@@ -79,7 +86,7 @@ std::vector<Obstacle2D> KeepObstaclesOnRoad(
     }
     // -1 is outside the camera footprint, not confirmed off-road. Keep it so
     // widening the BEV cannot silently disable LiDAR beside the vehicle.
-    if (grid.data[y_index * grid.width + x_index] > 0) continue;
+    if (grid.data[y_index * grid.width + x_index] > 0) {continue;}
     kept.push_back(obstacle);
   }
   return kept;
@@ -88,7 +95,7 @@ std::vector<Obstacle2D> KeepObstaclesOnRoad(
 float64 PathObstacleClearance(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles)
 {
-  if (path.size() < 2U) return 0.0;
+  if (path.size() < 2U) {return 0.0;}
   float64 worst = std::numeric_limits<float64>::infinity();
   for (const auto & obstacle : obstacles) {
     float64 nearest = std::numeric_limits<float64>::infinity();
@@ -105,7 +112,6 @@ LanePickResult PickLane(
   const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
-  (void)parameters;
   LanePickResult result;
   result.obstacles_seen = obstacles.size();
   const auto on_road = KeepObstaclesOnRoad(obstacles, lanes.drivable_grid);
@@ -113,9 +119,9 @@ LanePickResult PickLane(
 
   // 도로 중앙은 yellow 다. 없으면 white_center, 그것도 없으면 기준이 없다.
   const std::vector<Point2D> & centre_path =
-    IsUsableReferenceLane(lanes.yellow) ? lanes.yellow.path
-    : (IsUsableReferenceLane(lanes.white_center) ? lanes.white_center.path
-                                                 : std::vector<Point2D>{});
+    IsUsableReferenceLane(lanes.yellow) ? lanes.yellow.path :
+    (IsUsableReferenceLane(lanes.white_center) ? lanes.white_center.path :
+    std::vector<Point2D>{});
 
   const std::pair<LaneSource, const PlanningLane *> order[] = {
     {LaneSource::kYellow, &lanes.yellow},
@@ -127,16 +133,17 @@ LanePickResult PickLane(
   };
 
   for (const auto & [source, lane] : order) {
-    if (!IsUsableReferenceLane(*lane)) continue;
+    if (!IsUsableReferenceLane(*lane)) {continue;}
     LanePickCandidate candidate;
     candidate.source = source;
     candidate.lane = lane;
-    candidate.mean_abs_offset_m = DeviationFromCentre(lane->path, centre_path);
+    candidate.mean_offset_m = MeanOffsetFromCentre(lane->path, centre_path);
+    candidate.mean_abs_offset_m = std::abs(candidate.mean_offset_m);
     candidate.obstacle_clearance_m = PathObstacleClearance(lane->path, on_road);
-    candidate.clear = candidate.obstacle_clearance_m >= c_LANE_PICK_CLEARANCE_M;
+    candidate.clear = candidate.obstacle_clearance_m >= RequiredPathClearance(parameters);
     result.candidates.push_back(candidate);
   }
-  if (result.candidates.empty()) return result;
+  if (result.candidates.empty()) {return result;}
 
   // Prefer a lane that clears every obstacle; among those, the one that keeps
   // the car nearest the middle of the road.  Falling back to "least bad" rather
@@ -144,7 +151,7 @@ LanePickResult PickLane(
   // than brushing past, and the controller still has its own limits.
   const LanePickCandidate * best = nullptr;
   for (const auto & candidate : result.candidates) {
-    if (!candidate.clear) continue;
+    if (!candidate.clear) {continue;}
     if (best == nullptr || candidate.mean_abs_offset_m < best->mean_abs_offset_m) {
       best = &candidate;
     }

@@ -88,7 +88,13 @@ amet_planning_control:
     long_preview_horizon_m: 1.80
     preview_cost_spread_candidates: 2
     preview_cost_spread_decay: 0.65
-    avoidance_direction_hold_sec: 0.80
+    vehicle_half_length_m: 0.135
+    vehicle_half_width_m: 0.0975
+    clearance_margin_m: 0.05
+    avoidance_activation_x_m: 1.40
+    avoidance_confirm_frames: 2
+    pass_confirm_frames: 2
+    obstacle_match_distance_m: 0.30
 
     # Vehicle geometry
     wheelbase_m: 0.18

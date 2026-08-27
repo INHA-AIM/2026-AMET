@@ -80,7 +80,10 @@ struct SharedDrivingState
   PlanningLane reference_lane;
   PlanningLane selected_lane;
   std::vector<Obstacle2D> obstacles;
+  uint64 obstacle_sequence{0};
+  float64 obstacle_observation_time_sec{0.0};
   float64 measured_speed_mps{0.0};
+  float64 measured_yaw_rate_rps{0.0};
 };
 
 // ==================== 플래닝 구조체 ====================
@@ -111,6 +114,15 @@ struct PlanningParameters
   float64 long_preview_horizon_m{1.80};
   std::size_t preview_cost_spread_candidates{2U};
   float64 preview_cost_spread_decay{0.65};
+  // 실차 footprint와 장애물 회피 상태기계. obstacle.radius는 이미 콘의
+  // 안전 외곽을 나타내므로 경로 판정에는 차 반폭과 별도 여유만 더한다.
+  float64 vehicle_half_length_m{0.135};
+  float64 vehicle_half_width_m{0.0975};
+  float64 clearance_margin_m{0.05};
+  float64 avoidance_activation_x_m{1.40};
+  std::size_t avoidance_confirm_frames{2U};
+  std::size_t pass_confirm_frames{2U};
+  float64 obstacle_match_distance_m{0.30};
 };
 
 // ==================== 출발 신호 게이트 ====================
@@ -135,7 +147,7 @@ public:
   // 초록을 못 본 채 흐른 시간. 음수 timeout 은 시간으로 열리지 않는다.
   void Tick(float64 dt_sec) noexcept
   {
-    if (released_ || timeout_sec_ < 0.0) return;
+    if (released_ || timeout_sec_ < 0.0) {return;}
     waited_sec_ += dt_sec;
     if (waited_sec_ >= timeout_sec_) {
       released_ = true;

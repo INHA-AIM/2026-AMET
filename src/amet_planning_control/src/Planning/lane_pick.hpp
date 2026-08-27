@@ -24,7 +24,7 @@
 //     0.18   line2, right                line2
 //     0.24   centre, line2, right        centre
 //
-// 콘 안전반경 0.13 m 에 차 반폭 0.0975 m 를 더한 0.2275 m 가 필요 횡거리이고,
+// 콘 안전반경 0.14 m 에 차 반폭 0.0975 m 를 더한 0.2375 m 가 기본 횡거리이고,
 // 이탈 판정은 중심선 기준 |lateral| > 0.4125 m 이므로 다섯 경로(최대 |0.36|)는
 // 모두 합법이다. 바퀴 하나가 경계선을 밟는 것은 이탈이 아니다.
 //
@@ -37,11 +37,9 @@
 
 //: 필요한 여유. **차 반폭 + 여유 마진**이지 콘 반경을 포함하지 않는다 —
 //: PathObstacleClearance 가 이미 장애물 반경을 빼고 돌려주기 때문이다. 처음에
-//: 0.2275(=콘 안전반경 0.13 + 차 반폭 0.0975)를 넣었는데, 그러면 반경을 두 번
-//: 세어 콘 중심에서 0.3575 m 를 요구하게 된다. 도로 반폭이 0.36 m 이므로 그
-//: 조건은 사실상 아무 선도 만족하지 못하고, 회피가 늘 바깥 경계로 튄다.
-constexpr float64 c_LANE_PICK_CLEARANCE_M = 0.1275;   // 0.0975 + 3 cm
-
+//: 0.2375(=콘 안전반경 0.14 + 차 반폭 0.0975)를 넣으면 반경을 두 번
+//: 세게 된다. 실제 문턱은 YAML의 vehicle_half_width + clearance_margin이고
+//: obstacle.radius는 PathObstacleClearance가 한 번만 뺀다.
 //: 이 거리 안의 장애물만 본다. 계획지평이 1.20 m 이고 그 밖의 콘은 다음
 //: 프레임에 다시 보인다.
 constexpr float64 c_LANE_PICK_HORIZON_M = 1.40;
@@ -54,6 +52,7 @@ struct LanePickCandidate
   LaneSource source{LaneSource::kNone};
   const PlanningLane * lane{nullptr};
   float64 mean_abs_offset_m{0.0};
+  float64 mean_offset_m{0.0};
   float64 obstacle_clearance_m{0.0};
   bool clear{false};
 };
@@ -67,6 +66,10 @@ struct LanePickResult
   std::size_t obstacles_seen{0};
   std::vector<LanePickCandidate> candidates;
 };
+
+// 후보가 안전하다고 인정되는 obstacle 원 외곽부터 차량 중심경로까지의 거리.
+// obstacle.radius는 PathObstacleClearance에서 이미 빠진다.
+[[nodiscard]] float64 RequiredPathClearance(const PlanningParameters & parameters);
 
 // road 격자 안에 중심이 있는 장애물만 남긴다. 격자가 무효면 전부 남긴다 —
 // 인지가 죽었을 때 회피를 조용히 끄는 것보다 과하게 피하는 편이 낫다.

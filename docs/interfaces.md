@@ -24,11 +24,16 @@ scans (default 3), at which point it is dropped. The source scan uses sensor-dat
 
 - `header.stamp` is copied from the source scan and `header.frame_id` is `base_link`.
 - Coordinates are metres in the vehicle base frame: +x forward and +y left.
-- `radius` includes the physical cone radius and the planning safety margin.
+- `radius=0.14 m` is the collision envelope around the cone centre (the circumscribed
+  circle of the 20 cm square base). It does **not** include vehicle size or planning
+  margin. Planning separately adds the official vehicle half-width `0.0975 m` and
+  `clearance_margin_m=0.05 m`, so each quantity is counted exactly once.
+- `physical_cone_radius=0.06 m` is used only to recover the centre from the LiDAR
+  surface return. It is not added again during collision checking.
 - `max_obstacle_center_range` limits the final estimated centre distance independently of the
   raw surface-point limit `max_valid_range`.
 - `hold_match_distance` (default 0.30 m) is how close a new detection must be to a held obstacle's
-  last position to refresh it instead of miss-counting it; `hold_frames` (default 3) is how many
+  last position to refresh it instead of miss-counting it; `hold_frames` (vehicle default 1) is how many
   consecutive scans a held obstacle may go undetected before it is dropped.
 
 When `publish_debug_markers` is true, `/lidar/debug_markers` publishes

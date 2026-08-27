@@ -7,6 +7,7 @@
 #include <string>
 
 #include "Control/control.hpp"
+#include "Planning/avoidance_latch.hpp"
 #include "Planning/lane_pick.hpp"
 #include "Planning/planning.hpp"
 #include "amet_msgs/msg/obstacle_array.hpp"
@@ -24,9 +25,11 @@ using namespace std;
 class ControlNode final : public rclcpp::Node
 {
 public:
-  ControlNode() : Node("amet_planning_control"), steady_clock_(RCL_STEADY_TIME)
+  ControlNode()
+  : Node("amet_planning_control"), steady_clock_(RCL_STEADY_TIME)
   {
-    const auto lane_topic = declare_parameter<std::string>("input_topic", "/amet/perception/planning_lane");
+    const auto lane_topic = declare_parameter<std::string>("input_topic",
+      "/amet/perception/planning_lane");
     const auto obstacle_topic = declare_parameter<std::string>("obstacle_topic", "/obstacles");
     const auto odom_topic = declare_parameter<std::string>("odom_topic", "/odom");
     const auto output_topic = declare_parameter<std::string>("output_topic", "/cmd_vel");
@@ -69,72 +72,127 @@ public:
     enable_avoidance_ = declare_parameter<bool>("enable_avoidance", true);
 
     const int candidate_count = declare_parameter<int>("candidate_path_count", 11);
-    if (candidate_count < 1) throw std::invalid_argument("candidate_path_count must be positive");
+    if (candidate_count < 1) {throw std::invalid_argument("candidate_path_count must be positive");}
     planning_parameters_.candidate_path_count = static_cast<std::size_t>(candidate_count);
-    planning_parameters_.lateral_sample_spacing_m = declare_parameter<float64>("lateral_sample_spacing_m", 0.06);
-    planning_parameters_.planning_horizon_m = declare_parameter<float64>("planning_horizon_m", 1.20);
-    planning_parameters_.path_sample_spacing_m = declare_parameter<float64>("path_sample_spacing_m", 0.04);
-    planning_parameters_.center_offset_weight = declare_parameter<float64>("center_offset_weight", 1.0);
+    planning_parameters_.lateral_sample_spacing_m =
+      declare_parameter<float64>("lateral_sample_spacing_m", 0.06);
+    planning_parameters_.planning_horizon_m = declare_parameter<float64>("planning_horizon_m",
+      1.20);
+    planning_parameters_.path_sample_spacing_m = declare_parameter<float64>("path_sample_spacing_m",
+      0.04);
+    planning_parameters_.center_offset_weight = declare_parameter<float64>("center_offset_weight",
+      1.0);
     planning_parameters_.smoothness_weight = declare_parameter<float64>("smoothness_weight", 0.15);
-    planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight", 5.0);
-    planning_parameters_.obstacle_collision_weight = declare_parameter<float64>("obstacle_collision_weight", 100.0);
-    planning_parameters_.boundary_overrun_m = declare_parameter<float64>("boundary_overrun_m", 0.04);
-    planning_parameters_.avoidance_direction_weight = declare_parameter<float64>("avoidance_direction_weight", 2.0);
-    planning_parameters_.obstacle_path_influence_m = declare_parameter<float64>("obstacle_path_influence_m", 0.25);
-    planning_parameters_.obstacle_preparation_distance_m = declare_parameter<float64>("obstacle_preparation_distance_m", 0.15);
-    planning_parameters_.minimum_lateral_shift_length_m = declare_parameter<float64>("minimum_lateral_shift_length_m", 0.40);
-    planning_parameters_.long_preview_horizon_m = declare_parameter<float64>("long_preview_horizon_m", 1.80);
-    const int preview_cost_spread_candidates = declare_parameter<int>("preview_cost_spread_candidates", 2);
-    if (preview_cost_spread_candidates < 0) throw std::invalid_argument("preview_cost_spread_candidates must be non-negative");
-    planning_parameters_.preview_cost_spread_candidates = static_cast<std::size_t>(preview_cost_spread_candidates);
-    planning_parameters_.preview_cost_spread_decay = declare_parameter<float64>("preview_cost_spread_decay", 0.65);
-    avoidance_direction_hold_sec_ = declare_parameter<float64>("avoidance_direction_hold_sec", 0.80);
+    planning_parameters_.drivable_area_weight = declare_parameter<float64>("drivable_area_weight",
+      5.0);
+    planning_parameters_.obstacle_collision_weight =
+      declare_parameter<float64>("obstacle_collision_weight", 100.0);
+    planning_parameters_.boundary_overrun_m = declare_parameter<float64>("boundary_overrun_m",
+      0.04);
+    planning_parameters_.avoidance_direction_weight =
+      declare_parameter<float64>("avoidance_direction_weight", 2.0);
+    planning_parameters_.obstacle_path_influence_m =
+      declare_parameter<float64>("obstacle_path_influence_m", 0.25);
+    planning_parameters_.obstacle_preparation_distance_m =
+      declare_parameter<float64>("obstacle_preparation_distance_m", 0.15);
+    planning_parameters_.minimum_lateral_shift_length_m =
+      declare_parameter<float64>("minimum_lateral_shift_length_m", 0.40);
+    planning_parameters_.long_preview_horizon_m =
+      declare_parameter<float64>("long_preview_horizon_m", 1.80);
+    const int preview_cost_spread_candidates =
+      declare_parameter<int>("preview_cost_spread_candidates", 2);
+    if (preview_cost_spread_candidates < 0) {
+      throw std::invalid_argument("preview_cost_spread_candidates must be non-negative");
+    }
+    planning_parameters_.preview_cost_spread_candidates =
+      static_cast<std::size_t>(preview_cost_spread_candidates);
+    planning_parameters_.preview_cost_spread_decay =
+      declare_parameter<float64>("preview_cost_spread_decay", 0.65);
+    planning_parameters_.vehicle_half_length_m = declare_parameter<float64>(
+      "vehicle_half_length_m", 0.135);
+    planning_parameters_.vehicle_half_width_m = declare_parameter<float64>(
+      "vehicle_half_width_m", 0.0975);
+    planning_parameters_.clearance_margin_m = declare_parameter<float64>(
+      "clearance_margin_m", 0.05);
+    planning_parameters_.avoidance_activation_x_m = declare_parameter<float64>(
+      "avoidance_activation_x_m", 1.40);
+    const int avoidance_confirm_frames = declare_parameter<int>(
+      "avoidance_confirm_frames", 2);
+    const int pass_confirm_frames = declare_parameter<int>("pass_confirm_frames", 2);
+    if (avoidance_confirm_frames < 1 || pass_confirm_frames < 1) {
+      throw std::invalid_argument("avoidance confirmation counts must be positive");
+    }
+    planning_parameters_.avoidance_confirm_frames =
+      static_cast<std::size_t>(avoidance_confirm_frames);
+    planning_parameters_.pass_confirm_frames = static_cast<std::size_t>(pass_confirm_frames);
+    planning_parameters_.obstacle_match_distance_m = declare_parameter<float64>(
+      "obstacle_match_distance_m", 0.30);
 
     control_parameters_.wheelbase_m = declare_parameter<float64>("wheelbase_m", 0.18);
-    control_parameters_.control_point_offset_m = declare_parameter<float64>("control_point_offset_m", 0.0);
+    control_parameters_.control_point_offset_m =
+      declare_parameter<float64>("control_point_offset_m", 0.0);
     control_parameters_.cruise_speed_mps = declare_parameter<float64>("cruise_speed_mps", 0.10);
     control_parameters_.corner_speed_mps = declare_parameter<float64>("corner_speed_mps", 0.06);
     control_parameters_.minimum_speed_mps = declare_parameter<float64>("minimum_speed_mps", 0.0);
-    control_parameters_.corner_slow_distance_m = declare_parameter<float64>("corner_slow_distance_m", 0.65);
+    control_parameters_.corner_slow_distance_m =
+      declare_parameter<float64>("corner_slow_distance_m", 0.65);
     control_parameters_.lookahead_min_m = declare_parameter<float64>("lookahead_min_m", 0.12);
     control_parameters_.lookahead_max_m = declare_parameter<float64>("lookahead_max_m", 0.40);
-    control_parameters_.lookahead_speed_gain_sec = declare_parameter<float64>("lookahead_speed_gain_sec", 1.0);
+    control_parameters_.lookahead_speed_gain_sec =
+      declare_parameter<float64>("lookahead_speed_gain_sec", 1.0);
     control_parameters_.corner_lookahead_m = declare_parameter<float64>("corner_lookahead_m", 0.06);
     control_parameters_.minimum_confidence = declare_parameter<float64>("minimum_confidence", 0.50);
-    control_parameters_.stanley_gain_low_speed = declare_parameter<float64>("stanley_gain_low_speed", 1.4);
-    control_parameters_.stanley_gain_high_speed = declare_parameter<float64>("stanley_gain_high_speed", 0.1);
+    control_parameters_.stanley_gain_low_speed =
+      declare_parameter<float64>("stanley_gain_low_speed", 1.4);
+    control_parameters_.stanley_gain_high_speed =
+      declare_parameter<float64>("stanley_gain_high_speed", 0.1);
     control_parameters_.gain_speed_min_mps = declare_parameter<float64>("gain_speed_min_mps", 0.0);
     control_parameters_.gain_speed_max_mps = declare_parameter<float64>("gain_speed_max_mps", 1.0);
-    control_parameters_.stanley_softening_mps = declare_parameter<float64>("stanley_softening_mps", 0.3);
+    control_parameters_.stanley_softening_mps = declare_parameter<float64>("stanley_softening_mps",
+      0.3);
     control_parameters_.maximum_speed_mps = declare_parameter<float64>("maximum_speed_mps", 0.30);
-    control_parameters_.maximum_steering_angle_rad = declare_parameter<float64>("maximum_steering_angle_rad", 0.3490658504);
-    control_parameters_.maximum_steering_rate_rps = declare_parameter<float64>("maximum_steering_rate_rps", 10.471975512);
-    control_parameters_.maximum_yaw_rate_rps = declare_parameter<float64>("maximum_yaw_rate_rps", 0.80);
-    control_parameters_.maximum_lateral_acceleration_mps2 = declare_parameter<float64>("maximum_lateral_acceleration_mps2", 0.40);
-    control_parameters_.maximum_acceleration_mps2 = declare_parameter<float64>("maximum_acceleration_mps2", 0.25);
-    control_parameters_.maximum_deceleration_mps2 = declare_parameter<float64>("maximum_deceleration_mps2", 0.50);
+    control_parameters_.maximum_steering_angle_rad =
+      declare_parameter<float64>("maximum_steering_angle_rad", 0.3490658504);
+    control_parameters_.maximum_steering_rate_rps =
+      declare_parameter<float64>("maximum_steering_rate_rps", 10.471975512);
+    control_parameters_.maximum_yaw_rate_rps = declare_parameter<float64>("maximum_yaw_rate_rps",
+      0.80);
+    control_parameters_.maximum_lateral_acceleration_mps2 =
+      declare_parameter<float64>("maximum_lateral_acceleration_mps2", 0.40);
+    control_parameters_.maximum_acceleration_mps2 =
+      declare_parameter<float64>("maximum_acceleration_mps2", 0.25);
+    control_parameters_.maximum_deceleration_mps2 =
+      declare_parameter<float64>("maximum_deceleration_mps2", 0.50);
 
     if (!IsFinite(rate) || rate <= 0.0 || input_timeout_sec_ <= 0.0 ||
-      obstacle_timeout_sec_ <= 0.0 || odom_timeout_sec_ <= 0.0 || !IsFinite(avoidance_direction_hold_sec_) || avoidance_direction_hold_sec_ < 0.0) throw std::invalid_argument("invalid rate, timeout, or avoidance direction hold");
+      obstacle_timeout_sec_ <= 0.0 || odom_timeout_sec_ <= 0.0)
+    {
+      throw std::invalid_argument("invalid rate or timeout");
+    }
     ValidatePlanningParameters(planning_parameters_);
     ValidateControlParameters(control_parameters_);
 
-    publisher_ = create_publisher<geometry_msgs::msg::Twist>(output_topic, rclcpp::QoS(10).reliable());
+    publisher_ = create_publisher<geometry_msgs::msg::Twist>(output_topic,
+      rclcpp::QoS(10).reliable());
     if (publish_planning_debug_) {
       planning_debug_publisher_ = create_publisher<visualization_msgs::msg::MarkerArray>(
         planning_debug_topic, 10);
     }
     lane_subscription_ = create_subscription<amet_msgs::msg::PlanningLaneResult>(
-      lane_topic, rclcpp::QoS(1).reliable(), std::bind(&ControlNode::OnLane, this, std::placeholders::_1));
+      lane_topic, rclcpp::QoS(1).reliable(),
+      std::bind(&ControlNode::OnLane, this, std::placeholders::_1));
     obstacle_subscription_ = create_subscription<amet_msgs::msg::ObstacleArray>(
-      obstacle_topic, rclcpp::QoS(10).reliable(), std::bind(&ControlNode::OnObstacles, this, std::placeholders::_1));
+      obstacle_topic, rclcpp::QoS(10).reliable(),
+      std::bind(&ControlNode::OnObstacles, this, std::placeholders::_1));
     odom_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
-      odom_topic, rclcpp::SensorDataQoS(), std::bind(&ControlNode::OnOdometry, this, std::placeholders::_1));
+      odom_topic, rclcpp::SensorDataQoS(),
+      std::bind(&ControlNode::OnOdometry, this, std::placeholders::_1));
     start_signal_subscription_ = create_subscription<std_msgs::msg::Bool>(
       start_signal_topic, rclcpp::QoS(1).reliable().transient_local(),
       std::bind(&ControlNode::OnStartSignal, this, std::placeholders::_1));
     timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::duration<float64>(1.0 / rate)), std::bind(&ControlNode::RunPlanningAndControl, this));
+      std::chrono::duration<float64>(1.0 / rate)),
+      std::bind(&ControlNode::RunPlanningAndControl, this));
     last_control_time_ = steady_clock_.now();
     RCLCPP_WARN(get_logger(),
       "Integrated planning+Advanced Stanley %s; lane=%s obstacles=%s output=%s start_gate=%s topic=%s",
@@ -165,7 +223,7 @@ private:
         target.frame_sequence = message->frame_sequence;
         target.heading_rad = heading;
         target.path.reserve(path.size());
-        for (const auto & point : path) target.path.push_back({point.x, point.y});
+        for (const auto & point : path) {target.path.push_back({point.x, point.y});}
       };
 
     copy_path(perceived.yellow, message->valid, message->heading_rad, message->path);
@@ -188,12 +246,19 @@ private:
   // base_link 장애물 원 목록을 공용 주행 상태 구조체에 저장한다.
   void OnObstacles(const amet_msgs::msg::ObstacleArray::SharedPtr message)
   {
-    if (!message->header.frame_id.empty() && message->header.frame_id != "base_link") return;
+    if (!message->header.frame_id.empty() && message->header.frame_id != "base_link") {return;}
     std::lock_guard<std::mutex> lock(state_mutex_);
     state_.obstacles.clear();
     for (std::size_t i = 0; i < message->obstacles.size(); ++i) {
       const auto & o = message->obstacles[i];
       state_.obstacles.push_back({i, o.x, o.y, o.radius});
+    }
+    ++state_.obstacle_sequence;
+    state_.obstacle_observation_time_sec =
+      static_cast<float64>(message->header.stamp.sec) +
+      1.0e-9 * static_cast<float64>(message->header.stamp.nanosec);
+    if (state_.obstacle_observation_time_sec <= 0.0) {
+      state_.obstacle_observation_time_sec = steady_clock_.now().seconds();
     }
     last_obstacle_time_ = steady_clock_.now(); has_obstacles_ = true;
   }
@@ -214,6 +279,7 @@ private:
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     state_.measured_speed_mps = message->twist.twist.linear.x;
+    state_.measured_yaw_rate_rps = message->twist.twist.angular.z;
     last_odom_time_ = steady_clock_.now(); has_odometry_ = true;
   }
 
@@ -223,7 +289,10 @@ private:
     publisher_->publish(geometry_msgs::msg::Twist{});
     previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0;
     has_tracking_command_ = false;
-    if (reason != last_reported_state_) {RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str()); last_reported_state_ = reason;}
+    if (reason != last_reported_state_) {
+      RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str());
+      last_reported_state_ = reason;
+    }
   }
 
   // 정상 주행 이력이 있고 출발·센서 안전 게이트가 열린 상태에서 차로만 잃었을 때
@@ -280,7 +349,7 @@ private:
   // 기준·후보·폐기·선택 경로를 base_link 버드아이뷰용 RViz 마커로 발행한다.
   void PublishPlanningDebug(const PlanningLane & reference, const PlanningResult & plan)
   {
-    if (!planning_debug_publisher_) return;
+    if (!planning_debug_publisher_) {return;}
     visualization_msgs::msg::MarkerArray message;
     visualization_msgs::msg::Marker clear;
     clear.header.frame_id = "base_link"; clear.header.stamp = get_clock()->now();
@@ -330,7 +399,8 @@ private:
     const float64 dt = ClampValue((now - last_control_time_).seconds(), 0.001, 0.10);
     last_control_time_ = now;
     SharedDrivingState snapshot;
-    rclcpp::Time lane_time(0, 0, RCL_STEADY_TIME), obstacle_time(0, 0, RCL_STEADY_TIME), odom_time(0, 0, RCL_STEADY_TIME);
+    rclcpp::Time lane_time(0, 0, RCL_STEADY_TIME), obstacle_time(0, 0, RCL_STEADY_TIME),
+    odom_time(0, 0, RCL_STEADY_TIME);
     bool lane_ready, obstacles_ready, odom_ready, start_released, start_timed_out;
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
@@ -359,6 +429,7 @@ private:
       return;
     }
     if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) {
+      avoidance_latch_.Reset();
       return PublishLaneLossCreep(
         "lane topic missing or stale", start_released,
         obstacles_ready, (now - obstacle_time).seconds(),
@@ -378,19 +449,37 @@ private:
     if (enable_avoidance_ &&
       (!obstacles_ready || (now - obstacle_time).seconds() > obstacle_timeout_sec_))
     {
+      avoidance_latch_.Reset();
       return PublishStop("obstacles missing or stale");
     }
-    if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
+    if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) {
+      avoidance_latch_.Reset();
+      return PublishStop("odometry missing or stale");
+    }
     // 다섯 경로 중 장애물을 비켜가면서 중앙에서 가장 가까운 것을 고른다.
     // 후보 격자를 다시 만들지 않는다 — 인지가 이미 한 곡선에서 다섯을 평행
     // 이동으로 내주므로, 그 위에 11 개 후보를 얹는 것은 같은 일을 두 번 하는
     // 것이다. 게다가 그 후보 격자는 실차에서 한 번도 회피한 적이 없다:
     // require_camera_confirmation 이 켜져 있어 /obstacles 가 전부 빈 배열이었다.
-    const LanePickResult pick = PickLane(
-      snapshot.perceived_lanes,
-      enable_avoidance_ ? snapshot.obstacles : std::vector<Obstacle2D>{},
-      planning_parameters_);
+    LanePickResult pick;
+    AvoidancePhase avoidance_phase = AvoidancePhase::kIdle;
+    if (enable_avoidance_) {
+      const AvoidanceDecision avoidance = avoidance_latch_.Update(
+        snapshot.perceived_lanes, snapshot.obstacles, planning_parameters_,
+        snapshot.obstacle_sequence, snapshot.obstacle_observation_time_sec,
+        snapshot.measured_speed_mps,
+        snapshot.measured_yaw_rate_rps, control_parameters_.wheelbase_m);
+      pick = avoidance.pick;
+      avoidance_phase = avoidance.phase;
+      if (!avoidance.safe_to_drive) {
+        return PublishStop("no swept-clear path on latched avoidance side");
+      }
+    } else {
+      avoidance_latch_.Reset();
+      pick = PickLane(snapshot.perceived_lanes, {}, planning_parameters_);
+    }
     if (!pick.valid) {
+      avoidance_latch_.Reset();
       return PublishLaneLossCreep(
         "no usable perceived lane", start_released,
         obstacles_ready, (now - obstacle_time).seconds(),
@@ -409,35 +498,38 @@ private:
         "started on the %.1fs timeout without a GREEN latch", start_timeout_sec_);
     }
     // 안전 모드에서도 경로 생성·충돌검사·RViz 시각화까지 수행하고 실제 구동 명령만 차단한다.
-    if (!enable_motion_) return PublishStop("motion disabled (planning visualization active)");
-    const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane, snapshot.measured_speed_mps,
+    if (!enable_motion_) {return PublishStop("motion disabled (planning visualization active)");}
+    const ControlCommand command = AdvancedStanleyControl(snapshot.selected_lane,
+      snapshot.measured_speed_mps,
       previous_speed_command_mps_, previous_steering_angle_rad_, dt, control_parameters_);
-    if (!command.valid()) return PublishStop(std::string(ControlStatusMessage(command.status)));
+    if (!command.valid()) {return PublishStop(std::string(ControlStatusMessage(command.status)));}
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
     has_tracking_command_ = true;
-    const std::string tracking_state = "tracking:" + std::string(LaneSourceName(pick.source));
+    const std::string tracking_state = "tracking:" + std::string(LaneSourceName(pick.source)) +
+      ":avoidance-" + AvoidancePhaseName(avoidance_phase);
     if (last_reported_state_ != tracking_state) {
       RCLCPP_INFO(get_logger(),
-        "Tracking %s: clearance=%.3fm obstacles on road %zu/%zu",
+        "Tracking %s: clearance=%.3fm obstacles on road %zu/%zu avoidance=%s",
         std::string(LaneSourceName(pick.source)).c_str(),
         pick.candidates.empty() ? 0.0 : pick.candidates.front().obstacle_clearance_m,
-        pick.obstacles_on_road, pick.obstacles_seen);
+        pick.obstacles_on_road, pick.obstacles_seen, AvoidancePhaseName(avoidance_phase));
       last_reported_state_ = tracking_state;
     }
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{true}; bool start_reported_{false}; float64 start_timeout_sec_{40.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{true}; bool start_reported_{false}; float64 start_timeout_sec_{40.0};
+  bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5};
+  float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 test_creep_speed_mps_{0.0}; bool test_creep_reported_{false};
   float64 lane_loss_creep_speed_mps_{0.10}; bool has_tracking_command_{false};
-  float64 avoidance_direction_hold_sec_{0.80};
+  ObstacleAvoidanceLatch avoidance_latch_;
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;
-  rclcpp::Time last_lane_time_{0, 0, RCL_STEADY_TIME}, last_obstacle_time_{0, 0, RCL_STEADY_TIME}, last_odom_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
-  rclcpp::Time last_avoidance_direction_time_{0, 0, RCL_STEADY_TIME};
-  int held_avoidance_direction_{0};
+  rclcpp::Time last_lane_time_{0, 0, RCL_STEADY_TIME}, last_obstacle_time_{0, 0, RCL_STEADY_TIME},
+  last_odom_time_{0, 0, RCL_STEADY_TIME}, last_control_time_{0, 0, RCL_STEADY_TIME};
   bool has_lane_{false}, has_obstacles_{false}, has_odometry_{false};
   float64 previous_speed_command_mps_{0.0}, previous_steering_angle_rad_{0.0};
   std::string last_reported_state_;
@@ -445,13 +537,18 @@ private:
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr obstacle_subscription_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscription_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr start_signal_subscription_;
-  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr publisher_; rclcpp::TimerBase::SharedPtr timer_;
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr publisher_;
+  rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr planning_debug_publisher_;
 };
 int main(int argc, char * argv[])
 {
   rclcpp::init(argc, argv);
-  try {rclcpp::spin(std::make_shared<ControlNode>());}
-  catch (const std::exception & exception) {RCLCPP_FATAL(rclcpp::get_logger("amet_planning_control"), "%s", exception.what()); rclcpp::shutdown(); return 1;}
+  try {
+    rclcpp::spin(std::make_shared<ControlNode>());
+  } catch (const std::exception & exception) {
+    RCLCPP_FATAL(rclcpp::get_logger("amet_planning_control"), "%s", exception.what());
+    rclcpp::shutdown(); return 1;
+  }
   rclcpp::shutdown(); return 0;
 }

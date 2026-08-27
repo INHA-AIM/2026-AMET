@@ -22,17 +22,13 @@ struct PathPose
 };
 
 
-
-
-
-
-
-
 float64 MeanAbsoluteLateralOffset(const std::vector<Point2D> & path)
 {
-  if (path.empty()) return std::numeric_limits<float64>::infinity();
+  if (path.empty()) {return std::numeric_limits<float64>::infinity();}
   float64 total = 0.0;
-  for (const auto & point : path) total += std::abs(point.y);
+  for (const auto & point : path) {
+    total += std::abs(point.y);
+  }
   return total / static_cast<float64>(path.size());
 }
 
@@ -56,7 +52,7 @@ bool PathYAtX(const std::vector<Point2D> & path, float64 x, float64 & y)
     const auto & second = path[index + 1U];
     const float64 minimum_x = std::min(first.x, second.x);
     const float64 maximum_x = std::max(first.x, second.x);
-    if (x < minimum_x || x > maximum_x || maximum_x - minimum_x <= 1.0e-8) continue;
+    if (x < minimum_x || x > maximum_x || maximum_x - minimum_x <= 1.0e-8) {continue;}
     const float64 ratio = (x - first.x) / (second.x - first.x);
     y = first.y + ratio * (second.y - first.y);
     return IsFinite(y);
@@ -73,10 +69,13 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   RequirePositive(parameters.planning_horizon_m, "planning_horizon_m");
   RequirePositive(parameters.path_sample_spacing_m, "path_sample_spacing_m");
   if (!IsFinite(parameters.boundary_overrun_m) || parameters.boundary_overrun_m < 0.0 ||
-    !IsFinite(parameters.avoidance_direction_weight) || parameters.avoidance_direction_weight < 0.0 ||
+    !IsFinite(parameters.avoidance_direction_weight) ||
+    parameters.avoidance_direction_weight < 0.0 ||
     !IsFinite(parameters.obstacle_path_influence_m) || parameters.obstacle_path_influence_m < 0.0 ||
-    !IsFinite(parameters.obstacle_preparation_distance_m) || parameters.obstacle_preparation_distance_m < 0.0 ||
-    !IsFinite(parameters.minimum_lateral_shift_length_m) || parameters.minimum_lateral_shift_length_m <= 0.0 ||
+    !IsFinite(parameters.obstacle_preparation_distance_m) ||
+    parameters.obstacle_preparation_distance_m < 0.0 ||
+    !IsFinite(parameters.minimum_lateral_shift_length_m) ||
+    parameters.minimum_lateral_shift_length_m <= 0.0 ||
     parameters.minimum_lateral_shift_length_m > parameters.planning_horizon_m ||
     !IsFinite(parameters.long_preview_horizon_m) ||
     parameters.long_preview_horizon_m < parameters.planning_horizon_m ||
@@ -89,13 +88,22 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   {
     throw std::invalid_argument("planning weights must be finite and non-negative");
   }
+  RequirePositive(parameters.vehicle_half_length_m, "vehicle_half_length_m");
+  RequirePositive(parameters.vehicle_half_width_m, "vehicle_half_width_m");
+  RequirePositive(parameters.avoidance_activation_x_m, "avoidance_activation_x_m");
+  RequirePositive(parameters.obstacle_match_distance_m, "obstacle_match_distance_m");
+  if (!IsFinite(parameters.clearance_margin_m) || parameters.clearance_margin_m < 0.0 ||
+    parameters.avoidance_confirm_frames < 1U || parameters.pass_confirm_frames < 1U)
+  {
+    throw std::invalid_argument("invalid obstacle avoidance geometry or confirmation count");
+  }
 }
 
 bool IsUsableReferenceLane(const PlanningLane & lane)
 {
-  if (!lane.valid || lane.path.size() < 2U || !IsFinite(lane.heading_rad)) return false;
+  if (!lane.valid || lane.path.size() < 2U || !IsFinite(lane.heading_rad)) {return false;}
   for (const auto & point : lane.path) {
-    if (!IsFinite(point.x) || !IsFinite(point.y)) return false;
+    if (!IsFinite(point.x) || !IsFinite(point.y)) {return false;}
   }
   return true;
 }
@@ -104,10 +112,10 @@ bool IsReferenceInsideWhiteBoundaries(
   const PlanningLane & lane, const PlanningLane & left_boundary,
   const PlanningLane & right_boundary)
 {
-  if (!IsUsableReferenceLane(lane)) return false;
+  if (!IsUsableReferenceLane(lane)) {return false;}
   const bool use_left = IsUsableReferenceLane(left_boundary);
   const bool use_right = IsUsableReferenceLane(right_boundary);
-  if (!use_left && !use_right) return true;
+  if (!use_left && !use_right) {return true;}
 
   std::size_t compared = 0U;
   std::size_t outside = 0U;
@@ -116,7 +124,7 @@ bool IsReferenceInsideWhiteBoundaries(
     float64 right_y = 0.0;
     const bool has_left = use_left && PathYAtX(left_boundary.path, point.x, left_y);
     const bool has_right = use_right && PathYAtX(right_boundary.path, point.x, right_y);
-    if (!has_left && !has_right) continue;
+    if (!has_left && !has_right) {continue;}
     ++compared;
     if ((has_left && point.y > left_y - kBoundaryClearanceM) ||
       (has_right && point.y < right_y + kBoundaryClearanceM))
@@ -128,14 +136,13 @@ bool IsReferenceInsideWhiteBoundaries(
 }
 
 
-
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
 // ==================== 주행가능영역 비용 ====================
 bool IsDrivableGridValid(const DrivableGrid & grid)
 {
   return IsFinite(grid.resolution_m) && grid.resolution_m > 0.0 &&
-    IsFinite(grid.x_min_m) && IsFinite(grid.y_min_m) && grid.width > 0U && grid.height > 0U &&
-    grid.data.size() == grid.width * grid.height;
+         IsFinite(grid.x_min_m) && IsFinite(grid.y_min_m) && grid.width > 0U && grid.height > 0U &&
+         grid.data.size() == grid.width * grid.height;
 }
 
 // base_link 미터 좌표를 주행가능영역의 정수 격자 좌표로 변환한다.
@@ -143,14 +150,14 @@ bool WorldToDrivableGrid(
   const Point2D & point, const DrivableGrid & grid,
   std::size_t & x_index, std::size_t & y_index)
 {
-  if (!IsDrivableGridValid(grid) || !IsFinite(point.x) || !IsFinite(point.y)) return false;
+  if (!IsDrivableGridValid(grid) || !IsFinite(point.x) || !IsFinite(point.y)) {return false;}
   const auto grid_x = static_cast<long long>(std::floor(
-    (point.x - grid.x_min_m) / grid.resolution_m));
+      (point.x - grid.x_min_m) / grid.resolution_m));
   const auto grid_y = static_cast<long long>(std::floor(
-    (point.y - grid.y_min_m) / grid.resolution_m));
+      (point.y - grid.y_min_m) / grid.resolution_m));
   if (grid_x < 0 || grid_y < 0 ||
     grid_x >= static_cast<long long>(grid.width) ||
-    grid_y >= static_cast<long long>(grid.height)) return false;
+    grid_y >= static_cast<long long>(grid.height)) {return false;}
   x_index = static_cast<std::size_t>(grid_x);
   y_index = static_cast<std::size_t>(grid_y);
   return true;
@@ -164,9 +171,7 @@ bool WorldToDrivableGrid(
 // ==================== 후보 경로 생성 ====================
 
 
-
 // 기준 경로의 법선 방향으로 5차 smooth-step 횡이동을 적용해 후보 경로 하나를 만든다.
-
 
 
 // 윤태 팀원의 IsCollision 함수를 각 후보 경로점에 호출해 충돌 후보를 폐기한다.
@@ -179,5 +184,3 @@ bool WorldToDrivableGrid(
 // 중앙선 이탈·방향 변화·주행가능영역·장애물 충돌 비용을 합산한다.
 
 // 장애물의 경로 기준 좌우와 흰 경계 허용 범위를 반영해 최소비용 후보를 선택한다.
-
-

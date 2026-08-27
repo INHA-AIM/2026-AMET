@@ -19,9 +19,25 @@ metric yellow path in the vehicle frame, so planning compares paths and obstacle
 without an additional transform.
 
 The official URDF places the rear axle at x=-0.09 m, the front axle at x=+0.09 m,
-and the LiDAR at x=-0.027 m from `base_link`. Pure Pursuit therefore uses
-`control_point_offset_m=-0.09` while obstacle and path coordinates remain in
+and the LiDAR at x=-0.027 m from `base_link`. Obstacle pass detection derives the
+rear-axle threshold as `-wheelbase/2`; obstacle and path coordinates remain in
 `base_link`.
+
+## Latched obstacle avoidance
+
+- A centre-path obstacle inside 1.40 m must appear in two distinct LiDAR scans
+  before avoidance starts. Re-reading one scan from the faster control timer does
+  not increment confirmation.
+- The chosen side and target remain latched until the target centre is behind the
+  rear axle, its range is increasing, and the target safety circle is at least
+  0.05 m outside the 0.27 x 0.195 m vehicle rectangle for two scans.
+- The active target is associated by odometry-compensated nearest neighbour within
+  0.30 m. A farther cone can be queued but cannot replace the active target before
+  the pass condition. A confirmed next cone is handed off without an intermediate
+  centre return.
+- Candidate transitions sweep the rectangular vehicle footprint along the path at
+  at most 0.02 m intervals. If no path on the latched side clears every obstacle,
+  the controller stops instead of crossing the active cone.
 
 ## Off-track boundary and forced reposition contract
 

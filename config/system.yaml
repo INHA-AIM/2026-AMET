@@ -62,8 +62,11 @@ lidar_obstacle_detector:
     cone_diameter_max: 0.40
     min_cluster_points: 2
     max_cluster_points: 20
-    physical_cone_radius: 0.2
-    obstacle_radius: 0.2
+    # LiDAR가 보는 원뿔 몸통 단면은 실차 bag p95 반폭 약 5.5 cm다. 6 cm는
+    # 표면점에서 중심을 복원할 때만 쓰고, 14 cm는 20 cm 정사각 받침의 외접원으로
+    # 판제 충돌 검사에만 쓴다. 두 반경의 역할을 섞지 않는다.
+    physical_cone_radius: 0.06
+    obstacle_radius: 0.14
     lidar_x_offset: -0.027
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00
@@ -136,7 +139,16 @@ amet_planning_control:
     long_preview_horizon_m: 1.80
     preview_cost_spread_candidates: 2
     preview_cost_spread_decay: 0.65
-    avoidance_direction_hold_sec: 0.80
+    # 공식 실차 형상: body 반길이 0.135 m, 바퀴 포함 반폭 0.0975 m.
+    # 장애물 원 외곽에서 차체까지 5 cm를 남기며, 1.4 m 안 중앙 경로 방해물을
+    # 서로 다른 LiDAR scan 두 번에서 확인하면 즉시 회피 경로를 latch한다.
+    vehicle_half_length_m: 0.135
+    vehicle_half_width_m: 0.0975
+    clearance_margin_m: 0.05
+    avoidance_activation_x_m: 1.40
+    avoidance_confirm_frames: 2
+    pass_confirm_frames: 2
+    obstacle_match_distance_m: 0.30
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18
