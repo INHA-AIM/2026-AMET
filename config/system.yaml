@@ -104,11 +104,18 @@ amet_planning_control:
     input_timeout_sec: 1.5
     obstacle_timeout_sec: 0.5
     odom_timeout_sec: 0.5
+    # race 브랜치는 실차 실행 기본값을 활성화한다. 정지 시험은 launch에서
+    # enable_motion:=false 를 명시한다.
+    enable_motion: true
     # 출발선에서 확정 GREEN을 한 번 받을 때까지 실제 cmd_vel을 차단한다.
     # 신호등을 몇 초 기다릴지. -1=초록까지 무한정, 0=즉시 출발, 40=40초 뒤 자동 출발.
     # 기본 40 — 인식이 실패해도 그 자리에 멈춰 있지 않고 출발한다(빨간불 자동
     # 출발은 10초 페널티지만, 못 움직이는 것보다는 낫다는 판단).
     start_timeout_sec: 40.0
+    # 차로 토픽이 끊기거나 모든 경로가 invalid가 되면, 정상 추종 때의 마지막
+    # 조향각을 유지하고 이 속도로 전진해 차로를 다시 찾는다. 0=기존처럼 즉시 정지.
+    # 출발 전·정상 추종 이력 없음·LiDAR/odom stale이면 이 값과 무관하게 정지한다.
+    lane_loss_creep_speed_mps: 0.10
     enable_avoidance: true
     start_signal_topic: /traffic_light/green_flag
 

@@ -73,31 +73,7 @@ _amet_run() (
       echo
       echo "AMET 노드를 정지합니다..."
       for pid in "${child_pids[@]}"; do
-        if kill -0 "${pid}" 2>/dev/null; then
-          kill -INT "${pid}" 2>/dev/null || true
-        fi
-      done
-      # 종료되지 않는 launch 자식을 무기한 wait 하면 규정 실행 셸까지 붙잡힌다.
-      # 최대 5초만 정상 종료를 기다린 뒤 TERM/KILL 순서로 확실히 회수한다.
-      local attempt pid alive
-      for attempt in {1..50}; do
-        alive=false
-        for pid in "${child_pids[@]}"; do
-          if kill -0 "${pid}" 2>/dev/null; then alive=true; break; fi
-        done
-        [[ "${alive}" == false ]] && break
-        sleep 0.1
-      done
-      for pid in "${child_pids[@]}"; do
-        if kill -0 "${pid}" 2>/dev/null; then
-          kill -TERM "${pid}" 2>/dev/null || true
-        fi
-      done
-      sleep 0.5
-      for pid in "${child_pids[@]}"; do
-        if kill -0 "${pid}" 2>/dev/null; then
-          kill -KILL "${pid}" 2>/dev/null || true
-        fi
+        kill -0 "${pid}" 2>/dev/null && kill -INT "${pid}" 2>/dev/null || true
       done
       wait "${child_pids[@]}" 2>/dev/null || true
     fi
@@ -193,14 +169,12 @@ _amet_run() (
   set +u
   # shellcheck disable=SC1091
   source /opt/ros/jazzy/setup.bash
+  # shellcheck disable=SC1091
+  source "${workspace_root}/install/setup.bash"
   if [[ -f /opt/physicar/install/setup.bash ]]; then
     # shellcheck disable=SC1091
     source /opt/physicar/install/setup.bash
   fi
-  # 팀 workspace 를 마지막에 올려 같은 이름의 패키지가 있더라도 이번에 빌드한
-  # race_yuntae 설치물이 최우선으로 선택되게 한다.
-  # shellcheck disable=SC1091
-  source "${workspace_root}/install/setup.bash"
   set -u
   export ROS_DOMAIN_ID="${ros_domain_id}"
 

@@ -48,6 +48,7 @@ def _launch_nodes(context):
         ("maximum_speed_mps", float),
         ("start_timeout_sec", float),
         ("test_creep_speed_mps", float),
+        ("lane_loss_creep_speed_mps", float),
     ):
         raw = LaunchConfiguration(name).perform(context)
         if raw:
@@ -218,9 +219,9 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "enable_motion",
-                default_value="false",
+                default_value="true",
                 choices=["true", "false"],
-                description="Explicit motion safety gate",
+                description="Motion gate; race default is enabled, pass false for bench tests",
             ),
             DeclareLaunchArgument(
                 "mock_stop_after_sec",
@@ -264,6 +265,13 @@ def generate_launch_description():
                     "열리자마자 차로 인지·장애물 검사를 건너뛰고 이 속도(m/s)로 "
                     "직진만 한다 — 원태 신호등 노드가 실제로 GO를 넘겨 바퀴를 "
                     "움직이는지 트랙 없이 확인할 때만 쓴다"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "lane_loss_creep_speed_mps", default_value="",
+                description=(
+                    "주행 중 차로를 잃었을 때 마지막 조향을 유지할 저속(m/s). "
+                    "비우면 config 값(0.10), 0이면 차로 상실 즉시 정지"
                 ),
             ),
             DeclareLaunchArgument(

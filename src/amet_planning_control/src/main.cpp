@@ -37,7 +37,7 @@ public:
     input_timeout_sec_ = declare_parameter<float64>("input_timeout_sec", 0.5);
     obstacle_timeout_sec_ = declare_parameter<float64>("obstacle_timeout_sec", 0.5);
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
-    enable_motion_ = declare_parameter<bool>("enable_motion", false);
+    enable_motion_ = declare_parameter<bool>("enable_motion", true);
     // 신호등을 몇 초 기다릴지. 이것 하나로 세 가지가 다 표현된다.
     //   -1  초록이 올 때까지 무한정 기다린다
     //    0  신호등을 보지 않고 즉시 출발 (신호등 없이 시험할 때)
@@ -54,6 +54,15 @@ public:
     test_creep_speed_mps_ = declare_parameter<float64>("test_creep_speed_mps", 0.0);
     if (!IsFinite(test_creep_speed_mps_) || test_creep_speed_mps_ < 0.0) {
       throw std::invalid_argument("test_creep_speed_mps must be non-negative");
+    }
+    // 경기 중 차로 인지가 잠깐 끊겨 0 속도로 멈추면, 운영진이 차로 안에 다시
+    // 놓아도 카메라가 경로를 재획득하지 못한 채 계속 서 있을 수 있다. 정상 경로를
+    // 한 번 이상 추종한 뒤에는 마지막 조향각을 유지한 저속 명령으로 재획득을 돕는다.
+    // 0으로 두면 예전처럼 차로 상실 즉시 정지한다.
+    lane_loss_creep_speed_mps_ = declare_parameter<float64>(
+      "lane_loss_creep_speed_mps", 0.10);
+    if (!IsFinite(lane_loss_creep_speed_mps_) || lane_loss_creep_speed_mps_ < 0.0) {
+      throw std::invalid_argument("lane_loss_creep_speed_mps must be non-negative");
     }
     // 장애물 회피를 끄면 라이다가 무엇을 주든 항상 중앙을 따른다. 회피가
     // 의심스러울 때 인지·추종만 따로 시험하기 위한 스위치다.
@@ -213,7 +222,50 @@ private:
   {
     publisher_->publish(geometry_msgs::msg::Twist{});
     previous_speed_command_mps_ = 0.0; previous_steering_angle_rad_ = 0.0;
+    has_tracking_command_ = false;
     if (reason != last_reported_state_) {RCLCPP_WARN(get_logger(), "Publishing stop: %s", reason.c_str()); last_reported_state_ = reason;}
+  }
+
+  // 정상 주행 이력이 있고 출발·센서 안전 게이트가 열린 상태에서 차로만 잃었을 때
+  // 마지막 조향각을 유지해 천천히 전진한다. Twist.angular.z 를 그대로 유지하면
+  // 저속에서 실제 조향각이 달라지므로 bicycle 식으로 새 속도에 맞춰 다시 계산한다.
+  void PublishLaneLossCreep(
+    const std::string & reason, bool start_released,
+    bool obstacles_ready, float64 obstacle_age_sec,
+    bool odom_ready, float64 odom_age_sec)
+  {
+    if (!enable_motion_ || !start_released || !has_tracking_command_ ||
+      lane_loss_creep_speed_mps_ <= 0.0)
+    {
+      return PublishStop(reason);
+    }
+    if (enable_avoidance_ &&
+      (!obstacles_ready || obstacle_age_sec > obstacle_timeout_sec_))
+    {
+      return PublishStop("obstacles missing or stale");
+    }
+    if (!odom_ready || odom_age_sec > odom_timeout_sec_) {
+      return PublishStop("odometry missing or stale");
+    }
+
+    const float64 speed = std::min(
+      lane_loss_creep_speed_mps_, control_parameters_.maximum_speed_mps);
+    geometry_msgs::msg::Twist message;
+    message.linear.x = speed;
+    message.angular.z = ClampValue(
+      BicycleYawRate(speed, previous_steering_angle_rad_, control_parameters_.wheelbase_m),
+      -control_parameters_.maximum_yaw_rate_rps,
+      control_parameters_.maximum_yaw_rate_rps);
+    publisher_->publish(message);
+    previous_speed_command_mps_ = speed;
+
+    const std::string recovery_state = "lane-loss creep: " + reason;
+    if (recovery_state != last_reported_state_) {
+      RCLCPP_WARN(get_logger(),
+        "Lane lost; creeping at %.2f m/s while holding steering %.1f deg: %s",
+        speed, previous_steering_angle_rad_ * 180.0 / c_PI, reason.c_str());
+      last_reported_state_ = recovery_state;
+    }
   }
 
   // 계산된 제어값을 공식 /cmd_vel Twist 메시지로 변환해 전송한다.
@@ -306,7 +358,12 @@ private:
       previous_speed_command_mps_ = test_creep_speed_mps_;
       return;
     }
-    if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) return PublishStop("lane missing or stale");
+    if (!lane_ready || (now - lane_time).seconds() > input_timeout_sec_) {
+      return PublishLaneLossCreep(
+        "lane topic missing or stale", start_released,
+        obstacles_ready, (now - obstacle_time).seconds(),
+        odom_ready, (now - odom_time).seconds());
+    }
     // 출발 시계는 **주행 준비가 된 뒤부터** 흐른다. 노드 시작부터 세면 인지
     // 모델이 로딩되는 몇 초가 그대로 카운트에 들어가, 5 초를 줘도 데이터가
     // 들어오자마자 열린다. 초록이 오면 시계와 무관하게 즉시 열린다.
@@ -324,7 +381,6 @@ private:
       return PublishStop("obstacles missing or stale");
     }
     if (!odom_ready || (now - odom_time).seconds() > odom_timeout_sec_) return PublishStop("odometry missing or stale");
-
     // 다섯 경로 중 장애물을 비켜가면서 중앙에서 가장 가까운 것을 고른다.
     // 후보 격자를 다시 만들지 않는다 — 인지가 이미 한 곡선에서 다섯을 평행
     // 이동으로 내주므로, 그 위에 11 개 후보를 얹는 것은 같은 일을 두 번 하는
@@ -334,7 +390,12 @@ private:
       snapshot.perceived_lanes,
       enable_avoidance_ ? snapshot.obstacles : std::vector<Obstacle2D>{},
       planning_parameters_);
-    if (!pick.valid) return PublishStop("no usable perceived lane");
+    if (!pick.valid) {
+      return PublishLaneLossCreep(
+        "no usable perceived lane", start_released,
+        obstacles_ready, (now - obstacle_time).seconds(),
+        odom_ready, (now - odom_time).seconds());
+    }
     snapshot.reference_lane = pick.lane;
     snapshot.selected_lane = pick.lane;
     {std::lock_guard<std::mutex> lock(state_mutex_); state_.selected_lane = snapshot.selected_lane;}
@@ -355,6 +416,7 @@ private:
     PublishMotionCommand(command);
     previous_speed_command_mps_ = command.linear_velocity_mps;
     previous_steering_angle_rad_ = command.steering_angle_rad;
+    has_tracking_command_ = true;
     const std::string tracking_state = "tracking:" + std::string(LaneSourceName(pick.source));
     if (last_reported_state_ != tracking_state) {
       RCLCPP_INFO(get_logger(),
@@ -367,8 +429,9 @@ private:
   }
 
   PlanningParameters planning_parameters_; ControlParameters control_parameters_;
-  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{40.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
+  bool enable_motion_{true}; bool start_reported_{false}; float64 start_timeout_sec_{40.0}; bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5}; float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 test_creep_speed_mps_{0.0}; bool test_creep_reported_{false};
+  float64 lane_loss_creep_speed_mps_{0.10}; bool has_tracking_command_{false};
   float64 avoidance_direction_hold_sec_{0.80};
   bool publish_planning_debug_{true};
   rclcpp::Clock steady_clock_; std::mutex state_mutex_; SharedDrivingState state_;

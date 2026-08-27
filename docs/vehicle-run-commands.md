@@ -16,7 +16,7 @@ AMET_ENABLE_MOTION=true source ./run.sh
 | 환경변수 | 기본 | 뜻 |
 |---|---|---|
 | `AMET_PROFILE` | vehicle | `sim` 이면 시뮬레이터도 같이 띄운다 |
-| `AMET_ENABLE_MOTION` | **false** | `true` 라야 바퀴가 돈다 |
+| `AMET_ENABLE_MOTION` | **true** | 정지 시험은 `false`를 명시한다 |
 | `AMET_ROAD_SOURCE` | sem | 학습 기반 인지 |
 | `AMET_TRAFFIC_LIGHT` | wontae | `off` 면 신호등 노드를 안 띄움. `roi` 는 08-26 실차에서 안 돼서 기본에서 뺐다 |
 | `AMET_START_TIMEOUT` | (config 40) | `-1` 초록까지 무한정 / `0` 즉시 / `40` 40 초 뒤 자동(기본) |
@@ -234,7 +234,7 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 | `hsv_preset` | measured | 초록 HSV. `wontae` 는 원태가 손으로 딴 값 |
 | `road_source` | cv | `sem` 이 이번에 시험할 학습 기반 인지 |
 | `traffic_light_source` | wontae | `off` 면 신호등 노드를 안 띄움. `roi` 는 08-26 실차 실패로 기본에서 뺌 |
-| `enable_motion` | false | true 라야 실제로 바퀴가 돈다 |
+| `enable_motion` | true | 정지 시험은 false를 명시한다 |
 
 빈 문자열을 주면 `config/system.yaml` 값을 그대로 쓴다.
 
