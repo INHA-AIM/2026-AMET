@@ -42,9 +42,11 @@ public:
     range_threshold_ = declare_parameter<double>("range_threshold", 0.10);
     min_valid_range_ = declare_parameter<double>("min_valid_range", 0.10);
     max_valid_range_ = declare_parameter<double>("max_valid_range", 5.00);
-    roi_x_min_ = declare_parameter<double>("roi_x_min", -0.20);
-    roi_x_max_ = declare_parameter<double>("roi_x_max", 2.00);
-    roi_y_half_width_ = declare_parameter<double>("roi_y_half_width", 0.60);
+    near_roi_radius_ = declare_parameter<double>("near_roi_radius", 0.70);
+    near_roi_x_min_ = declare_parameter<double>("near_roi_x_min", -0.20);
+    roi_x_min_ = declare_parameter<double>("roi_x_min", 0.0);
+    roi_x_max_ = declare_parameter<double>("roi_x_max", 1.40);
+    roi_y_half_width_ = declare_parameter<double>("roi_y_half_width", 0.90);
     obstacle_diameter_min_ = declare_parameter<double>("cone_diameter_min", 0.10);
     obstacle_diameter_max_ = declare_parameter<double>("cone_diameter_max", 0.40);
     min_cluster_points_ = declare_parameter<int>("min_cluster_points", 3);
@@ -87,9 +89,11 @@ public:
 
     RCLCPP_INFO(
       get_logger(), "lidar obstacle detector ready: scan=%s output=%s debug=%s "
+      "roi=(near r<=%.2f x>=%.2f OR forward x=[%.2f,%.2f] |y|<=%.2f) "
       "(hold_frames=%d, camera_confirmation=%s, no id, no re-identification)",
       scan_topic.c_str(), output_topic.c_str(),
-      publish_debug_markers_ ? debug_topic.c_str() : "disabled", hold_frames_,
+      publish_debug_markers_ ? debug_topic.c_str() : "disabled",
+      near_roi_radius_, near_roi_x_min_, roi_x_min_, roi_x_max_, roi_y_half_width_, hold_frames_,
       require_camera_confirmation_ ? "enabled" : "disabled");
   }
 
@@ -98,6 +102,7 @@ private:
   {
     const bool finite = std::isfinite(range_threshold_) && std::isfinite(min_valid_range_) &&
       std::isfinite(max_valid_range_) && std::isfinite(obstacle_diameter_min_) &&
+      std::isfinite(near_roi_radius_) && std::isfinite(near_roi_x_min_) &&
       std::isfinite(roi_x_min_) && std::isfinite(roi_x_max_) &&
       std::isfinite(roi_y_half_width_) &&
       std::isfinite(obstacle_diameter_max_) && std::isfinite(physical_obstacle_radius_) &&
@@ -105,7 +110,9 @@ private:
       std::isfinite(lidar_y_offset_) && std::isfinite(lidar_yaw_offset_) &&
       std::isfinite(debug_marker_lifetime_sec_) && std::isfinite(hold_match_distance_);
     if (!finite || range_threshold_ <= 0.0 || min_valid_range_ < 0.0 ||
-      max_valid_range_ <= min_valid_range_ || roi_x_max_ <= roi_x_min_ ||
+      max_valid_range_ <= min_valid_range_ || near_roi_radius_ <= 0.0 ||
+      near_roi_x_min_ > 0.0 || near_roi_x_min_ < -near_roi_radius_ ||
+      roi_x_max_ <= roi_x_min_ ||
       roi_y_half_width_ <= 0.0 ||
       obstacle_diameter_min_ < 0.0 ||
       obstacle_diameter_max_ < obstacle_diameter_min_ || min_cluster_points_ < 1 ||
@@ -139,10 +146,10 @@ private:
       return;
     }
 
-    const auto roi_ranges = FilterRangesByRectangle(
+    const auto roi_ranges = FilterRangesByCompositeRoi(
       scan->ranges, scan->angle_min, scan->angle_increment,
       lidar_x_offset_, lidar_y_offset_, lidar_yaw_offset_,
-      roi_x_min_, roi_x_max_, roi_y_half_width_);
+      near_roi_radius_, near_roi_x_min_, roi_x_min_, roi_x_max_, roi_y_half_width_);
     const auto cluster_indices = BreakpointClustering(
       roi_ranges, scan->angle_min, scan->angle_increment, range_threshold_,
       std::max(min_valid_range_, static_cast<double>(scan->range_min)),
@@ -276,13 +283,12 @@ private:
     clear.action = visualization_msgs::msg::Marker::DELETEALL;
     message.markers.push_back(clear);
 
-    auto range_boundary = BaseMarker(
-      stamp, "00_detection_range", 0, visualization_msgs::msg::Marker::LINE_STRIP);
-    range_boundary.scale.x = 0.015;
-    range_boundary.color.r = 0.0F;
-    range_boundary.color.g = 1.0F;
-    range_boundary.color.b = 1.0F;
-    range_boundary.color.a = 0.9F;
+    auto forward_boundary = BaseMarker(
+      stamp, "00_forward_roi", 0, visualization_msgs::msg::Marker::LINE_STRIP);
+    forward_boundary.scale.x = 0.015;
+    forward_boundary.color.g = 1.0F;
+    forward_boundary.color.b = 1.0F;
+    forward_boundary.color.a = 0.9F;
     const std::array<std::pair<double, double>, 5> corners{{
       {roi_x_min_, -roi_y_half_width_},
       {roi_x_min_, roi_y_half_width_},
@@ -294,9 +300,31 @@ private:
       point.x = x;
       point.y = y;
       point.z = 0.01;
-      range_boundary.points.push_back(point);
+      forward_boundary.points.push_back(point);
     }
-    message.markers.push_back(std::move(range_boundary));
+    message.markers.push_back(std::move(forward_boundary));
+
+    auto near_boundary = BaseMarker(
+      stamp, "00_near_roi", 0, visualization_msgs::msg::Marker::LINE_STRIP);
+    near_boundary.scale.x = 0.015;
+    near_boundary.color.g = 1.0F;
+    near_boundary.color.b = 1.0F;
+    near_boundary.color.a = 0.9F;
+    const double angle_limit = std::acos(std::clamp(
+      near_roi_x_min_ / near_roi_radius_, -1.0, 1.0));
+    constexpr int c_NEAR_ARC_SEGMENTS = 48;
+    for (int index = 0; index <= c_NEAR_ARC_SEGMENTS; ++index) {
+      const double ratio = static_cast<double>(index) / c_NEAR_ARC_SEGMENTS;
+      const double angle = -angle_limit + 2.0 * angle_limit * ratio;
+      geometry_msgs::msg::Point point;
+      point.x = near_roi_radius_ * std::cos(angle);
+      point.y = near_roi_radius_ * std::sin(angle);
+      point.z = 0.01;
+      near_boundary.points.push_back(point);
+    }
+    // Close the clipped disk along x=near_roi_x_min_ so RViz shows the exact ROI.
+    near_boundary.points.push_back(near_boundary.points.front());
+    message.markers.push_back(std::move(near_boundary));
 
     int marker_id = 0;
     for (const auto & cluster : clusters) {
@@ -394,9 +422,11 @@ private:
   double range_threshold_{0.10};
   double min_valid_range_{0.10};
   double max_valid_range_{5.00};
-  double roi_x_min_{-0.20};
-  double roi_x_max_{2.00};
-  double roi_y_half_width_{0.60};
+  double near_roi_radius_{0.70};
+  double near_roi_x_min_{-0.20};
+  double roi_x_min_{0.0};
+  double roi_x_max_{1.40};
+  double roi_y_half_width_{0.90};
   double obstacle_diameter_min_{0.10};
   double obstacle_diameter_max_{0.40};
   int min_cluster_points_{3};

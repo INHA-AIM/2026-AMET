@@ -11,9 +11,9 @@ import numpy as np
 @dataclass(frozen=True)
 class BevGeometry:
     x_min_m: float = 0.15
-    x_max_m: float = 2.00
-    y_min_m: float = -0.50
-    y_max_m: float = 0.50
+    x_max_m: float = 1.40
+    y_min_m: float = -1.10
+    y_max_m: float = 1.10
     resolution_m: float = 0.005
 
     @property
@@ -174,6 +174,52 @@ def mask_to_bev(mask: np.ndarray, map_x: np.ndarray, map_y: np.ndarray) -> np.nd
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0,
     )
+
+
+def encode_drivable_grid_values(
+    drivable_bev: np.ndarray,
+    visible_bev: np.ndarray,
+    output_x_cells: int,
+    output_y_cells: int,
+    min_coverage: float = 0.5,
+) -> np.ndarray:
+    """Return a vehicle-frame tri-state grid: free=0, occupied=100, unknown=-1.
+
+    The IPM canvas is rectangular but the camera footprint inside it is a
+    trapezoid. Treating the unseen triangles as non-drivable made LiDAR cones
+    disappear merely because the camera could not observe their cell.
+    """
+
+    if drivable_bev.shape != visible_bev.shape or drivable_bev.ndim != 2:
+        raise ValueError("drivable_bev and visible_bev must be same-sized 2-D arrays")
+    if output_x_cells <= 0 or output_y_cells <= 0:
+        raise ValueError("output grid dimensions must be positive")
+    if not 0.0 < min_coverage <= 1.0:
+        raise ValueError("min_coverage must be in (0, 1]")
+
+    output_size = (int(output_y_cells), int(output_x_cells))
+    reduced_drivable = cv2.resize(
+        (drivable_bev > 0).astype(np.uint8) * 255,
+        output_size,
+        interpolation=cv2.INTER_AREA,
+    )
+    reduced_visible = cv2.resize(
+        (visible_bev > 0).astype(np.uint8) * 255,
+        output_size,
+        interpolation=cv2.INTER_AREA,
+    )
+    threshold = int(round(255 * min_coverage))
+    drivable = reduced_drivable >= threshold
+    visible = reduced_visible >= threshold
+
+    # BEV rows are far->near and columns left->right. The ROS grid is indexed
+    # from x_min and y_min, so reverse both axes and transpose to [y, x].
+    drivable_grid = np.flip(drivable, axis=(0, 1)).T
+    visible_grid = np.flip(visible, axis=(0, 1)).T
+    values = np.full(drivable_grid.shape, -1, dtype=np.int8)
+    values[visible_grid] = 100
+    values[visible_grid & drivable_grid] = 0
+    return values
 
 
 def row_bounds(bev: np.ndarray, row: int, geometry=BevGeometry()) -> tuple[float, float] | None:

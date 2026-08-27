@@ -23,7 +23,8 @@ float32 distance_to_corner_m
 #   y = drivable_y_min_m + (y_index + 0.5) * drivable_resolution_m
 # Flat-array index:
 #   index = y_index * drivable_width + x_index
-# Cell value: 0=drivable, 100=not drivable.
+# Cell value follows OccupancyGrid convention:
+#   0=drivable, 100=observed not drivable, -1=outside camera view/unknown.
 float32 drivable_resolution_m
 float32 drivable_x_min_m
 float32 drivable_y_min_m

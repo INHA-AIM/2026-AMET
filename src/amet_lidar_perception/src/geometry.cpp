@@ -41,6 +41,33 @@ std::vector<float> FilterRangesByRectangle(
   return filtered;
 }
 
+std::vector<float> FilterRangesByCompositeRoi(
+  const std::vector<float> & ranges, double angle_min, double angle_increment,
+  double lidar_x_offset, double lidar_y_offset, double lidar_yaw_offset,
+  double near_radius, double near_x_min,
+  double forward_x_min, double forward_x_max, double forward_y_half_width)
+{
+  std::vector<float> filtered(ranges.size());
+  const double near_radius_squared = near_radius * near_radius;
+  for (std::size_t index = 0; index < ranges.size(); ++index) {
+    const float range = ranges[index];
+    if (!std::isfinite(range)) {
+      filtered[index] = range;
+      continue;
+    }
+    const double angle = angle_min + static_cast<double>(index) * angle_increment;
+    const Point2D point = PolarToCartesian(
+      angle, static_cast<double>(range), lidar_x_offset, lidar_y_offset, lidar_yaw_offset);
+    const bool inside_near = point.x >= near_x_min &&
+      point.x * point.x + point.y * point.y <= near_radius_squared;
+    const bool inside_forward = point.x >= forward_x_min && point.x <= forward_x_max &&
+      std::abs(point.y) <= forward_y_half_width;
+    filtered[index] = inside_near || inside_forward ?
+      range : std::numeric_limits<float>::quiet_NaN();
+  }
+  return filtered;
+}
+
 double ClusterWidth(const std::vector<Point2D> & points)
 {
   double maximum_squared = 0.0;

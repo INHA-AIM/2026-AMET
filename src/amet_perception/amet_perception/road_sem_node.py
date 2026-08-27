@@ -110,6 +110,7 @@ class RoadSemNode(Node):
             float(parameter("bev_camera_z_m", float(lane_cv.CAMERA_Z)).value),
         )
         self._map_x, self._map_y = lane_cv.build_metric_bev_map()
+        self._visible_bev = (self._map_x >= 0.0) & (self._map_y >= float(self._crop_top))
         self._centerline = lane_cv.YellowCenterlineDetector()
         self._publisher = (
             self.create_publisher(
@@ -146,7 +147,9 @@ class RoadSemNode(Node):
             # 을 준다. 시뮬 기본값(fx 201.4, pitch 21)이 찍히면 실차 보정이 안 실린 것이다.
             f"bev=(fx={lane_cv.FX:.1f}, cx={lane_cv.CX:.1f}, "
             f"pitch={float(lane_cv.CAMERA_PITCH_DOWN_DEG):.1f}deg, "
-            f"z={float(lane_cv.CAMERA_POSITION[2]):.4f}m, y=+-{abs(lane_cv.BEV_Y_MAX):.2f}m)"
+            f"z={float(lane_cv.CAMERA_POSITION[2]):.4f}m, "
+            f"x={lane_cv.BEV_X_MIN:.2f}..{lane_cv.BEV_X_MAX:.2f}m, "
+            f"y=+-{abs(lane_cv.BEV_Y_MAX):.2f}m)"
         )
 
     def _set_ncnn_threads(self, count: int) -> None:
@@ -240,13 +243,13 @@ class RoadSemNode(Node):
                 source = "semantic_invalid"
 
         if self._publisher is not None:
-            drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
+            drivable_data = lane_cv.make_planning_drivable_data(
+                drivable_bev, self._visible_bev)
             white_result = None
             boundary_detail = {}
             if self._publish_boundary_paths:
-                # **BEV 가 아니라 이미지 마스크**에서 뽑는다. BEV 창이 좌우 ±0.5 m
-                # 뿐이라 도로가 창을 넘는 구간에서 경계를 못 본다 — 실차 964 행 중
-                # 36% 가 그랬다. 이미지에서 직접 지면으로 투영하면 창 제약이 없다.
+                # **BEV가 아니라 이미지 마스크**에서 뽑는다. 이미지 경계를
+                # 직접 지면으로 투영해 BEV 격자 양자화로 곡률을 잃지 않는다.
                 # 마스크 경계와 **노란 중앙선을 함께** 넣는다. 어느 하나만 관측돼도
                 # 폭 0.7 m 가 나머지를 정하므로 다섯이 모두 나오고, 같은 곡선의
                 # 평행 이동이라 길이와 곡률이 서로 어긋나지 않는다.

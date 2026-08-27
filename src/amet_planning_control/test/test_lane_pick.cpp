@@ -128,6 +128,28 @@ TEST(LanePick, InvalidGridKeepsEveryObstacle)
   EXPECT_NE(pick.source, LaneSource::kYellow);
 }
 
+TEST(LanePick, UnknownGridCellKeepsTheObstacle)
+{
+  auto lanes = FiveLines();
+  auto grid = WideOpenGrid();
+  grid.data.assign(grid.width * grid.height, -1);  // camera-unseen, not off-road
+  lanes.drivable_grid = grid;
+  const auto pick = PickLane(lanes, Cone(0.70, +0.10), PlanningParameters{});
+  ASSERT_TRUE(pick.valid);
+  EXPECT_EQ(pick.obstacles_on_road, 1U);
+  EXPECT_NE(pick.source, LaneSource::kYellow);
+}
+
+TEST(LanePick, KeepsConeUntilTwentyCentimetresBehindBaseLink)
+{
+  auto lanes = FiveLines();
+  lanes.drivable_grid = WideOpenGrid();
+  const auto just_behind = PickLane(lanes, Cone(-0.10, 0.0, 0.20), PlanningParameters{});
+  EXPECT_EQ(just_behind.obstacles_on_road, 1U);
+  const auto passed = PickLane(lanes, Cone(-0.21, 0.0, 0.20), PlanningParameters{});
+  EXPECT_EQ(passed.obstacles_on_road, 0U);
+}
+
 TEST(LanePick, NoLaneAtAllIsNotAPick)
 {
   const auto pick = PickLane(PerceivedLaneGeometry{}, {}, PlanningParameters{});

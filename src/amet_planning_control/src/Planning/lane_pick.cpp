@@ -65,7 +65,8 @@ std::vector<Obstacle2D> KeepObstaclesOnRoad(
   kept.reserve(obstacles.size());
   for (const auto & obstacle : obstacles) {
     if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y)) continue;
-    if (obstacle.x < 0.0 || obstacle.x > c_LANE_PICK_HORIZON_M) continue;
+    if (obstacle.x < c_LANE_PICK_REAR_HORIZON_M ||
+      obstacle.x > c_LANE_PICK_HORIZON_M) continue;
     std::size_t x_index = 0U;
     std::size_t y_index = 0U;
     if (!WorldToDrivableGrid(Point2D{obstacle.x, obstacle.y}, grid, x_index, y_index)) {
@@ -76,7 +77,9 @@ std::vector<Obstacle2D> KeepObstaclesOnRoad(
       kept.push_back(obstacle);
       continue;
     }
-    if (grid.data[y_index * grid.width + x_index] != 0) continue;
+    // -1 is outside the camera footprint, not confirmed off-road. Keep it so
+    // widening the BEV cannot silently disable LiDAR beside the vehicle.
+    if (grid.data[y_index * grid.width + x_index] > 0) continue;
     kept.push_back(obstacle);
   }
   return kept;

@@ -22,6 +22,8 @@ from rclpy.qos import (
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Float64, String
 
+from amet_perception.road_sem_core import encode_drivable_grid_values
+
 
 # ============================================================
 # 0. PhysiCar simulator ROS input
@@ -274,10 +276,10 @@ WHITE_ROAD_CONTACT_KERNEL = cv2.getStructuringElement(
 # ============================================================
 
 BEV_X_MIN = 0.15
-BEV_X_MAX = 2.00
+BEV_X_MAX = 1.40
 
-BEV_Y_MIN = -0.50
-BEV_Y_MAX = 0.50
+BEV_Y_MIN = -1.10
+BEV_Y_MAX = 1.10
 
 # 컬러 BEV는 디버그 화면이 켜졌을 때만 생성한다.
 # visualization_mode=off이면 remap, JPEG 인코딩, 웹 전송을 모두
@@ -320,7 +322,10 @@ DRIVABLE_MIN_COVERAGE = 0.5
 
 
 def apply_bev_extent(y_half_width_m):
-    """BEV 의 **가로 폭**을 실행 시 넓힌다. 기본값 ±0.50 m 는 그대로 둔다.
+    """Set the BEV lateral half-width before building the metric map.
+
+    실차 기본은 전방 0.15~1.40 m, 좌우 ±1.10 m 다. 코너 경계 p99가
+    |y|=1.11 m까지 도달한 실차 15도 bag 분석을 반영했다.
 
     좁은 창은 두 가지를 못 하게 한다.
 
@@ -1247,33 +1252,24 @@ def extract_drivable_center_path(drivable_bev):
     )]
 
 
-def make_planning_drivable_data(drivable_bev):
-    """Convert debug-oriented BEV pixels to vehicle-frame 1cm grid data."""
+def make_planning_drivable_data(drivable_bev, visible_bev=None):
+    """Convert BEV pixels to a vehicle-frame tri-state 1 cm grid.
 
-    reduced_bev = cv2.resize(
+    Values follow OccupancyGrid convention: 0=drivable, 100=observed
+    non-drivable, -1=outside the camera footprint. Legacy callers which omit
+    ``visible_bev`` retain the old behaviour and treat the whole canvas known.
+    """
+
+    if visible_bev is None:
+        visible_bev = np.ones_like(drivable_bev, dtype=np.uint8)
+    grid_values = encode_drivable_grid_values(
         drivable_bev,
-        (DRIVABLE_HEIGHT, DRIVABLE_WIDTH),
-        interpolation=cv2.INTER_AREA
+        visible_bev,
+        DRIVABLE_WIDTH,
+        DRIVABLE_HEIGHT,
+        DRIVABLE_MIN_COVERAGE,
     )
-    drivable = (
-        reduced_bev
-        >= int(round(255 * DRIVABLE_MIN_COVERAGE))
-    )
-
-    # BEV 영상은 위쪽이 먼 +x, 왼쪽이 +y이다.
-    # 판단제어 격자는 x가 내부 열, y가 행이며 둘 다
-    # 최솟값에서 시작하므로 두 축을 뒤집고 전치한다.
-    vehicle_grid = np.flip(
-        drivable,
-        axis=(0, 1)
-    ).T
-    grid_values = np.where(
-        vehicle_grid,
-        0,
-        100
-    ).astype(np.int8)
-    # rosidl_generator_py의 int8[] 필드가 직접 받는
-    # array('b')로 만들어 18,500개 Python int 리스트 변환을 피한다.
+    # rosidl_generator_py int8[] directly accepts array('b').
     grid_data = array("b")
     grid_data.frombytes(
         grid_values.reshape(-1).tobytes()
@@ -4298,7 +4294,8 @@ def main():
                 drivable_bev
             )
             drivable_data = make_planning_drivable_data(
-                drivable_bev
+                drivable_bev,
+                (bev_map_x >= 0.0) & (bev_map_y >= 0.0)
             )
             planning_message = make_planning_lane_message(
                 result,

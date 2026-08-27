@@ -45,6 +45,9 @@ constexpr float64 c_LANE_PICK_CLEARANCE_M = 0.1275;   // 0.0975 + 3 cm
 //: 이 거리 안의 장애물만 본다. 계획지평이 1.20 m 이고 그 밖의 콘은 다음
 //: 프레임에 다시 보인다.
 constexpr float64 c_LANE_PICK_HORIZON_M = 1.40;
+// Keep the selected cone until its centre is 20 cm behind base_link. This
+// prevents an early return to the centre while the vehicle body is still passing it.
+constexpr float64 c_LANE_PICK_REAR_HORIZON_M = -0.20;
 
 struct LanePickCandidate
 {
