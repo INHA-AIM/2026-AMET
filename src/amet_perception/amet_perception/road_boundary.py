@@ -2,9 +2,9 @@
 
 왜 필요한가
 -----------
-``PlanningLaneResult`` 에는 다섯 경로가 이미 있고 판제도 이미 소비한다
-(`white_center` -> `line1`/`line2` -> `white_left`/`white_right`, 그리고 외곽 경계로
-후보 경로의 포함 여부 검사). 그런데 ``road_sem_node`` 는 그 필드를 채우지 않아
+``PlanningLaneResult`` 에는 다섯 경로를 담는 legacy wire 필드가 이미 있다. 내부에서는
+이를 왼쪽 외곽 경계 -> 왼쪽 차로 중심 -> 트랙 중앙 -> 오른쪽 차로 중심 -> 오른쪽
+외곽 경계의 canonical 역할로 변환한다. 그런데 ``road_sem_node`` 는 그 필드를 채우지 않아
 **학습 모델의 강점이 판제 격자에만 들어가고 경로 선택에는 전혀 쓰이지 않았다.**
 
 여기서 마스크의 행별 좌·우 끝을 뽑아 경계 점열로 만들면, 그 뒤(안쪽으로 0.35/0.175
@@ -795,23 +795,16 @@ def _corridor_normals(corridor):
     return centre_xy, normals, bev.normalize_angle(heading)
 
 
-def corridor_to_five_lines(corridor, frame_sequence):
-    """Fill all five white paths from the one corridor curve.
+def corridor_to_track_paths(corridor, frame_sequence):
+    """Build the five canonical track roles from one corridor curve.
 
-    Planning in ``merge_logic`` picks a reference in the order yellow ->
-    white_center -> line1/line2 -> left/right, and checks containment with
-    left/right.  ``corridor_to_three_lines`` leaves centre and line1/line2
-    invalid on purpose, so a planner built around five paths falls straight
-    through to the boundaries.  This fills them from the same curve instead, so
-    every rung of that ladder describes the same road:
-
-        white_center      the corridor centre itself
-        line1 / line2     lane centres, half of each measured clearance out
+    Normal planning selects track_center or one of the two lane centres. The
+    outer paths are track boundaries used as the vehicle envelope, not ordinary
+    tracking candidates. All five are derived from the same local normals.
 
     The offsets use ``left_clearance_m`` / ``right_clearance_m`` per point, not a
-    fixed quarter of a nominal width -- the clearances are measured, and on a
-    road that is not symmetric under the car they are what keeps line1/line2
-    inside the boundaries the containment check uses.
+    fixed quarter of a nominal width. This keeps both lane centres inside the
+    measured boundaries when the road is asymmetric around the vehicle.
 
     Every path here is a rigid offset of one curve, so none of them can jump
     independently of the others.  That is the whole point: the old five fits
@@ -819,35 +812,55 @@ def corridor_to_five_lines(corridor, frame_sequence):
     boundaries it was checked against.
     """
 
-    empty = bev.empty_white_path_result()
     if not corridor.valid or len(corridor.points) < 2:
         return bev.LaneResult(
             False, int(frame_sequence), [], False, None, None,
             float(corridor.confidence), 0, 0,
-        ), bev.empty_white_lane_result()
+        ), bev.empty_track_path_set()
 
     centre_xy, normals, heading = _corridor_normals(corridor)
-    left, right, centre, line1, line2 = [], [], [], [], []
+    left_boundary = []
+    left_lane_center = []
+    track_center = []
+    right_lane_center = []
+    right_boundary = []
     for index, (xy_value, point) in enumerate(zip(centre_xy, corridor.points)):
         normal = normals[index]
-        left.append(bev.MetricPoint(*(xy_value + point.left_clearance_m * normal)))
-        right.append(bev.MetricPoint(*(xy_value - point.right_clearance_m * normal)))
-        centre.append(bev.MetricPoint(*xy_value))
-        line1.append(bev.MetricPoint(*(xy_value + 0.5 * point.left_clearance_m * normal)))
-        line2.append(bev.MetricPoint(*(xy_value - 0.5 * point.right_clearance_m * normal)))
+        left_boundary.append(
+            bev.MetricPoint(*(xy_value + point.left_clearance_m * normal)))
+        right_boundary.append(
+            bev.MetricPoint(*(xy_value - point.right_clearance_m * normal)))
+        track_center.append(bev.MetricPoint(*xy_value))
+        left_lane_center.append(
+            bev.MetricPoint(*(xy_value + 0.5 * point.left_clearance_m * normal)))
+        right_lane_center.append(
+            bev.MetricPoint(*(xy_value - 0.5 * point.right_clearance_m * normal)))
 
     lane = bev.LaneResult(
-        True, int(frame_sequence), list(centre), False, None, heading,
-        float(corridor.confidence), len(centre), len(centre),
+        True, int(frame_sequence), list(track_center), False, None, heading,
+        float(corridor.confidence), len(track_center), len(track_center),
     )
-    boundary = bev.WhiteLaneResult(
-        bev.WhitePathResult(True, left, heading),
-        bev.WhitePathResult(True, right, heading),
-        bev.WhitePathResult(True, list(centre), heading),
-        bev.WhitePathResult(True, line1, heading),
-        bev.WhitePathResult(True, line2, heading),
+    boundary = bev.TrackPathSet(
+        left_track_boundary=bev.WhitePathResult(True, left_boundary, heading),
+        left_lane_center=bev.WhitePathResult(True, left_lane_center, heading),
+        track_center=bev.WhitePathResult(True, list(track_center), heading),
+        right_lane_center=bev.WhitePathResult(True, right_lane_center, heading),
+        right_track_boundary=bev.WhitePathResult(True, right_boundary, heading),
     )
     return lane, boundary
+
+
+def corridor_to_five_lines(corridor, frame_sequence):
+    """Compatibility adapter for offline tools that still expect legacy names."""
+
+    lane, paths = corridor_to_track_paths(corridor, frame_sequence)
+    return lane, bev.WhiteLaneResult(
+        paths.left_track_boundary,
+        paths.right_track_boundary,
+        paths.track_center,
+        paths.left_lane_center,
+        paths.right_lane_center,
+    )
 
 
 def corridor_to_three_lines(corridor, frame_sequence):

@@ -71,30 +71,27 @@ amet_planning_control:
     enable_avoidance: true
     start_signal_topic: /traffic_light/green_flag
 
-    # Local planning
-    candidate_path_count: 11
-    lateral_sample_spacing_m: 0.06
-    planning_horizon_m: 1.20
-    path_sample_spacing_m: 0.04
-    center_offset_weight: 1.0
-    smoothness_weight: 0.15
-    drivable_area_weight: 5.0
-    obstacle_collision_weight: 100.0
-    boundary_overrun_m: 0.04
-    avoidance_direction_weight: 2.0
-    obstacle_path_influence_m: 0.25
-    obstacle_preparation_distance_m: 0.15
-    minimum_lateral_shift_length_m: 0.40
-    long_preview_horizon_m: 1.80
-    preview_cost_spread_candidates: 2
-    preview_cost_spread_decay: 0.65
+    # Track envelope and obstacle clearance are independent.
     vehicle_half_length_m: 0.135
     vehicle_half_width_m: 0.0975
-    clearance_margin_m: 0.05
+    road_edge_margin_m: 0.0
+    obstacle_clearance_margin_m: 0.03
     avoidance_activation_x_m: 1.40
     avoidance_confirm_frames: 2
     pass_confirm_frames: 2
     obstacle_match_distance_m: 0.30
+
+    # Sparse perception points -> vehicle-anchored, curvature-limited path.
+    enable_path_conditioner: true
+    conditioned_path_point_count: 21
+    path_anchor_distance_m: 0.20
+    path_steering_margin_deg: 2.0
+    enable_path_memory: true
+    path_memory_sec: 0.40
+    path_memory_minimum_horizon_m: 0.45
+    path_memory_append_gap_m: 0.03
+    path_memory_max_pose_jump_m: 0.50
+    path_memory_max_yaw_jump_deg: 45.0
 
     # Vehicle geometry
     wheelbase_m: 0.18
@@ -112,12 +109,11 @@ amet_planning_control:
     maximum_speed_mps: 2.0
     maximum_acceleration_mps2: 0.25
     maximum_deceleration_mps2: 0.50
-    # 0.40 이면 순항 0.30 에서 곡률 감속이 **한 번도 안 걸린다** — 조향 한계
-    # 20deg 에서도 상한이 0.44 m/s 다. 0.20 이면 20deg 에서 0.31, 10deg 에서
-    # 0.45 로, 급코너에서만 실제로 줄어든다. minimum_speed_mps 가 하한을 잡아
-    # 기어가지는 않는다. (has_corner 기반 corner_speed 는 코리도가 항상
-    #  has_corner=false 를 내므로 걸리지 않는다 — 감속은 곡률 쪽만 남았다.)
-    maximum_lateral_acceleration_mps2: 0.20
+    # 현재는 출력 조향각에서 역산한 곡률의 최후 안전 상한이다.
+    # 최대 1.0 m/s·20deg에서 예상 횡가속도가 약 2.02 m/s^2이므로
+    # 2.5는 정상 영역에서 개입하지 않는 느슨한 보호치다. 이후 주 감속은
+    # 별도의 전방 경로 곡률 기반 속도 계획이 담당한다.
+    maximum_lateral_acceleration_mps2: 2.50
 
     # Lane acceptance
     minimum_confidence: 0.0
@@ -129,6 +125,13 @@ amet_planning_control:
     # 0.006 m = 6 mm. Increase this if steering becomes noisy.
     corner_lookahead_m: 0.006
 
+    # 6단계: 실제 /cmd_vel은 그대로 두고 Adaptive Pure Pursuit를 shadow 비교한다.
+    enable_pure_pursuit_shadow: true
+    pure_pursuit_shadow_topic: /amet/control/cmd_vel_pp_shadow
+    pure_pursuit_lookahead_min_m: 0.25
+    pure_pursuit_lookahead_max_m: 0.45
+    pure_pursuit_lookahead_speed_gain_sec: 0.45
+
     # Advanced Stanley
     stanley_gain_low_speed: 1.4
     stanley_gain_high_speed: 0.1
@@ -139,4 +142,4 @@ amet_planning_control:
     # Steering / yaw limits
     maximum_steering_angle_rad: 0.349066
     maximum_steering_rate_rps: 1.5
-    maximum_yaw_rate_rps: 0.40
+    maximum_yaw_rate_rps: 2.50

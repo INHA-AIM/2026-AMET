@@ -11,7 +11,7 @@ enum class AvoidancePhase {kIdle, kCandidate, kAvoiding, kPassConfirm};
 
 struct AvoidanceDecision
 {
-  LanePickResult pick;
+  TrackPathPickResult pick;
   AvoidancePhase phase{AvoidancePhase::kIdle};
   bool safe_to_drive{false};
   bool active{false};
@@ -20,7 +20,7 @@ struct AvoidanceDecision
 };
 
 // 후보 경로를 따라 차체 직사각형을 움직였을 때 모든 obstacle 안전 원과
-// clearance_margin_m 이상 떨어지는지 검사한다. 경로 앞에는 현재 차량 pose를
+// obstacle_clearance_margin_m 이상 떨어지는지 검사한다. 경로 앞에는 현재 차량 pose를
 // 붙이고 2 cm 이하 간격으로 보간해 경로점 사이의 충돌도 놓치지 않는다.
 [[nodiscard]] bool IsSweptVehiclePathClear(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles,
@@ -32,7 +32,7 @@ class ObstacleAvoidanceLatch
 {
 public:
   [[nodiscard]] AvoidanceDecision Update(
-    const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
+    const PerceivedTrackGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
     const PlanningParameters & parameters, uint64 obstacle_sequence,
     float64 observation_time_sec, float64 speed_mps, float64 yaw_rate_rps,
     float64 wheelbase_m);
@@ -51,7 +51,7 @@ private:
 
   bool has_active_target_{false};
   Obstacle2D active_target_;
-  LaneSource held_source_{LaneSource::kNone};
+  TrackPathRole held_role_{TrackPathRole::kNone};
   float64 held_offset_m_{0.0};
   bool has_previous_active_range_{false};
   float64 previous_active_range_m_{0.0};

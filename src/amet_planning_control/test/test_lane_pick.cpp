@@ -30,15 +30,14 @@ PlanningLane StraightLane(double y, double from = 0.20, double to = 1.20)
 }
 
 // 코리도가 내는 것과 같은 다섯 경로: 한 곡선의 평행 이동.
-PerceivedLaneGeometry FiveLines(double centre = 0.0, double half = 0.36)
+PerceivedTrackGeometry FiveLines(double centre = 0.0, double half = 0.36)
 {
-  PerceivedLaneGeometry lanes;
-  lanes.yellow = StraightLane(centre);
-  lanes.white_center = StraightLane(centre);
-  lanes.white_line1 = StraightLane(centre + half / 2.0);
-  lanes.white_line2 = StraightLane(centre - half / 2.0);
-  lanes.white_left = StraightLane(centre + half);
-  lanes.white_right = StraightLane(centre - half);
+  PerceivedTrackGeometry lanes;
+  lanes.track_center = StraightLane(centre);
+  lanes.left_lane_center = StraightLane(centre + half / 2.0);
+  lanes.right_lane_center = StraightLane(centre - half / 2.0);
+  lanes.left_track_boundary = StraightLane(centre + half);
+  lanes.right_track_boundary = StraightLane(centre - half);
   return lanes;
 }
 
@@ -64,9 +63,9 @@ std::vector<Obstacle2D> Cone(double x, double y, double radius = 0.13)
 TEST(LanePick, EmptyRoadFollowsTheCentre)
 {
   const auto lanes = FiveLines();
-  const auto pick = PickLane(lanes, {}, PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, {}, PlanningParameters{});
   ASSERT_TRUE(pick.valid);
-  EXPECT_EQ(pick.source, LaneSource::kYellow);
+  EXPECT_EQ(pick.role, TrackPathRole::kTrackCenter);
 }
 
 TEST(LanePick, ConeOffCentreMovesToTheNearestClearLane)
@@ -74,19 +73,20 @@ TEST(LanePick, ConeOffCentreMovesToTheNearestClearLane)
   auto lanes = FiveLines();
   lanes.drivable_grid = WideOpenGrid();
   // 콘이 왼쪽으로 살짝 치우치면 오른쪽 차로 중심이면 충분하다.
-  const auto pick = PickLane(lanes, Cone(0.70, +0.10), PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, Cone(0.70, +0.10), PlanningParameters{});
   ASSERT_TRUE(pick.valid);
-  EXPECT_EQ(pick.source, LaneSource::kWhiteLine2);
+  EXPECT_EQ(pick.role, TrackPathRole::kRightLaneCenter);
 }
 
-TEST(LanePick, ConeOnTheCentreFallsOutToABoundary)
+TEST(LanePick, ConeOnTheCentreUsesAnInsetEmergencyLimitNotTheBoundary)
 {
   auto lanes = FiveLines();
   lanes.drivable_grid = WideOpenGrid();
-  const auto pick = PickLane(lanes, Cone(0.70, 0.0), PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, Cone(0.70, 0.0), PlanningParameters{});
   ASSERT_TRUE(pick.valid);
-  EXPECT_TRUE(pick.source == LaneSource::kWhiteLeft ||
-    pick.source == LaneSource::kWhiteRight);
+  EXPECT_TRUE(pick.role == TrackPathRole::kLeftEmergencyLimit ||
+    pick.role == TrackPathRole::kRightEmergencyLimit);
+  EXPECT_NEAR(std::abs(pick.lane.path.front().y), 0.36 - 0.0975, 1.0e-6);
 }
 
 TEST(LanePick, ObstacleOffTheRoadIsIgnored)
@@ -102,21 +102,72 @@ TEST(LanePick, ObstacleOffTheRoadIsIgnored)
     }
   }
   lanes.drivable_grid = grid;
-  const auto pick = PickLane(lanes, Cone(0.70, +0.60), PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, Cone(0.70, +0.60), PlanningParameters{});
   ASSERT_TRUE(pick.valid);
   EXPECT_EQ(pick.obstacles_seen, 1U);
   EXPECT_EQ(pick.obstacles_on_road, 0U);
-  EXPECT_EQ(pick.source, LaneSource::kYellow);   // 벽·관중은 진로를 바꾸지 않는다
+  EXPECT_EQ(pick.role, TrackPathRole::kTrackCenter);   // 벽·관중은 진로를 바꾸지 않는다
+}
+
+TEST(LanePick, SemanticConeHoleCannotHideAnObstacleInsideTrackBoundaries)
+{
+  auto lanes = FiveLines();
+  auto grid = WideOpenGrid();
+  const double x = 0.70;
+  const double y = 0.10;
+  const auto xi = static_cast<std::size_t>((x - grid.x_min_m) / grid.resolution_m);
+  const auto yi = static_cast<std::size_t>((y - grid.y_min_m) / grid.resolution_m);
+  grid.data[yi * grid.width + xi] = 100;  // 콘을 road가 아닌 것으로 잘 분할한 셀
+  lanes.drivable_grid = grid;
+
+  const auto pick = PickTrackPath(lanes, Cone(x, y), PlanningParameters{});
+  ASSERT_TRUE(pick.valid);
+  EXPECT_EQ(pick.obstacles_on_road, 1U);
+  EXPECT_NE(pick.role, TrackPathRole::kTrackCenter);
+}
+
+TEST(LanePick, GridFallbackLooksAroundAClassifiedConeHole)
+{
+  auto lanes = FiveLines();
+  lanes.left_track_boundary = PlanningLane{};
+  lanes.right_track_boundary = PlanningLane{};
+  auto grid = WideOpenGrid();
+  const double x = 0.70;
+  const double y = 0.10;
+  const auto xi = static_cast<std::size_t>((x - grid.x_min_m) / grid.resolution_m);
+  const auto yi = static_cast<std::size_t>((y - grid.y_min_m) / grid.resolution_m);
+  grid.data[yi * grid.width + xi] = 100;
+  lanes.drivable_grid = grid;
+
+  const auto pick = PickTrackPath(lanes, Cone(x, y), PlanningParameters{});
+  ASSERT_TRUE(pick.valid);
+  EXPECT_EQ(pick.obstacles_on_road, 1U);
+  EXPECT_NE(pick.role, TrackPathRole::kTrackCenter);
+}
+
+TEST(LanePick, GridFallbackRejectsAConfirmedSolidNonDrivableArea)
+{
+  auto lanes = FiveLines();
+  lanes.left_track_boundary = PlanningLane{};
+  lanes.right_track_boundary = PlanningLane{};
+  auto grid = WideOpenGrid();
+  grid.data.assign(grid.width * grid.height, 100);
+  lanes.drivable_grid = grid;
+
+  const auto pick = PickTrackPath(lanes, Cone(0.70, 0.10), PlanningParameters{});
+  ASSERT_TRUE(pick.valid);
+  EXPECT_EQ(pick.obstacles_on_road, 0U);
+  EXPECT_EQ(pick.role, TrackPathRole::kTrackCenter);
 }
 
 TEST(LanePick, ObstacleBeyondTheHorizonIsIgnored)
 {
   auto lanes = FiveLines();
   lanes.drivable_grid = WideOpenGrid();
-  const auto pick = PickLane(lanes, Cone(3.00, 0.0), PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, Cone(3.00, 0.0), PlanningParameters{});
   ASSERT_TRUE(pick.valid);
   EXPECT_EQ(pick.obstacles_on_road, 0U);
-  EXPECT_EQ(pick.source, LaneSource::kYellow);
+  EXPECT_EQ(pick.role, TrackPathRole::kTrackCenter);
 }
 
 TEST(LanePick, InvalidGridKeepsEveryObstacle)
@@ -124,10 +175,10 @@ TEST(LanePick, InvalidGridKeepsEveryObstacle)
   // 인지가 죽었을 때 회피를 조용히 끄는 것보다 과하게 피하는 편이 낫다.
   auto lanes = FiveLines();
   lanes.drivable_grid = DrivableGrid{};
-  const auto pick = PickLane(lanes, Cone(0.70, +0.10), PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, Cone(0.70, +0.10), PlanningParameters{});
   ASSERT_TRUE(pick.valid);
   EXPECT_EQ(pick.obstacles_on_road, 1U);
-  EXPECT_NE(pick.source, LaneSource::kYellow);
+  EXPECT_NE(pick.role, TrackPathRole::kTrackCenter);
 }
 
 TEST(LanePick, UnknownGridCellKeepsTheObstacle)
@@ -136,25 +187,25 @@ TEST(LanePick, UnknownGridCellKeepsTheObstacle)
   auto grid = WideOpenGrid();
   grid.data.assign(grid.width * grid.height, -1);  // camera-unseen, not off-road
   lanes.drivable_grid = grid;
-  const auto pick = PickLane(lanes, Cone(0.70, +0.10), PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, Cone(0.70, +0.10), PlanningParameters{});
   ASSERT_TRUE(pick.valid);
   EXPECT_EQ(pick.obstacles_on_road, 1U);
-  EXPECT_NE(pick.source, LaneSource::kYellow);
+  EXPECT_NE(pick.role, TrackPathRole::kTrackCenter);
 }
 
 TEST(LanePick, KeepsConeUntilTwentyCentimetresBehindBaseLink)
 {
   auto lanes = FiveLines();
   lanes.drivable_grid = WideOpenGrid();
-  const auto just_behind = PickLane(lanes, Cone(-0.10, 0.0, 0.20), PlanningParameters{});
+  const auto just_behind = PickTrackPath(lanes, Cone(-0.10, 0.0, 0.20), PlanningParameters{});
   EXPECT_EQ(just_behind.obstacles_on_road, 1U);
-  const auto passed = PickLane(lanes, Cone(-0.21, 0.0, 0.20), PlanningParameters{});
+  const auto passed = PickTrackPath(lanes, Cone(-0.21, 0.0, 0.20), PlanningParameters{});
   EXPECT_EQ(passed.obstacles_on_road, 0U);
 }
 
 TEST(LanePick, NoLaneAtAllIsNotAPick)
 {
-  const auto pick = PickLane(PerceivedLaneGeometry{}, {}, PlanningParameters{});
+  const auto pick = PickTrackPath(PerceivedTrackGeometry{}, {}, PlanningParameters{});
   EXPECT_FALSE(pick.valid);
 }
 
@@ -168,7 +219,7 @@ TEST(LanePick, PicksLeastBadWhenNothingIsClear)
     wall.push_back(Obstacle2D{static_cast<std::size_t>(index + 4), 0.70,
         0.09 * index, 0.13});
   }
-  const auto pick = PickLane(lanes, wall, PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, wall, PlanningParameters{});
   ASSERT_TRUE(pick.valid);   // 멈추는 것보다 스쳐 지나는 편이 낫다
 }
 
@@ -179,7 +230,7 @@ TEST(LanePick, ClearanceSubtractsTheObstacleRadius)
   EXPECT_NEAR(clearance, 0.30 - 0.13, 1.0e-6);
   // 문턱은 차 반폭 + 마진이지 콘 반경을 다시 더한 값이 아니다.
   PlanningParameters parameters;
-  EXPECT_DOUBLE_EQ(RequiredPathClearance(parameters), 0.0975 + 0.05);
+  EXPECT_DOUBLE_EQ(RequiredPathClearance(parameters), 0.0975 + 0.03);
 }
 
 TEST(LanePick, ClearanceUsesSegmentsNotJustVertices)

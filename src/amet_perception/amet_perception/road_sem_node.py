@@ -77,7 +77,7 @@ class RoadSemNode(Node):
             self.get_logger().warning("OMP_WAIT_POLICY is not passive")
 
         # Path and drivable grid must share one exact vehicle-frame projection.
-        # 시맨틱 마스크에서 다섯 경로를 만들어 **그림자 토픽에만** 실어 보낸다.
+        # 시맨틱 마스크에서 5개 track role을 만들어 planning 토픽에 실어 보낸다.
         # HSV 를 만드는 bev_node 의 /amet/perception/planning_lane 은 건드리지 않는다 —
         # 두 소스를 같은 계약으로 나란히 두고 비교하는 것이 목적이다.
         self._corridor_width = float(parameter("road_width_m", 0.70).value)
@@ -245,7 +245,7 @@ class RoadSemNode(Node):
         if self._publisher is not None:
             drivable_data = lane_cv.make_planning_drivable_data(
                 drivable_bev, self._visible_bev)
-            white_result = None
+            track_paths = None
             boundary_detail = {}
             if self._publish_boundary_paths:
                 # **BEV가 아니라 이미지 마스크**에서 뽑는다. 이미지 경계를
@@ -254,7 +254,7 @@ class RoadSemNode(Node):
                 # 폭 0.7 m 가 나머지를 정하므로 다섯이 모두 나오고, 같은 곡선의
                 # 평행 이동이라 길이와 곡률이 서로 어긋나지 않는다.
                 centre_points = lane_result.path if lane_result.valid else None
-                # 다섯 경로가 **한 곡선의 강체 오프셋**이다. 선마다 y = cubic(x)
+                # 5개 track role이 **한 곡선의 강체 오프셋**이다. 역할마다 y = cubic(x)
                 # 를 따로 맞추던 예전 방식은 가까운 점선 하나나 세로에 가까운
                 # 코너에서 계수가 크게 흔들렸다 — 20260826_023842 에서 heading
                 # 이 60 도를 넘은 프레임이 유효 프레임의 9.4%, 최대 99.9 도,
@@ -262,16 +262,15 @@ class RoadSemNode(Node):
                 # 고정한 parametric 곡선은 수직 코너에서도 특이해지지 않는다.
                 corridor, boundary_detail = road_boundary.build_three_line_corridor(
                     road_mask, centre_points, lane_width_m=self._corridor_width)
-                corridor_lane, corridor_white = road_boundary.corridor_to_five_lines(
+                corridor_lane, corridor_paths = road_boundary.corridor_to_track_paths(
                     corridor, lane_result.frame_sequence)
                 if corridor_lane.valid:
-                    # 중앙선도 같이 바꾼다. 판제는 기준경로를 yellow 부터
-                    # 고르므로, 중앙이 예전 피팅이면 안정된 다섯 경로는 끝내
-                    # 선택되지 않는다.
+                    # Primary path도 같은 track_center로 바꿔 wire field 간 형상이
+                    # 서로 달라지지 않게 한다.
                     lane_result = corridor_lane
-                    white_result = corridor_white
+                    track_paths = corridor_paths
             planning_message = lane_cv.make_planning_lane_message(
-                lane_result, drivable_data, white_result
+                lane_result, drivable_data, track_paths
             )
             self._publisher.publish(planning_message)
         finished = time.perf_counter()
@@ -293,11 +292,11 @@ class RoadSemNode(Node):
             "lane_valid": bool(lane_result.valid),
             "lane_confidence": round(float(lane_result.confidence), 3),
             "boundary": {
-                "left": bool(planning_message.white_left_valid),
-                "right": bool(planning_message.white_right_valid),
-                "center": bool(planning_message.white_center_valid),
-                "line1": bool(planning_message.white_line1_valid),
-                "line2": bool(planning_message.white_line2_valid),
+                "left_track_boundary": bool(planning_message.white_left_valid),
+                "left_lane_center": bool(planning_message.white_line1_valid),
+                "track_center": bool(planning_message.white_center_valid),
+                "right_lane_center": bool(planning_message.white_line2_valid),
+                "right_track_boundary": bool(planning_message.white_right_valid),
                 **boundary_detail,
             },
             **detail,

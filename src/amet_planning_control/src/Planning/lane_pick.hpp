@@ -5,7 +5,9 @@
 
 #include "Global/global.hpp"
 
-// 다섯 경로 중 하나를 고르는 것으로 회피를 끝낸다.
+// 인지가 제공한 세 주행 중심 경로 중 하나를 고른다. 좌우 외곽 경계는 직접
+// 추종하지 않고 차량 footprint가 머물 수 있는 envelope와, 안전 경로가 전혀
+// 없을 때의 emergency limit 생성에만 사용한다.
 //
 // 왜 후보 격자를 만들지 않나
 // --------------------------
@@ -15,18 +17,9 @@
 // 빈 배열이었다(20260826_023842 에서 787 개 메시지 전부). 즉 그 정교함은 값을
 // 치르기만 하고 쓰인 적이 없다.
 //
-// 인지가 이미 한 곡선에서 다섯 경로를 평행 이동으로 내주므로, 후보를 다시 만드는
-// 것은 같은 일을 두 번 하는 것이다. 다섯 중에서 고르면 충분하다:
-//
-//     콘 y   쓸 수 있는 선                선택(|y| 최소)
-//     0.00   left, right                 left
-//     0.06   line2, left, right          line2
-//     0.18   line2, right                line2
-//     0.24   centre, line2, right        centre
-//
-// 콘 안전반경 0.14 m 에 차 반폭 0.0975 m 를 더한 0.2375 m 가 기본 횡거리이고,
-// 이탈 판정은 중심선 기준 |lateral| > 0.4125 m 이므로 다섯 경로(최대 |0.36|)는
-// 모두 합법이다. 바퀴 하나가 경계선을 밟는 것은 이탈이 아니다.
+// 인지가 이미 같은 corridor에서 track_center와 좌우 차로 중심을 내주므로 후보를
+// 11개로 다시 생성하지 않는다. 정상 후보는 세 중심선뿐이며 외곽 경계 자체를
+// 차량 중심 경로로 사용하지 않는다.
 //
 // 장애물은 road 마스크로 거른다
 // -----------------------------
@@ -38,7 +31,8 @@
 //: 필요한 여유. **차 반폭 + 여유 마진**이지 콘 반경을 포함하지 않는다 —
 //: PathObstacleClearance 가 이미 장애물 반경을 빼고 돌려주기 때문이다. 처음에
 //: 0.2375(=콘 안전반경 0.14 + 차 반폭 0.0975)를 넣으면 반경을 두 번
-//: 세게 된다. 실제 문턱은 YAML의 vehicle_half_width + clearance_margin이고
+//: 세게 된다. 실제 문턱은 YAML의 vehicle_half_width +
+//: obstacle_clearance_margin이고
 //: obstacle.radius는 PathObstacleClearance가 한 번만 뺀다.
 //: 이 거리 안의 장애물만 본다. 계획지평이 1.20 m 이고 그 밖의 콘은 다음
 //: 프레임에 다시 보인다.
@@ -47,42 +41,45 @@ constexpr float64 c_LANE_PICK_HORIZON_M = 1.40;
 // prevents an early return to the centre while the vehicle body is still passing it.
 constexpr float64 c_LANE_PICK_REAR_HORIZON_M = -0.20;
 
-struct LanePickCandidate
+struct TrackPathCandidate
 {
-  LaneSource source{LaneSource::kNone};
-  const PlanningLane * lane{nullptr};
+  TrackPathRole role{TrackPathRole::kNone};
+  PlanningLane lane;
   float64 mean_abs_offset_m{0.0};
   float64 mean_offset_m{0.0};
   float64 obstacle_clearance_m{0.0};
+  bool inside_road_envelope{false};
   bool clear{false};
 };
 
-struct LanePickResult
+struct TrackPathPickResult
 {
   bool valid{false};
-  LaneSource source{LaneSource::kNone};
+  TrackPathRole role{TrackPathRole::kNone};
   PlanningLane lane;
   std::size_t obstacles_on_road{0};
   std::size_t obstacles_seen{0};
-  std::vector<LanePickCandidate> candidates;
+  std::vector<TrackPathCandidate> candidates;
 };
 
 // 후보가 안전하다고 인정되는 obstacle 원 외곽부터 차량 중심경로까지의 거리.
 // obstacle.radius는 PathObstacleClearance에서 이미 빠진다.
 [[nodiscard]] float64 RequiredPathClearance(const PlanningParameters & parameters);
 
-// road 격자 안에 중심이 있는 장애물만 남긴다. 격자가 무효면 전부 남긴다 —
-// 인지가 죽었을 때 회피를 조용히 끄는 것보다 과하게 피하는 편이 낫다.
+// 다섯 경로의 외곽 경계로 도로 위 장애물을 우선 판정한다. 시맨틱 모델은
+// 콘 중심을 정확히 non-drivable로 분할하므로 grid 한 셀만 보면 잘 검출한
+// 콘을 도로 밖으로 버리게 된다. 경계를 쓸 수 없거나 종방향 범위 밖이면
+// 장애물 원 주변의 grid를 보조로 쓴다. 모르는 경우는 보수적으로 남긴다.
 [[nodiscard]] std::vector<Obstacle2D> KeepObstaclesOnRoad(
-  const std::vector<Obstacle2D> & obstacles, const DrivableGrid & grid);
+  const std::vector<Obstacle2D> & obstacles, const PerceivedTrackGeometry & lanes);
 
 // 경로에서 장애물 원까지의 최소 여유. 장애물이 없으면 무한대를 뜻하는 큰 값.
 [[nodiscard]] float64 PathObstacleClearance(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles);
 
 // 다섯 경로 중 장애물을 비켜가면서 중앙에서 가장 가까운 것.
-[[nodiscard]] LanePickResult PickLane(
-  const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
+[[nodiscard]] TrackPathPickResult PickTrackPath(
+  const PerceivedTrackGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters);
 
 #endif  // AMET_PLANNING_CONTROL__PLANNING__LANE_PICK_HPP_

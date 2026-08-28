@@ -13,27 +13,41 @@ PlanningLane StraightLane(double y)
   return lane;
 }
 
-PerceivedLaneGeometry LaneGeometry()
+PerceivedTrackGeometry LaneGeometry()
 {
-  PerceivedLaneGeometry lanes;
-  lanes.yellow = StraightLane(0.0);
-  lanes.white_left = StraightLane(0.35);
-  lanes.white_line1 = StraightLane(0.175);
-  lanes.white_center = StraightLane(0.0);
-  lanes.white_line2 = StraightLane(-0.175);
-  lanes.white_right = StraightLane(-0.35);
+  PerceivedTrackGeometry lanes;
+  lanes.track_center = StraightLane(0.0);
+  lanes.left_track_boundary = StraightLane(0.35);
+  lanes.left_lane_center = StraightLane(0.175);
+  lanes.right_lane_center = StraightLane(-0.175);
+  lanes.right_track_boundary = StraightLane(-0.35);
   return lanes;
 }
 }
 
 
 
-TEST(Planning, CandidateCountMustBeOdd)
+TEST(Planning, NegativeRoadEdgeMarginIsRejected)
 {
-  PlanningParameters p; p.candidate_path_count = 8;
+  PlanningParameters p; p.road_edge_margin_m = -0.01;
   EXPECT_THROW(ValidatePlanningParameters(p), std::invalid_argument);
 }
 
+TEST(Planning, TrackCentreFitsInsideStraightBoundaries)
+{
+  const auto lanes = LaneGeometry();
+  EXPECT_TRUE(IsTrackPathInsideEnvelope(
+    lanes.track_center, lanes.left_track_boundary, lanes.right_track_boundary,
+    PlanningParameters{}));
+}
+
+TEST(Planning, BoundaryItselfIsNotAValidVehicleCentrePath)
+{
+  const auto lanes = LaneGeometry();
+  EXPECT_FALSE(IsTrackPathInsideEnvelope(
+    lanes.left_track_boundary, lanes.left_track_boundary, lanes.right_track_boundary,
+    PlanningParameters{}));
+}
 
 
 

@@ -17,15 +17,14 @@ PlanningLane StraightLane(double y)
   return lane;
 }
 
-PerceivedLaneGeometry FiveLines()
+PerceivedTrackGeometry FiveLines()
 {
-  PerceivedLaneGeometry lanes;
-  lanes.yellow = StraightLane(0.0);
-  lanes.white_center = StraightLane(0.0);
-  lanes.white_line1 = StraightLane(+0.18);
-  lanes.white_line2 = StraightLane(-0.18);
-  lanes.white_left = StraightLane(+0.36);
-  lanes.white_right = StraightLane(-0.36);
+  PerceivedTrackGeometry lanes;
+  lanes.track_center = StraightLane(0.0);
+  lanes.left_lane_center = StraightLane(+0.18);
+  lanes.right_lane_center = StraightLane(-0.18);
+  lanes.left_track_boundary = StraightLane(+0.36);
+  lanes.right_track_boundary = StraightLane(-0.36);
   return lanes;
 }
 
@@ -35,7 +34,7 @@ Obstacle2D Cone(double x, double y, std::size_t id = 0U)
 }
 
 AvoidanceDecision Step(
-  ObstacleAvoidanceLatch & latch, const PerceivedLaneGeometry & lanes,
+  ObstacleAvoidanceLatch & latch, const PerceivedTrackGeometry & lanes,
   const std::vector<Obstacle2D> & obstacles, uint64 sequence)
 {
   return latch.Update(
@@ -49,30 +48,29 @@ TEST(AvoidanceLatch, RequiresTwoDistinctLidarScansBeforeChangingLane)
 {
   ObstacleAvoidanceLatch latch;
   const auto lanes = FiveLines();
-  const auto first = Step(latch, lanes, {Cone(1.0, 0.0)}, 1U);
+  const auto first = Step(latch, lanes, {Cone(1.0, -0.08)}, 1U);
   EXPECT_EQ(first.phase, AvoidancePhase::kCandidate);
   EXPECT_FALSE(first.active);
-  EXPECT_EQ(first.pick.source, LaneSource::kYellow);
+  EXPECT_EQ(first.pick.role, TrackPathRole::kTrackCenter);
 
   // 같은 sequence로 20 Hz control timer만 한 번 더 돌아도 확인 횟수는 안 는다.
-  const auto repeated = Step(latch, lanes, {Cone(1.0, 0.0)}, 1U);
+  const auto repeated = Step(latch, lanes, {Cone(1.0, -0.08)}, 1U);
   EXPECT_EQ(repeated.phase, AvoidancePhase::kCandidate);
-  EXPECT_EQ(repeated.pick.source, LaneSource::kYellow);
+  EXPECT_EQ(repeated.pick.role, TrackPathRole::kTrackCenter);
 
-  const auto confirmed = Step(latch, lanes, {Cone(1.0, 0.0)}, 2U);
+  const auto confirmed = Step(latch, lanes, {Cone(1.0, -0.08)}, 2U);
   EXPECT_TRUE(confirmed.active);
   EXPECT_EQ(confirmed.phase, AvoidancePhase::kAvoiding);
-  EXPECT_NE(confirmed.pick.source, LaneSource::kYellow);
-  EXPECT_NE(confirmed.pick.source, LaneSource::kWhiteCenter);
+  EXPECT_NE(confirmed.pick.role, TrackPathRole::kTrackCenter);
 }
 
 TEST(AvoidanceLatch, DoesNotReturnToCentreBeforeOriginalConeIsPassed)
 {
   ObstacleAvoidanceLatch latch;
   const auto lanes = FiveLines();
-  Step(latch, lanes, {Cone(0.80, 0.0)}, 1U);
-  const auto activated = Step(latch, lanes, {Cone(0.78, 0.0)}, 2U);
-  ASSERT_EQ(activated.pick.source, LaneSource::kWhiteLeft);
+  Step(latch, lanes, {Cone(0.80, -0.08)}, 1U);
+  const auto activated = Step(latch, lanes, {Cone(0.78, -0.08)}, 2U);
+  ASSERT_EQ(activated.pick.role, TrackPathRole::kLeftEmergencyLimit);
 
   const std::vector<Obstacle2D> active_motion = {
     Cone(0.55, -0.15), Cone(0.30, -0.28), Cone(0.05, -0.34), Cone(-0.10, -0.34)};
@@ -81,7 +79,7 @@ TEST(AvoidanceLatch, DoesNotReturnToCentreBeforeOriginalConeIsPassed)
     const auto decision = Step(
       latch, lanes, {active, Cone(1.20, 0.0, 1U)}, sequence++);
     EXPECT_TRUE(decision.active);
-    EXPECT_EQ(decision.pick.source, LaneSource::kWhiteLeft);
+    EXPECT_EQ(decision.pick.role, TrackPathRole::kLeftEmergencyLimit);
   }
 }
 
@@ -89,8 +87,8 @@ TEST(AvoidanceLatch, ConfirmedNextConeTransfersWithoutCentreReturn)
 {
   ObstacleAvoidanceLatch latch;
   const auto lanes = FiveLines();
-  Step(latch, lanes, {Cone(0.80, 0.0)}, 1U);
-  Step(latch, lanes, {Cone(0.78, 0.0)}, 2U);
+  Step(latch, lanes, {Cone(0.80, -0.08)}, 1U);
+  Step(latch, lanes, {Cone(0.78, -0.08)}, 2U);
 
   const std::vector<Obstacle2D> active_motion = {
     Cone(0.55, -0.15), Cone(0.30, -0.28), Cone(0.05, -0.34),
@@ -98,19 +96,21 @@ TEST(AvoidanceLatch, ConfirmedNextConeTransfersWithoutCentreReturn)
   AvoidanceDecision decision;
   uint64 sequence = 3U;
   for (const auto & active : active_motion) {
-    decision = Step(latch, lanes, {active, Cone(1.20, 0.0, 1U)}, sequence++);
+    // 다음 콘도 현재 회피 경로와 같은 쪽을 비우므로 중앙 복귀 없이 같은
+    // left emergency limit로 넘겨받을 수 있다.
+    decision = Step(latch, lanes, {active, Cone(1.20, -0.08, 1U)}, sequence++);
   }
   EXPECT_TRUE(decision.active);
   EXPECT_EQ(decision.phase, AvoidancePhase::kAvoiding);
-  EXPECT_EQ(decision.pick.source, LaneSource::kWhiteLeft);
+  EXPECT_EQ(decision.pick.role, TrackPathRole::kLeftEmergencyLimit);
 }
 
 TEST(AvoidanceLatch, ReturnsToCentreOnlyAfterTwoSafePassScans)
 {
   ObstacleAvoidanceLatch latch;
   const auto lanes = FiveLines();
-  Step(latch, lanes, {Cone(0.80, 0.0)}, 1U);
-  Step(latch, lanes, {Cone(0.78, 0.0)}, 2U);
+  Step(latch, lanes, {Cone(0.80, -0.08)}, 1U);
+  Step(latch, lanes, {Cone(0.78, -0.08)}, 2U);
   Step(latch, lanes, {Cone(0.55, -0.15)}, 3U);
   Step(latch, lanes, {Cone(0.30, -0.28)}, 4U);
   Step(latch, lanes, {Cone(0.05, -0.34)}, 5U);
@@ -118,12 +118,12 @@ TEST(AvoidanceLatch, ReturnsToCentreOnlyAfterTwoSafePassScans)
   const auto first_pass = Step(latch, lanes, {Cone(-0.10, -0.34)}, 6U);
   EXPECT_TRUE(first_pass.active);
   EXPECT_EQ(first_pass.phase, AvoidancePhase::kPassConfirm);
-  EXPECT_EQ(first_pass.pick.source, LaneSource::kWhiteLeft);
+  EXPECT_EQ(first_pass.pick.role, TrackPathRole::kLeftEmergencyLimit);
 
   const auto second_pass = Step(latch, lanes, {Cone(-0.15, -0.34)}, 7U);
   EXPECT_FALSE(second_pass.active);
   EXPECT_EQ(second_pass.phase, AvoidancePhase::kIdle);
-  EXPECT_EQ(second_pass.pick.source, LaneSource::kYellow);
+  EXPECT_EQ(second_pass.pick.role, TrackPathRole::kTrackCenter);
 }
 
 TEST(AvoidanceLatch, SweptFootprintUsesVehicleRectangleAndMargin)
@@ -140,10 +140,10 @@ TEST(AvoidanceLatch, OdomPredictionCanFinishPassAfterLidarOcclusion)
   const auto lanes = FiveLines();
   PlanningParameters parameters;
   const auto candidate = latch.Update(
-    lanes, {Cone(0.40, 0.0)}, parameters, 1U, 0.1, 0.60, 0.0, 0.18);
+    lanes, {Cone(0.40, -0.08)}, parameters, 1U, 0.1, 0.60, 0.0, 0.18);
   EXPECT_EQ(candidate.phase, AvoidancePhase::kCandidate);
   auto decision = latch.Update(
-    lanes, {Cone(0.34, 0.0)}, parameters, 2U, 0.2, 0.60, 0.0, 0.18);
+    lanes, {Cone(0.34, -0.08)}, parameters, 2U, 0.2, 0.60, 0.0, 0.18);
   ASSERT_TRUE(decision.active);
 
   // 센서가 가려져도 timeout으로 즉시 푸는 것이 아니라, 마지막 LiDAR 위치를
@@ -154,5 +154,5 @@ TEST(AvoidanceLatch, OdomPredictionCanFinishPassAfterLidarOcclusion)
   }
   EXPECT_FALSE(decision.active);
   EXPECT_EQ(decision.phase, AvoidancePhase::kIdle);
-  EXPECT_EQ(decision.pick.source, LaneSource::kYellow);
+  EXPECT_EQ(decision.pick.role, TrackPathRole::kTrackCenter);
 }

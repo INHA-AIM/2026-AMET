@@ -12,28 +12,8 @@ using namespace std;
 
 namespace
 {
-constexpr float64 kBoundaryClearanceM = 0.08;
+constexpr float64 kEnvelopeToleranceM = 1.0e-6;
 
-struct PathPose
-{
-  Point2D position;
-  float64 tangent_x{1.0};
-  float64 tangent_y{0.0};
-};
-
-
-float64 MeanAbsoluteLateralOffset(const std::vector<Point2D> & path)
-{
-  if (path.empty()) {return std::numeric_limits<float64>::infinity();}
-  float64 total = 0.0;
-  for (const auto & point : path) {
-    total += std::abs(point.y);
-  }
-  return total / static_cast<float64>(path.size());
-}
-
-// Chaikin corner cutting을 반복해 입력 polyline의 급격한 방향 변화를 완화한다.
-// 첫점과 끝점은 유지해 차량 앞의 경로 시작점과 planning horizon이 움직이지 않게 한다.
 }  // namespace
 
 // YAML 후보 경로 설정의 홀수 개수·양수 거리·비음수 비용을 시작 전에 검사한다.
@@ -45,54 +25,82 @@ void RequirePositive(float64 value, const char * name)
   }
 }
 
-bool PathYAtX(const std::vector<Point2D> & path, float64 x, float64 & y)
+Point2D SamplePathAtRatio(const std::vector<Point2D> & path, float64 ratio)
 {
-  for (std::size_t index = 0; index + 1U < path.size(); ++index) {
-    const auto & first = path[index];
-    const auto & second = path[index + 1U];
-    const float64 minimum_x = std::min(first.x, second.x);
-    const float64 maximum_x = std::max(first.x, second.x);
-    if (x < minimum_x || x > maximum_x || maximum_x - minimum_x <= 1.0e-8) {continue;}
-    const float64 ratio = (x - first.x) / (second.x - first.x);
-    y = first.y + ratio * (second.y - first.y);
-    return IsFinite(y);
+  if (path.empty()) {return {};}
+  if (path.size() == 1U) {return path.front();}
+  const float64 position = std::clamp(ratio, 0.0, 1.0) *
+    static_cast<float64>(path.size() - 1U);
+  const std::size_t first_index = std::min<std::size_t>(
+    static_cast<std::size_t>(std::floor(position)), path.size() - 2U);
+  const float64 local_ratio = position - static_cast<float64>(first_index);
+  const auto & first = path[first_index];
+  const auto & second = path[first_index + 1U];
+  return {
+    first.x + local_ratio * (second.x - first.x),
+    first.y + local_ratio * (second.y - first.y)};
+}
+
+bool FootprintFitsAt(
+  const Point2D & centre, float64 tangent_x, float64 tangent_y,
+  const Point2D & left, const Point2D & right,
+  const PlanningParameters & parameters)
+{
+  const float64 tangent_length = std::hypot(tangent_x, tangent_y);
+  const float64 across_x = left.x - right.x;
+  const float64 across_y = left.y - right.y;
+  const float64 road_width = std::hypot(across_x, across_y);
+  if (tangent_length <= 1.0e-8 || road_width <= 1.0e-8) {return false;}
+
+  const float64 tx = tangent_x / tangent_length;
+  const float64 ty = tangent_y / tangent_length;
+  const float64 nx = across_x / road_width;
+  const float64 ny = across_y / road_width;
+  const float64 centre_from_right = (centre.x - right.x) * nx + (centre.y - right.y) * ny;
+  const float64 centre_from_left = (left.x - centre.x) * nx + (left.y - centre.y) * ny;
+  const float64 body_extent =
+    parameters.vehicle_half_length_m * std::abs(tx * nx + ty * ny) +
+    parameters.vehicle_half_width_m * std::abs(-ty * nx + tx * ny);
+  const float64 required = body_extent + parameters.road_edge_margin_m;
+  return centre_from_right + kEnvelopeToleranceM >= required &&
+         centre_from_left + kEnvelopeToleranceM >= required;
+}
+
+bool SegmentInsideEnvelope(
+  const Point2D & from, const Point2D & to, std::size_t segment_index,
+  std::size_t segment_count, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary, const PlanningParameters & parameters)
+{
+  const float64 dx = to.x - from.x;
+  const float64 dy = to.y - from.y;
+  const float64 length = std::hypot(dx, dy);
+  if (length <= 1.0e-8) {return false;}
+  const std::size_t samples = std::max<std::size_t>(
+    1U, static_cast<std::size_t>(std::ceil(length / 0.02)));
+  for (std::size_t sample = 0U; sample <= samples; ++sample) {
+    const float64 local = static_cast<float64>(sample) / static_cast<float64>(samples);
+    const float64 path_ratio = (static_cast<float64>(segment_index) + local) /
+      static_cast<float64>(segment_count);
+    const Point2D centre{from.x + local * dx, from.y + local * dy};
+    if (!FootprintFitsAt(
+        centre, dx, dy, SamplePathAtRatio(left_boundary.path, path_ratio),
+        SamplePathAtRatio(right_boundary.path, path_ratio), parameters))
+    {
+      return false;
+    }
   }
-  return false;
+  return true;
 }
 
 void ValidatePlanningParameters(const PlanningParameters & parameters)
 {
-  if (parameters.candidate_path_count < 1U || parameters.candidate_path_count % 2U == 0U) {
-    throw std::invalid_argument("candidate_path_count must be a positive odd number");
-  }
-  RequirePositive(parameters.lateral_sample_spacing_m, "lateral_sample_spacing_m");
-  RequirePositive(parameters.planning_horizon_m, "planning_horizon_m");
-  RequirePositive(parameters.path_sample_spacing_m, "path_sample_spacing_m");
-  if (!IsFinite(parameters.boundary_overrun_m) || parameters.boundary_overrun_m < 0.0 ||
-    !IsFinite(parameters.avoidance_direction_weight) ||
-    parameters.avoidance_direction_weight < 0.0 ||
-    !IsFinite(parameters.obstacle_path_influence_m) || parameters.obstacle_path_influence_m < 0.0 ||
-    !IsFinite(parameters.obstacle_preparation_distance_m) ||
-    parameters.obstacle_preparation_distance_m < 0.0 ||
-    !IsFinite(parameters.minimum_lateral_shift_length_m) ||
-    parameters.minimum_lateral_shift_length_m <= 0.0 ||
-    parameters.minimum_lateral_shift_length_m > parameters.planning_horizon_m ||
-    !IsFinite(parameters.long_preview_horizon_m) ||
-    parameters.long_preview_horizon_m < parameters.planning_horizon_m ||
-    !IsFinite(parameters.preview_cost_spread_decay) ||
-    parameters.preview_cost_spread_decay < 0.0 || parameters.preview_cost_spread_decay > 1.0 ||
-    !IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
-    !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
-    !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
-    !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0)
-  {
-    throw std::invalid_argument("planning weights must be finite and non-negative");
-  }
   RequirePositive(parameters.vehicle_half_length_m, "vehicle_half_length_m");
   RequirePositive(parameters.vehicle_half_width_m, "vehicle_half_width_m");
   RequirePositive(parameters.avoidance_activation_x_m, "avoidance_activation_x_m");
   RequirePositive(parameters.obstacle_match_distance_m, "obstacle_match_distance_m");
-  if (!IsFinite(parameters.clearance_margin_m) || parameters.clearance_margin_m < 0.0 ||
+  if (!IsFinite(parameters.road_edge_margin_m) || parameters.road_edge_margin_m < 0.0 ||
+    !IsFinite(parameters.obstacle_clearance_margin_m) ||
+    parameters.obstacle_clearance_margin_m < 0.0 ||
     parameters.avoidance_confirm_frames < 1U || parameters.pass_confirm_frames < 1U)
   {
     throw std::invalid_argument("invalid obstacle avoidance geometry or confirmation count");
@@ -108,31 +116,26 @@ bool IsUsableReferenceLane(const PlanningLane & lane)
   return true;
 }
 
-bool IsReferenceInsideWhiteBoundaries(
+bool IsTrackPathInsideEnvelope(
   const PlanningLane & lane, const PlanningLane & left_boundary,
-  const PlanningLane & right_boundary)
+  const PlanningLane & right_boundary, const PlanningParameters & parameters)
 {
   if (!IsUsableReferenceLane(lane)) {return false;}
-  const bool use_left = IsUsableReferenceLane(left_boundary);
-  const bool use_right = IsUsableReferenceLane(right_boundary);
-  if (!use_left && !use_right) {return true;}
-
-  std::size_t compared = 0U;
-  std::size_t outside = 0U;
-  for (const auto & point : lane.path) {
-    float64 left_y = 0.0;
-    float64 right_y = 0.0;
-    const bool has_left = use_left && PathYAtX(left_boundary.path, point.x, left_y);
-    const bool has_right = use_right && PathYAtX(right_boundary.path, point.x, right_y);
-    if (!has_left && !has_right) {continue;}
-    ++compared;
-    if ((has_left && point.y > left_y - kBoundaryClearanceM) ||
-      (has_right && point.y < right_y + kBoundaryClearanceM))
+  if (!IsUsableReferenceLane(left_boundary) || !IsUsableReferenceLane(right_boundary)) {
+    // 이전 bag의 3선/단일선 메시지는 경계가 없을 수 있다. 이 경우 기존 동작을
+    // 유지하되, 경계가 있는 새 corridor에서는 아래 footprint 검사를 강제한다.
+    return true;
+  }
+  const std::size_t segment_count = lane.path.size() - 1U;
+  for (std::size_t index = 0U; index < segment_count; ++index) {
+    if (!SegmentInsideEnvelope(
+        lane.path[index], lane.path[index + 1U], index, segment_count,
+        left_boundary, right_boundary, parameters))
     {
-      ++outside;
+      return false;
     }
   }
-  return compared == 0U || outside * 4U <= compared;
+  return true;
 }
 
 

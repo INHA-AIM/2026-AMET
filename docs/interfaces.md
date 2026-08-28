@@ -27,7 +27,7 @@ scans (default 3), at which point it is dropped. The source scan uses sensor-dat
 - `radius=0.14 m` is the collision envelope around the cone centre (the circumscribed
   circle of the 20 cm square base). It does **not** include vehicle size or planning
   margin. Planning separately adds the official vehicle half-width `0.0975 m` and
-  `clearance_margin_m=0.05 m`, so each quantity is counted exactly once.
+  `obstacle_clearance_margin_m=0.03 m`, so each quantity is counted exactly once.
 - `physical_cone_radius=0.06 m` is used only to recover the centre from the LiDAR
   surface return. It is not added again during collision checking.
 - `max_obstacle_center_range` limits the final estimated centre distance independently of the
@@ -174,9 +174,35 @@ makes planning wait.
 `amet_msgs/msg/PlanningLaneResult`. Its path is ordered near-to-far in the
 vehicle base frame, where +x is forward and +y is left.
 
+The message keeps its historical field names so recorded bags remain readable.
+At the perception/planning boundary they map to canonical roles as follows:
+`white_left=left_track_boundary`, `white_line1=left_lane_center`,
+`path/white_center=track_center`, `white_line2=right_lane_center`, and
+`white_right=right_track_boundary`. Normal planning selects only the three centre
+paths. The outer boundaries define the road envelope; a vehicle-centre emergency
+limit is generated `vehicle_half_width_m + road_edge_margin_m` inside them.
+
 `/cmd_vel` uses `geometry_msgs/msg/Twist` and has one publisher:
 `amet_planning_control`. Control obtains measured longitudinal speed from
 `nav_msgs/msg/Odometry` on `/odom`.
+
+`/amet/control/cmd_vel_pp_shadow` also uses `geometry_msgs/msg/Twist`, but is a
+diagnostic-only Adaptive Pure Pursuit result. It consumes the exact same
+conditioned and avoidance-latched path as the active Advanced Stanley
+controller. It is never remapped to `/cmd_vel`; `enable_pure_pursuit_shadow`
+can disable its small computation cost. Invalid/stale sensor input publishes a
+zero shadow command, while `enable_motion=false` or an unopened start gate still
+allows nonzero shadow output for stationary comparison.
+
+Before lane selection, the integrated planner optionally fills only an invalid
+path or a path shorter than `path_memory_minimum_horizon_m` from odometry-carried
+history. Current points always win; history expires after `path_memory_sec` and
+is cleared on odometry discontinuity. The resulting centre candidates are then
+fit to 21-point vehicle-anchored cubic Bezier paths. A fitted path is accepted
+only when its curvature is below the steering limit minus
+`path_steering_margin_deg` and the oriented vehicle footprint remains inside the
+two track boundaries. Obstacle clearance is evaluated on these conditioned
+paths, not on the original sparse polyline.
 
 ## Safety contract
 

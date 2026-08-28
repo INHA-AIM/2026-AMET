@@ -395,6 +395,17 @@ class CorridorToFiveLinesTest(unittest.TestCase):
         for field in ("left", "right", "center", "line1", "line2"):
             self.assertTrue(getattr(white, field).valid, field)
 
+    def test_canonical_track_roles_have_unambiguous_names(self):
+        lane, paths = rb.corridor_to_track_paths(self._corridor(), 1)
+        self.assertTrue(lane.valid)
+        for field in (
+            "left_track_boundary", "left_lane_center", "track_center",
+            "right_lane_center", "right_track_boundary",
+        ):
+            self.assertTrue(getattr(paths, field).valid, field)
+        self.assertAlmostEqual(paths.left_lane_center.path[0].y, +0.18, places=6)
+        self.assertAlmostEqual(paths.right_lane_center.path[0].y, -0.17, places=6)
+
     def test_derived_lanes_sit_inside_the_boundaries(self):
         """Planning checks containment with left/right before using a rung."""
 

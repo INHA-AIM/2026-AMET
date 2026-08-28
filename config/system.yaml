@@ -121,34 +121,31 @@ amet_planning_control:
     enable_avoidance: true
     start_signal_topic: /traffic_light/green_flag
 
-    # 후보 경로 생성 및 비용
-    candidate_path_count: 11
-    lateral_sample_spacing_m: 0.06
-    planning_horizon_m: 1.20
-    path_sample_spacing_m: 0.04
-    center_offset_weight: 1.0
-    smoothness_weight: 0.15
-    drivable_area_weight: 5.0
-    obstacle_collision_weight: 100.0
-    # 장애물 반대편 회피와 경기 규칙상 허용되는 흰 선 바깥 중심 경로 범위
-    boundary_overrun_m: 0.04
-    avoidance_direction_weight: 2.0
-    obstacle_path_influence_m: 0.25
-    obstacle_preparation_distance_m: 0.15
-    minimum_lateral_shift_length_m: 0.40
-    long_preview_horizon_m: 1.80
-    preview_cost_spread_candidates: 2
-    preview_cost_spread_decay: 0.65
     # 공식 실차 형상: body 반길이 0.135 m, 바퀴 포함 반폭 0.0975 m.
-    # 장애물 원 외곽에서 차체까지 5 cm를 남기며, 1.4 m 안 중앙 경로 방해물을
-    # 서로 다른 LiDAR scan 두 번에서 확인하면 즉시 회피 경로를 latch한다.
+    # 외곽 경계는 주행 envelope로 쓰고, 경계 자체가 아닌 차 반폭만큼 안쪽을
+    # 차량 중심의 비상 한계로 삼는다. 장애물 원 외곽에서는 별도 3 cm를 남긴다.
     vehicle_half_length_m: 0.135
     vehicle_half_width_m: 0.0975
-    clearance_margin_m: 0.05
+    road_edge_margin_m: 0.0
+    obstacle_clearance_margin_m: 0.03
     avoidance_activation_x_m: 1.40
     avoidance_confirm_frames: 2
     pass_confirm_frames: 2
     obstacle_match_distance_m: 0.30
+
+    # 4~6개 인지점을 차량 원점/현재 헤딩에 고정한 곡선으로 바꿔 21점화한다.
+    # 최대 조향각에서 2도를 뺀 값으로 곡률 한계를 자동 계산한다.
+    enable_path_conditioner: true
+    conditioned_path_point_count: 21
+    path_anchor_distance_m: 0.20
+    path_steering_margin_deg: 2.0
+    # 현재 경로를 우선하고 부족한 먼 점만 odom 보상한 과거 경로로 메운다.
+    enable_path_memory: true
+    path_memory_sec: 0.40
+    path_memory_minimum_horizon_m: 0.45
+    path_memory_append_gap_m: 0.03
+    path_memory_max_pose_jump_m: 0.50
+    path_memory_max_yaw_jump_deg: 45.0
 
     # Advanced Stanley 조향 제어
     wheelbase_m: 0.18
@@ -157,6 +154,13 @@ amet_planning_control:
     lookahead_max_m: 0.40
     lookahead_speed_gain_sec: 1.0
     corner_lookahead_m: 0.06
+    # Adaptive Pure Pursuit는 비교용 shadow 토픽에만 발행한다. 실제 /cmd_vel은
+    # 검증 전까지 아래 Advanced Stanley가 유일한 publisher다.
+    enable_pure_pursuit_shadow: true
+    pure_pursuit_shadow_topic: /amet/control/cmd_vel_pp_shadow
+    pure_pursuit_lookahead_min_m: 0.25
+    pure_pursuit_lookahead_max_m: 0.45
+    pure_pursuit_lookahead_speed_gain_sec: 0.45
     stanley_gain_low_speed: 1.4
     stanley_gain_high_speed: 0.1
     gain_speed_min_mps: 0.0
@@ -171,8 +175,13 @@ amet_planning_control:
     maximum_speed_mps: 1.0
     maximum_steering_angle_rad: 0.3490658504
     maximum_steering_rate_rps: 10.471975512
-    maximum_yaw_rate_rps: 0.80
-    maximum_lateral_acceleration_mps2: 0.40
+    # max_speed=1.5 m/s로 늘려도 20deg 곡률·a_y=2.5m/s^2 감속이 만드는
+    # 최대 yaw 약 2.25rad/s를 자르지 않는 10% 여유값. 전방 곡률 속도
+    # 계획을 넣은 뒤에는 그 planner의 a_y 기준으로 다시 연동해야 한다.
+    maximum_yaw_rate_rps: 2.50
+    # 출력 조향각 기반 최후 안전장치. 정상 감속은 전방 경로
+    # 곡률 기반 속도 계획에서 담당하므로 실차 운영 영역에서는 개입하지 않는다.
+    maximum_lateral_acceleration_mps2: 2.50
     maximum_acceleration_mps2: 0.25
     maximum_deceleration_mps2: 0.50
 

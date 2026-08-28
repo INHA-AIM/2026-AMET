@@ -17,6 +17,8 @@ add_library(amet_planning_control_core STATIC
   src/Global/global.cpp
   src/CollisionCheck/collision_check.cpp
   src/Planning/planning.cpp
+  src/Planning/path_conditioner.cpp
+  src/Planning/path_memory.cpp
   src/Planning/lane_pick.cpp
   src/Planning/avoidance_latch.cpp
   src/Control/control.cpp
@@ -42,7 +44,7 @@ target_compile_features(lane_replay_probe PUBLIC cxx_std_17)
 target_link_libraries(lane_replay_probe amet_planning_control_core)
 ament_target_dependencies(lane_replay_probe amet_msgs rclcpp)
 
-install(TARGETS control_node collision_check_probe
+install(TARGETS control_node collision_check_probe lane_replay_probe
   DESTINATION lib/${PROJECT_NAME}
 )
 install(DIRECTORY src/CollisionCheck src/Control src/Planning src/Global
@@ -64,6 +66,14 @@ if(BUILD_TESTING)
   ament_add_gtest(test_planning test/test_planning.cpp)
   target_compile_features(test_planning PUBLIC cxx_std_17)
   target_link_libraries(test_planning amet_planning_control_core)
+
+  ament_add_gtest(test_path_conditioner test/test_path_conditioner.cpp)
+  target_compile_features(test_path_conditioner PUBLIC cxx_std_17)
+  target_link_libraries(test_path_conditioner amet_planning_control_core)
+
+  ament_add_gtest(test_path_memory test/test_path_memory.cpp)
+  target_compile_features(test_path_memory PUBLIC cxx_std_17)
+  target_link_libraries(test_path_memory amet_planning_control_core)
 
   ament_add_gtest(test_lane_pick test/test_lane_pick.cpp)
   target_compile_features(test_lane_pick PUBLIC cxx_std_17)

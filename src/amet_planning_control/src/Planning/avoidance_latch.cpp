@@ -46,27 +46,24 @@ std::optional<std::size_t> NearestMatch(
   return result;
 }
 
-const LanePickCandidate * CentreCandidate(const LanePickResult & pick)
+const TrackPathCandidate * CentreCandidate(const TrackPathPickResult & pick)
 {
   for (const auto & candidate : pick.candidates) {
-    if (candidate.source == LaneSource::kYellow) {return &candidate;}
-  }
-  for (const auto & candidate : pick.candidates) {
-    if (candidate.source == LaneSource::kWhiteCenter) {return &candidate;}
+    if (candidate.role == TrackPathRole::kTrackCenter) {return &candidate;}
   }
   return nullptr;
 }
 
-LanePickResult SelectCandidate(
-  const LanePickResult & base, const LanePickCandidate & candidate,
-  const PerceivedLaneGeometry & lanes)
+TrackPathPickResult SelectCandidate(
+  const TrackPathPickResult & base, const TrackPathCandidate & candidate,
+  const PerceivedTrackGeometry & lanes)
 {
-  LanePickResult result = base;
+  TrackPathPickResult result = base;
   result.valid = true;
-  result.source = candidate.source;
-  result.lane = *candidate.lane;
+  result.role = candidate.role;
+  result.lane = candidate.lane;
   result.lane.drivable_grid = lanes.drivable_grid;
-  if (candidate.source != LaneSource::kYellow) {
+  if (candidate.role != TrackPathRole::kTrackCenter) {
     result.lane.confidence = 1.0;
     result.lane.has_corner = false;
     result.lane.distance_to_corner_m = 0.0;
@@ -75,18 +72,18 @@ LanePickResult SelectCandidate(
 }
 
 bool CandidateSweptClear(
-  const LanePickCandidate & candidate, const std::vector<Obstacle2D> & obstacles,
+  const TrackPathCandidate & candidate, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
-  return candidate.clear && candidate.lane != nullptr &&
-         IsSweptVehiclePathClear(candidate.lane->path, obstacles, parameters);
+  return candidate.clear &&
+         IsSweptVehiclePathClear(candidate.lane.path, obstacles, parameters);
 }
 
-const LanePickCandidate * BestAvoidanceCandidate(
-  const LanePickResult & pick, const std::vector<Obstacle2D> & obstacles,
+const TrackPathCandidate * BestAvoidanceCandidate(
+  const TrackPathPickResult & pick, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
-  const LanePickCandidate * best = nullptr;
+  const TrackPathCandidate * best = nullptr;
   for (const auto & candidate : pick.candidates) {
     if (candidate.mean_abs_offset_m <= kMinimumAvoidanceOffsetM ||
       !CandidateSweptClear(candidate, obstacles, parameters)) {continue;}
@@ -97,18 +94,18 @@ const LanePickCandidate * BestAvoidanceCandidate(
   return best;
 }
 
-const LanePickCandidate * HeldSideCandidate(
-  const LanePickResult & pick, LaneSource held_source, float64 held_offset_m,
+const TrackPathCandidate * HeldSideCandidate(
+  const TrackPathPickResult & pick, TrackPathRole held_role, float64 held_offset_m,
   const std::vector<Obstacle2D> & obstacles, const PlanningParameters & parameters)
 {
   // 같은 경로가 여전히 있으면 그것을 먼저 쓴다. 이렇게 해야 인지 경로 순서가
   // 조금 변해도 장애물 옆에서 한 단계 안쪽/바깥쪽으로 흔들리지 않는다.
   for (const auto & candidate : pick.candidates) {
-    if (candidate.source == held_source &&
+    if (candidate.role == held_role &&
       CandidateSweptClear(candidate, obstacles, parameters)) {return &candidate;}
   }
   const float64 held_sign = held_offset_m >= 0.0 ? 1.0 : -1.0;
-  const LanePickCandidate * best = nullptr;
+  const TrackPathCandidate * best = nullptr;
   float64 best_delta = std::numeric_limits<float64>::infinity();
   for (const auto & candidate : pick.candidates) {
     if (candidate.mean_abs_offset_m <= kMinimumAvoidanceOffsetM ||
@@ -121,17 +118,17 @@ const LanePickCandidate * HeldSideCandidate(
 }
 
 std::optional<Obstacle2D> BlockingCentreObstacle(
-  const LanePickResult & pick, const std::vector<Obstacle2D> & on_road,
+  const TrackPathPickResult & pick, const std::vector<Obstacle2D> & on_road,
   const PlanningParameters & parameters, const Obstacle2D * exclude)
 {
   const auto * centre = CentreCandidate(pick);
-  if (centre == nullptr || centre->lane == nullptr) {return std::nullopt;}
+  if (centre == nullptr) {return std::nullopt;}
   std::optional<Obstacle2D> best;
   for (const auto & obstacle : on_road) {
     if (obstacle.x < 0.0 || obstacle.x > parameters.avoidance_activation_x_m) {continue;}
     if (exclude != nullptr &&
       PointDistance(obstacle, *exclude) <= parameters.obstacle_match_distance_m) {continue;}
-    if (PathObstacleClearance(centre->lane->path, {obstacle}) >=
+    if (PathObstacleClearance(centre->lane.path, {obstacle}) >=
       RequiredPathClearance(parameters)) {continue;}
     if (!best.has_value() || obstacle.x < best->x) {best = obstacle;}
   }
@@ -162,7 +159,7 @@ bool ObstacleSafelyPastVehicle(
     DistanceFromPointToVehicleRectangle(obstacle, 0.0, 0.0, 0.0, parameters) -
     obstacle.radius;
   return obstacle.x <= rear_axle_x && range_increasing &&
-         edge_clearance >= parameters.clearance_margin_m;
+         edge_clearance >= parameters.obstacle_clearance_margin_m;
 }
 
 void AddIfMissing(
@@ -201,7 +198,7 @@ bool IsSweptVehiclePathClear(
       for (const auto & obstacle : obstacles) {
         const float64 clearance = DistanceFromPointToVehicleRectangle(
           obstacle, pose_x, pose_y, heading, parameters) - obstacle.radius;
-        if (clearance < parameters.clearance_margin_m) {return false;}
+        if (clearance < parameters.obstacle_clearance_margin_m) {return false;}
       }
     }
   }
@@ -209,14 +206,14 @@ bool IsSweptVehiclePathClear(
 }
 
 AvoidanceDecision ObstacleAvoidanceLatch::Update(
-  const PerceivedLaneGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
+  const PerceivedTrackGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters, uint64 obstacle_sequence,
   float64 observation_time_sec, float64 speed_mps, float64 yaw_rate_rps,
   float64 wheelbase_m)
 {
   AvoidanceDecision decision;
-  const auto on_road = KeepObstaclesOnRoad(obstacles, lanes.drivable_grid);
-  const LanePickResult base = PickLane(lanes, obstacles, parameters);
+  const auto on_road = KeepObstaclesOnRoad(obstacles, lanes);
+  const TrackPathPickResult base = PickTrackPath(lanes, obstacles, parameters);
   decision.pick = base;
   if (!base.valid) {return decision;}
 
@@ -274,10 +271,10 @@ AvoidanceDecision ObstacleAvoidanceLatch::Update(
         activation_confirm_count_ = 0U;
         phase_ = AvoidancePhase::kAvoiding;
         if (selected != nullptr) {
-          held_source_ = selected->source;
+          held_role_ = selected->role;
           held_offset_m_ = selected->mean_offset_m;
         } else {
-          held_source_ = LaneSource::kNone;
+          held_role_ = TrackPathRole::kNone;
           held_offset_m_ = 0.0;
         }
       }
@@ -365,7 +362,7 @@ AvoidanceDecision ObstacleAvoidanceLatch::Update(
       const auto * next_lane = BestAvoidanceCandidate(base, collision_obstacles, parameters);
       if (next_lane != nullptr) {
         active_target_ = queued_target_;
-        held_source_ = next_lane->source;
+        held_role_ = next_lane->role;
         held_offset_m_ = next_lane->mean_offset_m;
         previous_active_range_m_ = std::hypot(active_target_.x, active_target_.y);
         has_previous_active_range_ = true;
@@ -396,7 +393,7 @@ AvoidanceDecision ObstacleAvoidanceLatch::Update(
   }
 
   const auto * held = HeldSideCandidate(
-    base, held_source_, held_offset_m_, collision_obstacles, parameters);
+    base, held_role_, held_offset_m_, collision_obstacles, parameters);
   decision.phase = phase_;
   decision.active = true;
   decision.pass_confirm_count = pass_confirm_count_;
@@ -417,7 +414,7 @@ void ObstacleAvoidanceLatch::Reset() noexcept
   has_candidate_ = false;
   activation_confirm_count_ = 0U;
   has_active_target_ = false;
-  held_source_ = LaneSource::kNone;
+  held_role_ = TrackPathRole::kNone;
   held_offset_m_ = 0.0;
   has_previous_active_range_ = false;
   previous_active_range_m_ = 0.0;

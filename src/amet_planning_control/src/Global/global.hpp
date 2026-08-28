@@ -28,6 +28,14 @@ struct Obstacle2D
   float64 radius{0.0};
 };
 
+struct OdomPose2D
+{
+  bool valid{false};
+  float64 x{0.0};
+  float64 y{0.0};
+  float64 yaw_rad{0.0};
+};
+
 // 카메라가 base_link 좌표계로 제공하는 주행가능영역 격자 데이터.
 struct DrivableGrid
 {
@@ -51,32 +59,41 @@ struct PlanningLane
   DrivableGrid drivable_grid;
 };
 
-enum class LaneSource
+// 주행 경로의 의미를 색/과거 구현명(line1, line2)이 아니라 트랙에서의 역할로
+// 표현한다. ROS 메시지의 기존 필드는 오래된 bag 호환을 위해 main.cpp 경계에서만
+// 변환한다.
+enum class TrackPathRole
 {
-  kNone, kYellow, kWhiteCenter, kWhiteLine1, kWhiteLine2, kWhiteLeft, kWhiteRight
+  kNone,
+  kTrackCenter,
+  kLeftLaneCenter,
+  kRightLaneCenter,
+  kLeftTrackBoundary,
+  kRightTrackBoundary,
+  kLeftEmergencyLimit,
+  kRightEmergencyLimit
 };
 
-struct PerceivedLaneGeometry
+struct PerceivedTrackGeometry
 {
-  PlanningLane yellow;
-  PlanningLane white_left;
-  PlanningLane white_center;
-  PlanningLane white_line1;
-  PlanningLane white_line2;
-  PlanningLane white_right;
+  PlanningLane left_track_boundary;
+  PlanningLane left_lane_center;
+  PlanningLane track_center;
+  PlanningLane right_lane_center;
+  PlanningLane right_track_boundary;
   DrivableGrid drivable_grid;
 };
 
 struct ReferenceLaneSelection
 {
-  LaneSource source{LaneSource::kNone};
+  TrackPathRole role{TrackPathRole::kNone};
   PlanningLane lane;
-  [[nodiscard]] bool valid() const noexcept {return source != LaneSource::kNone && lane.valid;}
+  [[nodiscard]] bool valid() const noexcept {return role != TrackPathRole::kNone && lane.valid;}
 };
 
 struct SharedDrivingState
 {
-  PerceivedLaneGeometry perceived_lanes;
+  PerceivedTrackGeometry perceived_track;
   PlanningLane reference_lane;
   PlanningLane selected_lane;
   std::vector<Obstacle2D> obstacles;
@@ -84,6 +101,7 @@ struct SharedDrivingState
   float64 obstacle_observation_time_sec{0.0};
   float64 measured_speed_mps{0.0};
   float64 measured_yaw_rate_rps{0.0};
+  OdomPose2D odom_pose;
 };
 
 // ==================== 플래닝 구조체 ====================
@@ -98,27 +116,12 @@ struct ObstaclePathRelation
 
 struct PlanningParameters
 {
-  std::size_t candidate_path_count{11};
-  float64 lateral_sample_spacing_m{0.06};
-  float64 planning_horizon_m{1.20};
-  float64 path_sample_spacing_m{0.04};
-  float64 center_offset_weight{1.0};
-  float64 smoothness_weight{0.15};
-  float64 drivable_area_weight{5.0};
-  float64 obstacle_collision_weight{100.0};
-  float64 boundary_overrun_m{0.04};
-  float64 avoidance_direction_weight{2.0};
-  float64 obstacle_path_influence_m{0.25};
-  float64 obstacle_preparation_distance_m{0.15};
-  float64 minimum_lateral_shift_length_m{0.40};
-  float64 long_preview_horizon_m{1.80};
-  std::size_t preview_cost_spread_candidates{2U};
-  float64 preview_cost_spread_decay{0.65};
   // 실차 footprint와 장애물 회피 상태기계. obstacle.radius는 이미 콘의
-  // 안전 외곽을 나타내므로 경로 판정에는 차 반폭과 별도 여유만 더한다.
+  // 안전 외곽을 나타낸다. 장애물 여유와 도로 경계 여유는 독립 파라미터다.
   float64 vehicle_half_length_m{0.135};
   float64 vehicle_half_width_m{0.0975};
-  float64 clearance_margin_m{0.05};
+  float64 road_edge_margin_m{0.0};
+  float64 obstacle_clearance_margin_m{0.03};
   float64 avoidance_activation_x_m{1.40};
   std::size_t avoidance_confirm_frames{2U};
   std::size_t pass_confirm_frames{2U};
@@ -183,6 +186,11 @@ struct ControlParameters
   float64 lookahead_max_m{0.40};
   float64 lookahead_speed_gain_sec{1.0};
   float64 corner_lookahead_m{0.06};
+  // Adaptive Pure Pursuit는 활성 Stanley와 독립된 shadow 제어기다. 별도
+  // 파라미터를 써서 shadow 튜닝이 실제 /cmd_vel을 바꾸지 않게 한다.
+  float64 pure_pursuit_lookahead_min_m{0.25};
+  float64 pure_pursuit_lookahead_max_m{0.45};
+  float64 pure_pursuit_lookahead_speed_gain_sec{0.45};
   float64 minimum_confidence{0.50};
   float64 stanley_gain_low_speed{1.4};
   float64 stanley_gain_high_speed{0.1};
@@ -192,8 +200,10 @@ struct ControlParameters
   float64 maximum_speed_mps{0.30};
   float64 maximum_steering_angle_rad{0.3490658504};
   float64 maximum_steering_rate_rps{10.471975512};
-  float64 maximum_yaw_rate_rps{0.80};
-  float64 maximum_lateral_acceleration_mps2{0.40};
+  // max_speed=1.5, steering=20deg, a_y=2.5 speed cap에서 필요한
+  // 2.25 rad/s에 약 10% 여유. 전방 곡률 속도 planner 도입 후 재계산한다.
+  float64 maximum_yaw_rate_rps{2.50};
+  float64 maximum_lateral_acceleration_mps2{2.50};
   float64 maximum_acceleration_mps2{0.25};
   float64 maximum_deceleration_mps2{0.50};
 };
@@ -274,7 +284,7 @@ struct PathTarget
 [[nodiscard]] float64 BicycleYawRate(
   float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
 [[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
-[[nodiscard]] std::string_view LaneSourceName(LaneSource source) noexcept;
+[[nodiscard]] std::string_view TrackPathRoleName(TrackPathRole role) noexcept;
 [[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;
 
 #endif  // AMET_PLANNING_CONTROL__GLOBAL__GLOBAL_HPP_

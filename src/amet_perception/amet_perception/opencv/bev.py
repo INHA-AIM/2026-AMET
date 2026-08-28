@@ -569,6 +569,17 @@ class WhiteLaneResult:
     line2: WhitePathResult
 
 
+@dataclass(frozen=True)
+class TrackPathSet:
+    """Canonical five-path geometry; names describe track roles, not colours."""
+
+    left_track_boundary: WhitePathResult
+    left_lane_center: WhitePathResult
+    track_center: WhitePathResult
+    right_lane_center: WhitePathResult
+    right_track_boundary: WhitePathResult
+
+
 def empty_white_path_result():
     return WhitePathResult(False, [], None)
 
@@ -576,6 +587,11 @@ def empty_white_path_result():
 def empty_white_lane_result():
     empty = empty_white_path_result()
     return WhiteLaneResult(empty, empty, empty, empty, empty)
+
+
+def empty_track_path_set():
+    empty = empty_white_path_result()
+    return TrackPathSet(empty, empty, empty, empty, empty)
 
 
 def metric_points_to_ros(points):
@@ -613,7 +629,7 @@ def set_white_message_path(message, field_name, path_result):
 def make_planning_lane_message(
     result,
     drivable_data,
-    white_result=None
+    track_paths=None
 ):
     """Convert an internal LaneResult to the minimal planning ROS contract.
 
@@ -626,10 +642,20 @@ def make_planning_lane_message(
     has_corner가 False이면 distance_to_corner_m를 사용하면 안 된다.
     """
 
-    if white_result is None:
+    if track_paths is None:
         # 기존 import API 호출자는 흰선 파이프라인을 넘기지 않아도
         # 메시지 형식 변경으로 중단되지 않으며 명시적인 무효값을 보낸다.
-        white_result = empty_white_lane_result()
+        track_paths = empty_track_path_set()
+    elif isinstance(track_paths, WhiteLaneResult):
+        # Legacy CV pipeline adapter. PlanningLaneResult wire fields remain
+        # unchanged so old bags and the simulator can still deserialize them.
+        track_paths = TrackPathSet(
+            track_paths.left,
+            track_paths.line1,
+            track_paths.center,
+            track_paths.line2,
+            track_paths.right,
+        )
 
     message = PlanningLaneResult()
     message.valid = bool(result.valid)
@@ -671,14 +697,13 @@ def make_planning_lane_message(
     )
     message.drivable_data = drivable_data
 
-    # 흰 경계선 2개와 그로부터 만든 CENTER/LINE1/LINE2도 같은
-    # frame_sequence에 넣는다. 각 valid가 False인 경로는 비어 있다.
+    # Canonical roles are mapped to the legacy ROS field names only here.
     for field_name, path_result in (
-        ("white_left", white_result.left),
-        ("white_right", white_result.right),
-        ("white_center", white_result.center),
-        ("white_line1", white_result.line1),
-        ("white_line2", white_result.line2)
+        ("white_left", track_paths.left_track_boundary),
+        ("white_right", track_paths.right_track_boundary),
+        ("white_center", track_paths.track_center),
+        ("white_line1", track_paths.left_lane_center),
+        ("white_line2", track_paths.right_lane_center)
     ):
         set_white_message_path(
             message,

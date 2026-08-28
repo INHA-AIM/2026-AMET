@@ -215,9 +215,11 @@ def main() -> None:
 
     legend = np.full((26, max(t.shape[1] for t in tiles), 3), 24, np.uint8)
     x = 8
-    for label, colour in (("centre", CENTRE_BGR), ("left", LEFT_BGR),
-                          ("right", RIGHT_BGR), ("line1", LINE1_BGR),
-                          ("line2", LINE2_BGR), ("car width band", (58, 58, 66))):
+    for label, colour in (("track ctr", CENTRE_BGR), ("L boundary", LEFT_BGR),
+                          ("R boundary", RIGHT_BGR),
+                          ("L lane ctr", LINE1_BGR),
+                          ("R lane ctr", LINE2_BGR),
+                          ("car width band", (58, 58, 66))):
         cv2.line(legend, (x, 13), (x + 20, 13), colour, 3)
         cv2.putText(legend, label, (x + 24, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
                     (215, 215, 215), 1, cv2.LINE_AA)

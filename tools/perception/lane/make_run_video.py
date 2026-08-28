@@ -164,8 +164,9 @@ def main() -> None:
     if not writer.isOpened():
         raise SystemExit(f"cannot open {out} for writing")
 
-    legend = [("centre", CENTRE_BGR), ("left", LEFT_BGR), ("right", RIGHT_BGR),
-              ("line1", LINE1_BGR), ("line2", LINE2_BGR), ("obstacle", OBSTACLE_BGR)]
+    legend = [("track ctr", CENTRE_BGR), ("L boundary", LEFT_BGR),
+              ("R boundary", RIGHT_BGR), ("L lane ctr", LINE1_BGR),
+              ("R lane ctr", LINE2_BGR), ("obstacle", OBSTACLE_BGR)]
     for index, (seconds, payload) in enumerate(frames[::max(args.stride, 1)]):
         image = cv2.imdecode(np.frombuffer(payload, np.uint8), cv2.IMREAD_COLOR)
         if image is None:
