@@ -5,6 +5,8 @@
 
 #include "Global/global.hpp"
 
+struct PathConditionerParameters;
+
 // 인지가 제공한 세 주행 중심 경로 중 하나를 고른다. 좌우 외곽 경계는 직접
 // 추종하지 않고 차량 footprint가 머물 수 있는 envelope와, 안전 경로가 전혀
 // 없을 때의 emergency limit 생성에만 사용한다.
@@ -73,6 +75,12 @@ struct TrackPathPickResult
 [[nodiscard]] std::vector<Obstacle2D> KeepObstaclesOnRoad(
   const std::vector<Obstacle2D> & obstacles, const PerceivedTrackGeometry & lanes);
 
+// 회피 latch가 활성인 동안에는 카메라 도로 판정이 순간적으로 끊겨도 복귀
+// 경로가 LiDAR 물체를 가로지르면 안 된다. 도로 여부를 묻지 않고 현재 계획
+// 지평 안의 유효한 LiDAR 장애물을 남긴다. 평상시 회피 시작 판정에는 쓰지 않는다.
+[[nodiscard]] std::vector<Obstacle2D> KeepNearbyLidarObstaclesForActiveAvoidance(
+  const std::vector<Obstacle2D> & obstacles);
+
 // 경로에서 장애물 원까지의 최소 여유. 장애물이 없으면 무한대를 뜻하는 큰 값.
 [[nodiscard]] float64 PathObstacleClearance(
   const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles);
@@ -81,5 +89,12 @@ struct TrackPathPickResult
 [[nodiscard]] TrackPathPickResult PickTrackPath(
   const PerceivedTrackGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters);
+
+// Runtime overload: emergency-limit candidates use the same vehicle-anchored,
+// curvature-limited point contract as the three ordinary lane centres.
+[[nodiscard]] TrackPathPickResult PickTrackPath(
+  const PerceivedTrackGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters,
+  const PathConditionerParameters & path_conditioner_parameters);
 
 #endif  // AMET_PLANNING_CONTROL__PLANNING__LANE_PICK_HPP_

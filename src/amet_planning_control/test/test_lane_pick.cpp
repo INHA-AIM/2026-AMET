@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Planning/lane_pick.hpp"
+#include "Planning/path_conditioner.hpp"
 #include "gtest/gtest.h"
 
 namespace
@@ -38,7 +39,9 @@ PerceivedTrackGeometry FiveLines(double centre = 0.0, double half = 0.36)
   lanes.right_lane_center = StraightLane(centre - half / 2.0);
   lanes.left_track_boundary = StraightLane(centre + half);
   lanes.right_track_boundary = StraightLane(centre - half);
-  return lanes;
+  TrackConditionReport report;
+  return ConditionTrackPaths(
+    lanes, PlanningParameters{}, PathConditionerParameters{}, report);
 }
 
 DrivableGrid WideOpenGrid()
@@ -68,25 +71,39 @@ TEST(LanePick, EmptyRoadFollowsTheCentre)
   EXPECT_EQ(pick.role, TrackPathRole::kTrackCenter);
 }
 
-TEST(LanePick, ConeOffCentreMovesToTheNearestClearLane)
+TEST(LanePick, ConeOffCentreMovesToTheNearestClearRightSidePath)
 {
   auto lanes = FiveLines();
   lanes.drivable_grid = WideOpenGrid();
-  // 콘이 왼쪽으로 살짝 치우치면 오른쪽 차로 중심이면 충분하다.
-  const auto pick = PickTrackPath(lanes, Cone(0.70, +0.10), PlanningParameters{});
+  // 콘이 왼쪽으로 치우치면 실제 footprint 검사를 통과하는 가장 가까운
+  // 오른쪽 후보를 쓴다. 차로 중심이 부족하면 21점 비상 한계가 선택된다.
+  const auto pick = PickTrackPath(lanes, Cone(1.10, +0.10), PlanningParameters{});
   ASSERT_TRUE(pick.valid);
-  EXPECT_EQ(pick.role, TrackPathRole::kRightLaneCenter);
+  EXPECT_TRUE(pick.role == TrackPathRole::kRightLaneCenter ||
+    pick.role == TrackPathRole::kRightEmergencyLimit);
+  ASSERT_EQ(pick.lane.path.size(), 21U);
+  EXPECT_DOUBLE_EQ(pick.lane.path.front().x, 0.0);
+  EXPECT_DOUBLE_EQ(pick.lane.path.front().y, 0.0);
 }
 
-TEST(LanePick, ConeOnTheCentreUsesAnInsetEmergencyLimitNotTheBoundary)
+TEST(LanePick, EmergencyLimitsAreVehicleAnchoredTwentyOnePointCandidates)
 {
   auto lanes = FiveLines();
   lanes.drivable_grid = WideOpenGrid();
-  const auto pick = PickTrackPath(lanes, Cone(0.70, 0.0), PlanningParameters{});
+  const auto pick = PickTrackPath(lanes, {}, PlanningParameters{});
   ASSERT_TRUE(pick.valid);
-  EXPECT_TRUE(pick.role == TrackPathRole::kLeftEmergencyLimit ||
-    pick.role == TrackPathRole::kRightEmergencyLimit);
-  EXPECT_NEAR(std::abs(pick.lane.path.front().y), 0.36 - 0.0975, 1.0e-6);
+  std::size_t emergency_count = 0U;
+  for (const auto & candidate : pick.candidates) {
+    if (candidate.role != TrackPathRole::kLeftEmergencyLimit &&
+      candidate.role != TrackPathRole::kRightEmergencyLimit) {continue;}
+    ++emergency_count;
+    ASSERT_EQ(candidate.lane.path.size(), 21U);
+    EXPECT_DOUBLE_EQ(candidate.lane.path.front().x, 0.0);
+    EXPECT_DOUBLE_EQ(candidate.lane.path.front().y, 0.0);
+    EXPECT_GT(std::abs(candidate.lane.path.back().y), 0.18);
+    EXPECT_LE(std::abs(candidate.lane.path.back().y), 0.36 - 0.0975 + 1.0e-6);
+  }
+  EXPECT_EQ(emergency_count, 2U);
 }
 
 TEST(LanePick, ObstacleOffTheRoadIsIgnored)
@@ -158,6 +175,17 @@ TEST(LanePick, GridFallbackRejectsAConfirmedSolidNonDrivableArea)
   ASSERT_TRUE(pick.valid);
   EXPECT_EQ(pick.obstacles_on_road, 0U);
   EXPECT_EQ(pick.role, TrackPathRole::kTrackCenter);
+}
+
+TEST(LanePick, BoundaryOutsideAloneCannotDiscardFrontLidarObstacle)
+{
+  auto lanes = FiveLines();
+  auto grid = WideOpenGrid();
+  grid.data.assign(grid.width * grid.height, -1);
+  lanes.drivable_grid = grid;
+  const auto pick = PickTrackPath(lanes, Cone(0.70, 0.60), PlanningParameters{});
+  ASSERT_TRUE(pick.valid);
+  EXPECT_EQ(pick.obstacles_on_road, 1U);
 }
 
 TEST(LanePick, ObstacleBeyondTheHorizonIsIgnored)

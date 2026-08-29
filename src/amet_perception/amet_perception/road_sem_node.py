@@ -258,8 +258,9 @@ class RoadSemNode(Node):
                 # 를 따로 맞추던 예전 방식은 가까운 점선 하나나 세로에 가까운
                 # 코너에서 계수가 크게 흔들렸다 — 20260826_023842 에서 heading
                 # 이 60 도를 넘은 프레임이 유효 프레임의 9.4%, 최대 99.9 도,
-                # 부호가 프레임마다 뒤집혔고 조향 포화가 46% 였다. P0/P1 을
-                # 고정한 parametric 곡선은 수직 코너에서도 특이해지지 않는다.
+                # 부호가 프레임마다 뒤집혔고 조향 포화가 46% 였다. 공통 근거리
+                # track pose 로 시작하는 parametric 곡선은 수직 코너에서도
+                # 특이해지지 않으면서, 차량이 중앙에서 벗어난 횡오차는 보존한다.
                 corridor, boundary_detail = road_boundary.build_three_line_corridor(
                     road_mask, centre_points, lane_width_m=self._corridor_width)
                 corridor_lane, corridor_paths = road_boundary.corridor_to_track_paths(

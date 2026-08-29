@@ -29,11 +29,16 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Control/control.hpp"
+#include "Control/speed_planner.hpp"
 #include "Global/global.hpp"
 #include "Planning/avoidance_latch.hpp"
+#include "Planning/corner_inside_blender.hpp"
+#include "Planning/directional_recovery.hpp"
+#include "Planning/feasible_path_memory.hpp"
 #include "Planning/lane_pick.hpp"
 #include "Planning/path_conditioner.hpp"
 #include "Planning/path_memory.hpp"
@@ -119,7 +124,10 @@ int main(int argc, char ** argv)
   if (argc < 2) {
     std::cerr << "usage: lane_replay_probe <frames.txt> [--raw] [--no-memory] "
                  "[--cruise-speed MPS] [--maximum-speed MPS] [--no-avoidance] "
-                 "[--controller stanley|pp]\n";
+                 "[--controller stanley|pp] [--no-speed-planner] "
+                 "[--no-corner-inside] [--corner-inside-ratio R] "
+                 "[--planned-lateral-acceleration MPS2] "
+                 "[--recovery-creep-speed MPS]\n";
     return 2;
   }
   std::ifstream input(argv[1]);
@@ -128,16 +136,22 @@ int main(int argc, char ** argv)
     return 2;
   }
 
-  // config/control.yaml 의 값을 그대로 쓴다. 구조체 기본값은 보수적인
+  // config/system.yaml 의 실차 값을 그대로 쓴다. 구조체 기본값은 보수적인
   // 다른 값이라, 그것으로 재생하면 차가 실제로 낼 명령이 아니다.
   PlanningParameters planning{};
   PathConditionerParameters conditioner{};
   conditioner.maximum_curvature_m_inv = std::tan(18.0 * c_PI / 180.0) / 0.18;
   PathMemoryParameters memory_parameters{};
   TrackPathMemory path_memory;
+  FeasiblePathMemory feasible_path_memory;
+  FeasiblePathMemoryParameters feasible_path_parameters;
   ObstacleAvoidanceLatch avoidance_latch;
+  CurvatureSpeedPlanner speed_planner;
+  CurvatureSpeedPlannerParameters speed_planner_parameters;
+  CornerInsideBlendParameters corner_inside_parameters;
   bool enable_avoidance = true;
-  bool use_pure_pursuit = false;
+  ControllerMode controller_mode = ControllerMode::kPurePursuit;
+  double recovery_creep_speed_mps = 0.10;
   ControlParameters control{};
   control.wheelbase_m = 0.18;
   control.control_point_offset_m = 0.0;
@@ -164,10 +178,12 @@ int main(int argc, char ** argv)
     if (option == "--raw") {conditioner.enable = false;}
     if (option == "--no-memory") {memory_parameters.enable = false;}
     if (option == "--no-avoidance") {enable_avoidance = false;}
+    if (option == "--no-speed-planner") {speed_planner_parameters.enable = false;}
+    if (option == "--no-corner-inside") {corner_inside_parameters.enable = false;}
     if (option == "--controller" && index + 1 < argc) {
       const std::string controller = argv[++index];
-      if (controller == "pp") {use_pure_pursuit = true;}
-      else if (controller == "stanley") {use_pure_pursuit = false;}
+      if (controller == "pp") {controller_mode = ControllerMode::kPurePursuit;}
+      else if (controller == "stanley") {controller_mode = ControllerMode::kStanley;}
       else {
         std::cerr << "controller must be stanley or pp\n";
         return 2;
@@ -179,7 +195,22 @@ int main(int argc, char ** argv)
     if (option == "--maximum-speed" && index + 1 < argc) {
       control.maximum_speed_mps = std::stod(argv[++index]);
     }
+    if (option == "--planned-lateral-acceleration" && index + 1 < argc) {
+      speed_planner_parameters.planned_lateral_acceleration_mps2 = std::stod(argv[++index]);
+    }
+    if (option == "--corner-inside-ratio" && index + 1 < argc) {
+      corner_inside_parameters.maximum_inside_ratio = std::stod(argv[++index]);
+    }
+    if (option == "--recovery-creep-speed" && index + 1 < argc) {
+      recovery_creep_speed_mps = std::stod(argv[++index]);
+    }
   }
+  if (!std::isfinite(recovery_creep_speed_mps) || recovery_creep_speed_mps < 0.0) {
+    std::cerr << "recovery creep speed must be finite and non-negative\n";
+    return 2;
+  }
+  ValidateCurvatureSpeedPlannerParameters(speed_planner_parameters);
+  ValidateCornerInsideBlendParameters(corner_inside_parameters);
 
   double previous_steering = std::nan("");
   double previous_speed = 0.0;
@@ -282,7 +313,9 @@ int main(int argc, char ** argv)
       std::clamp(observation_time - previous_observation_time, 0.001, 0.10);
     if (new_segment) {
       path_memory.Reset();
+      feasible_path_memory.Reset();
       avoidance_latch.Reset();
+      speed_planner.Reset();
       previous_steering = std::nan("");
       previous_speed = std::clamp(speed, 0.0, control.maximum_speed_mps);
     }
@@ -294,6 +327,7 @@ int main(int argc, char ** argv)
       lanes, pose, observation_time, memory_parameters, memory_report);
     const float64 memory_us = std::chrono::duration<float64, std::micro>(
       std::chrono::steady_clock::now() - memory_start).count();
+    const PerceivedTrackGeometry sparse_recovery_lanes = lanes;
     TrackConditionReport condition_report;
     const auto condition_start = std::chrono::steady_clock::now();
     lanes = ConditionTrackPaths(lanes, planning, conditioner, condition_report);
@@ -304,39 +338,116 @@ int main(int argc, char ** argv)
     const auto avoidance_start = std::chrono::steady_clock::now();
     if (enable_avoidance) {
       avoidance = avoidance_latch.Update(
-        lanes, obstacles, planning, obstacle_sequence, obstacle_time,
+        lanes, obstacles, planning, conditioner, obstacle_sequence, obstacle_time,
         speed, yaw_rate, control.wheelbase_m);
       pick = avoidance.pick;
     } else {
-      pick = PickTrackPath(lanes, obstacles, planning);
+      pick = PickTrackPath(lanes, obstacles, planning, conditioner);
       avoidance.pick = pick;
       avoidance.safe_to_drive = pick.valid;
     }
     const float64 avoidance_us = std::chrono::duration<float64, std::micro>(
       std::chrono::steady_clock::now() - avoidance_start).count();
+    bool recovered_feasible_path = false;
+    CornerInsideBlendReport corner_inside_report;
+    FeasiblePathRecoveryReport feasible_report;
+    std::vector<Obstacle2D> collision_obstacles;
     if (!pick.valid) {
-      std::cout << frame++ << "\tnone\tnan\t0\t0\t"
+      if (enable_avoidance) {
+        collision_obstacles = avoidance.active ?
+          KeepNearbyLidarObstaclesForActiveAvoidance(obstacles) :
+          KeepObstaclesOnRoad(obstacles, lanes);
+      }
+      const TrackPathRole required_role = avoidance.active ?
+        avoidance.held_role : TrackPathRole::kNone;
+      PlanningLane recovered;
+      if (!avoidance.active || required_role != TrackPathRole::kNone) {
+        recovered = feasible_path_memory.Recover(
+          pose, observation_time, lanes.left_track_boundary, lanes.right_track_boundary,
+          collision_obstacles, required_role, planning, conditioner,
+          feasible_path_parameters, feasible_report);
+      }
+      if (feasible_report.valid) {
+        pick.valid = true;
+        pick.role = feasible_path_memory.role();
+        pick.lane = std::move(recovered);
+        recovered_feasible_path = true;
+      }
+    }
+    if (!pick.valid) {
+      // The selected replay intervals are after the start gate has opened. Match
+      // the vehicle contract: a transient invalid path holds the last steering
+      // and creeps rather than emitting an unrecoverable stop.  Do not reset the
+      // controller history; a later valid frame resumes from the held command.
+      const TrackPathRole recovery_path_role = avoidance.active ?
+        avoidance.held_role : TrackPathRole::kTrackCenter;
+      const float64 recovery_speed = std::min(
+        recovery_creep_speed_mps, control.maximum_speed_mps);
+      const auto directional_recovery = MakeSparseDirectionalRecovery(
+        sparse_recovery_lanes, condition_report, recovery_path_role,
+        collision_obstacles, previous_steering, dt, recovery_speed,
+        planning, control);
+      const bool used_directional_recovery = directional_recovery.valid();
+      const float64 recovery_steering = used_directional_recovery ?
+        directional_recovery.steering_angle_rad :
+        (std::isfinite(previous_steering) ? previous_steering : 0.0);
+      const std::string recovery_role = used_directional_recovery ?
+        (avoidance.active ? "avoidance_five_line_blended_creep" :
+        "lane_five_line_blended_creep") :
+        (avoidance.active ? "avoidance_recovery_creep" : "lane_recovery_creep");
+      std::cout << frame++ << '\t' << recovery_role << '\t'
+                << recovery_steering << '\t' << recovery_speed << "\t0\t"
                 << PathConditionStatusName(condition_report.track_center.status)
                 << "\t0\t" << condition_us << '\t'
                 << memory_report.filled_lane_count << '\t'
                 << memory_report.extended_lane_count << '\t'
                 << memory_report.appended_point_count << '\t' << memory_us << '\t'
-                << observation_time << "\tnan\tnan\t\t"
+                << observation_time << '\t'
+                << (used_directional_recovery ?
+                std::to_string(directional_recovery.target_point.x) : "nan") << '\t'
+                << (used_directional_recovery ?
+                std::to_string(directional_recovery.target_point.y) : "nan") << "\t\t"
                 << AvoidancePhaseName(avoidance.phase) << '\t'
                 << avoidance.active << '\t' << avoidance.safe_to_drive << '\t'
                 << avoidance.activation_confirm_count << '\t'
-                << avoidance.pass_confirm_count << '\t' << avoidance_us << "\t0\n";
-      previous_steering = std::nan("");
-      previous_speed = 0.0;
+                << avoidance.pass_confirm_count << '\t' << avoidance_us
+                << "\t0\tnan\t0\t0\t0\t0\t0\t0\t"
+                << memory_report.rejected_temporal_jump << '\t'
+                << memory_report.temporal_jump_distance_m << '\t'
+                << memory_report.temporal_jump_heading_rad << '\t'
+                << memory_report.jump_confirmation_count << '\t'
+                << used_directional_recovery << '\t'
+                << avoidance.pass_tracking_active << '\t'
+                << corner_inside_report.applied << '\t'
+                << corner_inside_report.turn_sign << '\n';
+      previous_steering = recovery_steering;
+      previous_speed = recovery_speed;
       continue;
     }
+    if (!recovered_feasible_path) {
+      const auto corner_obstacles = enable_avoidance ?
+        KeepObstaclesOnRoad(obstacles, lanes) : std::vector<Obstacle2D>{};
+      pick.lane = BlendCornerInsidePath(
+        lanes, pick.lane, pick.role, avoidance.active, corner_obstacles,
+        planning, conditioner, corner_inside_parameters, corner_inside_report);
+    }
     const PlanningLane & driven = pick.lane;
+    if (!recovered_feasible_path) {
+      feasible_path_memory.Remember(driven, pick.role, pose, observation_time);
+    }
+    const auto speed_plan_start = std::chrono::steady_clock::now();
+    const auto speed_plan = speed_planner.Update(
+      driven, speed, control, speed_planner_parameters);
+    const float64 speed_plan_us = std::chrono::duration<float64, std::micro>(
+      std::chrono::steady_clock::now() - speed_plan_start).count();
+    if (!speed_plan.valid) {
+      std::cerr << "invalid speed plan at frame " << frame << "\n";
+      return 2;
+    }
     const auto control_start = std::chrono::steady_clock::now();
-    const auto command = use_pure_pursuit ?
-      AdaptivePurePursuitControl(
-        driven, speed, previous_speed, previous_steering, dt, control) :
-      AdvancedStanleyControl(
-        driven, speed, previous_speed, previous_steering, dt, control);
+    const auto command = TrackingControl(
+      controller_mode, driven, speed, previous_speed, previous_steering, dt, control,
+      speed_plan.enabled ? speed_plan.speed_limit_mps : -1.0);
     const float64 control_us = std::chrono::duration<float64, std::micro>(
       std::chrono::steady_clock::now() - control_start).count();
     previous_steering = command.steering_angle_rad;
@@ -357,7 +468,18 @@ int main(int argc, char ** argv)
               << avoidance.active << '\t' << avoidance.safe_to_drive << '\t'
               << avoidance.activation_confirm_count << '\t'
               << avoidance.pass_confirm_count << '\t' << avoidance_us << '\t'
-              << control_us << '\n';
+              << control_us << '\t' << speed_plan.speed_limit_mps << '\t'
+              << speed_plan.robust_curvature_m_inv << '\t'
+              << speed_plan.corner_distance_m << '\t' << speed_plan.corner_active << '\t'
+              << speed_plan.limited_by_curvature << '\t' << speed_plan_us << '\t'
+              << recovered_feasible_path << '\t'
+              << memory_report.rejected_temporal_jump << '\t'
+              << memory_report.temporal_jump_distance_m << '\t'
+              << memory_report.temporal_jump_heading_rad << '\t'
+              << memory_report.jump_confirmation_count << "\t0\t"
+              << avoidance.pass_tracking_active << '\t'
+              << corner_inside_report.applied << '\t'
+              << corner_inside_report.turn_sign << '\n';
   }
   return 0;
 }

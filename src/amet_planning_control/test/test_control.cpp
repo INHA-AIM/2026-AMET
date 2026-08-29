@@ -3,6 +3,14 @@
 #include "Control/control.hpp"
 #include "gtest/gtest.h"
 
+TEST(ControllerMode, ParsesExplicitModesAndRejectsUnknown)
+{
+  EXPECT_EQ(ParseControllerMode("stanley"), ControllerMode::kStanley);
+  EXPECT_EQ(ParseControllerMode("pure_pursuit"), ControllerMode::kPurePursuit);
+  EXPECT_EQ(ParseControllerMode("pp"), ControllerMode::kPurePursuit);
+  EXPECT_THROW(static_cast<void>(ParseControllerMode("auto")), std::invalid_argument);
+}
+
 namespace
 {
 PlanningLane StraightLane(double y = 0.0) {PlanningLane l; l.valid = true; l.confidence = 1.0; l.path = {{0.2, y}, {0.5, y}, {1.0, y}}; return l;}
@@ -27,6 +35,18 @@ TEST(AdvancedStanley, SteeringIsLimitedToTwentyDegrees)
 {
   const auto c = AdvancedStanleyControl(StraightLane(1.0), 0.1, 0.1, 0.0, 0.1, FastParameters());
   ASSERT_TRUE(c.valid()); EXPECT_LE(std::abs(c.steering_angle_rad), 0.3490658504);
+}
+
+TEST(AdvancedStanley, SteeringRateAndYawRateAreAppliedDuringTracking)
+{
+  auto p = FastParameters();
+  p.maximum_steering_rate_rps = 0.10;
+  p.maximum_yaw_rate_rps = 0.004;
+  const auto c = AdvancedStanleyControl(
+    StraightLane(1.0), 0.1, 0.1, 0.0, 0.10, p);
+  ASSERT_TRUE(c.valid());
+  EXPECT_NEAR(c.steering_angle_rad, 0.01, 1.0e-12);
+  EXPECT_NEAR(c.angular_velocity_rps, 0.004, 1.0e-12);
 }
 
 TEST(AdvancedStanley, InvalidWheelbaseIsRejected)
@@ -74,4 +94,59 @@ TEST(AdaptivePurePursuit, SteeringUsesSamePhysicalLimit)
     StraightLane(1.0), 0.1, 0.1, 0.0, 0.1, FastParameters());
   ASSERT_TRUE(c.valid());
   EXPECT_LE(std::abs(c.steering_angle_rad), 0.3490658504);
+}
+
+TEST(AdaptivePurePursuit, SteeringRateAndYawRateAreAppliedDuringTracking)
+{
+  auto p = FastParameters();
+  p.maximum_steering_rate_rps = 0.10;
+  p.maximum_yaw_rate_rps = 0.004;
+  const auto c = AdaptivePurePursuitControl(
+    StraightLane(1.0), 0.1, 0.1, 0.0, 0.10, p);
+  ASSERT_TRUE(c.valid());
+  EXPECT_NEAR(c.steering_angle_rad, 0.01, 1.0e-12);
+  EXPECT_NEAR(c.angular_velocity_rps, 0.004, 1.0e-12);
+}
+
+TEST(FiveLineRecovery, BlendsSparseDirectionIntoPreviousSteering)
+{
+  auto p = FastParameters();
+  p.five_line_recovery_blend_ratio = 0.30;
+  p.five_line_recovery_lookahead_m = 0.30;
+  const auto c = FiveLineDirectionalRecoveryControl(
+    StraightLane(0.15), -0.10, 0.05, 0.10, p);
+  ASSERT_TRUE(c.valid());
+  EXPECT_GT(c.steering_angle_rad, -0.10);
+  EXPECT_LT(c.steering_angle_rad, p.maximum_steering_angle_rad);
+  EXPECT_DOUBLE_EQ(c.linear_velocity_mps, 0.10);
+  EXPECT_GT(c.angular_velocity_rps, -0.10 / p.wheelbase_m);
+}
+
+TEST(FiveLineRecovery, UsesTheSameSteeringRateAndYawRateLimits)
+{
+  auto p = FastParameters();
+  p.five_line_recovery_blend_ratio = 1.0;
+  p.maximum_steering_rate_rps = 0.10;
+  p.maximum_yaw_rate_rps = 0.004;
+  const auto c = FiveLineDirectionalRecoveryControl(
+    StraightLane(1.0), 0.0, 0.10, 0.10, p);
+  ASSERT_TRUE(c.valid());
+  EXPECT_NEAR(c.steering_angle_rad, 0.01, 1.0e-12);
+  EXPECT_NEAR(c.angular_velocity_rps, 0.004, 1.0e-12);
+}
+
+TEST(FiveLineRecovery, RejectsARearwardTarget)
+{
+  PlanningLane lane = StraightLane();
+  lane.path = {{-0.5, 0.1}, {-0.2, 0.1}};
+  const auto c = FiveLineDirectionalRecoveryControl(
+    lane, 0.0, 0.05, 0.10, FastParameters());
+  EXPECT_FALSE(c.valid());
+}
+
+TEST(FiveLineRecovery, BlendRatioOutsideUnitRangeIsRejected)
+{
+  auto p = FastParameters();
+  p.five_line_recovery_blend_ratio = 1.01;
+  EXPECT_THROW(ValidateControlParameters(p), std::invalid_argument);
 }

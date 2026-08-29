@@ -134,12 +134,17 @@ def main() -> None:
     data = np.load(args.frames, allow_pickle=True)
     masks, images = data["masks"], data["imgs"]
     times = data["times"] if "times" in data else np.arange(len(masks)) / 15.0
+    yellow_rows = data["yellow"] if "yellow" in data else None
 
     rows = []
     for index, mask in enumerate(masks):
         # build_three_line_corridor returns (result, detail).
+        yellow = None
+        if yellow_rows is not None:
+            yellow = [rb.bev.MetricPoint(float(x), float(y))
+                      for x, y in np.asarray(yellow_rows[index]).reshape(-1, 2)]
         corridor, detail = rb.build_three_line_corridor(
-            mask, None, lane_width_m=args.lane_width)
+            mask, yellow, lane_width_m=args.lane_width)
         lane = left = right = line1 = line2 = None
         if corridor.valid:
             lane_result, white = rb.corridor_to_five_lines(corridor, index)

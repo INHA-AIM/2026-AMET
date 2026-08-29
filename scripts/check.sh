@@ -27,7 +27,7 @@ packages = sorted(Path("src").glob("*/package.xml"))
 # (2026-08-23 amet_lidar_perception 머지 때 실제로 발생).
 expected = {
     "amet_msgs", "amet_perception", "amet_lidar_perception",
-    "amet_planning_control", "amet_control", "amet_bringup",
+    "amet_planning_control", "amet_bringup",
     "amet_yellow_centerline", "amet_traffic_light",
 }
 found = set()

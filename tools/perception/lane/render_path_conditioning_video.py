@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Render BEFORE/AFTER planner replay results on matching recorded BEV grids.
+"""Render two planner/controller replay results on matching recorded BEV grids.
 
 The replay files are produced by ``lane_replay_probe`` from the same extracted
 frame TSV.  BEFORE must use ``--raw --no-memory`` and AFTER uses the current
-odom memory plus 21-point feasible-path conditioner.  Both panels therefore use
-the exact C++ lane selection, lookahead target, steering and speed calculation
-that the controller runs; this script only draws the results.
+The five perception paths and the selected 21-point feasible path are drawn
+together.  Both panels therefore use the exact C++ lane selection, lookahead
+target, steering, and speed calculation that the controller runs; this script
+only draws the results.
 """
 
 from __future__ import annotations
@@ -33,8 +34,11 @@ PATH_BEFORE = (0, 185, 255)
 PATH_AFTER = (255, 220, 45)
 TARGET_BGR = (60, 60, 255)
 BOUNDARY_BGR = (220, 220, 220)
-RAW_CENTRE_BGR = (105, 105, 118)
+LEFT_LANE_CENTRE_BGR = (90, 215, 90)
+TRACK_CENTRE_BGR = (30, 210, 245)
+RIGHT_LANE_CENTRE_BGR = (215, 110, 210)
 OBSTACLE_BGR = (30, 70, 245)
+RECOVERY_BGR = (0, 145, 255)
 
 
 def nearest(rows, timestamp: float, limit: float):
@@ -78,7 +82,7 @@ def read_replay(path: Path) -> list[dict]:
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
         fields = line.split("\t")
-        fields += [""] * max(0, 16 - len(fields))
+        fields += [""] * max(0, 38 - len(fields))
         rows.append({
             "role": fields[1],
             "steering": float(fields[2]) if fields[2] != "nan" else math.nan,
@@ -91,6 +95,19 @@ def read_replay(path: Path) -> list[dict]:
                 float(fields[13]), float(fields[14])
             ) if fields[13] != "nan" and fields[14] != "nan" else None,
             "path": parse_points(fields[15]),
+            "speed_limit": float(fields[23]) if fields[23] not in ("", "nan") else math.nan,
+            "curvature": float(fields[24]) if fields[24] not in ("", "nan") else math.nan,
+            "corner_active": fields[26] == "1",
+            "speed_limited": fields[27] == "1",
+            "feasible_recovered": fields[29] == "1",
+            "temporal_rejected": fields[30] == "1",
+            "jump_distance": float(fields[31] or 0.0),
+            "jump_heading": float(fields[32] or 0.0),
+            "jump_confirm": int(fields[33] or 0),
+            "five_line_recovery": fields[34] == "1",
+            "obstacle_pass_tracking": fields[35] == "1",
+            "corner_inside_applied": fields[36] == "1",
+            "corner_inside_sign": int(fields[37] or 0),
         })
     return rows
 
@@ -125,7 +142,8 @@ def frame_data(message, obstacles) -> dict:
     if message is None:
         return {"grid": np.empty((0, 0), np.int8), "resolution": 0.0,
                 "x_min": 0.0, "y_min": 0.0, "left": [], "right": [],
-                "raw_center": [], "obstacles": obstacles or []}
+                "left_lane_center": [], "track_center": [],
+                "right_lane_center": [], "obstacles": obstacles or []}
     width, height = int(message.drivable_width), int(message.drivable_height)
     raw_grid = np.asarray(message.drivable_data, np.int8)
     grid = (raw_grid.reshape(height, width) if width > 0 and height > 0 and
@@ -141,7 +159,9 @@ def frame_data(message, obstacles) -> dict:
         "y_min": float(message.drivable_y_min_m),
         "left": path("white_left_path", "white_left_valid"),
         "right": path("white_right_path", "white_right_valid"),
-        "raw_center": path("path", "valid"),
+        "left_lane_center": path("white_line1_path", "white_line1_valid"),
+        "track_center": path("white_center_path", "white_center_valid"),
+        "right_lane_center": path("white_line2_path", "white_line2_valid"),
         "obstacles": obstacles or [],
     }
 
@@ -196,6 +216,21 @@ def draw_path(canvas, points, colour, thickness=2, dots=False) -> None:
             cv2.circle(canvas, to_px(*point), 2, colour, -1, cv2.LINE_AA)
 
 
+def recovery_arc(steering_rad: float, distance_m: float = 0.45) -> list[tuple[float, float]]:
+    """Draw the constant-steering path used while perception is transiently invalid."""
+    curvature = math.tan(steering_rad) / 0.18
+    points = []
+    for distance in np.linspace(0.0, distance_m, 13):
+        if abs(curvature) < 1.0e-6:
+            points.append((float(distance), 0.0))
+        else:
+            points.append((
+                math.sin(curvature * distance) / curvature,
+                (1.0 - math.cos(curvature * distance)) / curvature,
+            ))
+    return points
+
+
 def render_panel(data: dict, result: dict, after: bool) -> np.ndarray:
     canvas = np.full((PANEL_HEIGHT, PANEL_WIDTH, 3), 22, np.uint8)
     draw_grid(canvas, data)
@@ -209,17 +244,44 @@ def render_panel(data: dict, result: dict, after: bool) -> np.ndarray:
 
     left = data["left"]
     right = data["right"]
-    raw_center = data["raw_center"]
+    left_lane_center = data["left_lane_center"]
+    track_center = data["track_center"]
+    right_lane_center = data["right_lane_center"]
     draw_path(canvas, left, BOUNDARY_BGR, 2)
     draw_path(canvas, right, BOUNDARY_BGR, 2)
-    draw_path(canvas, raw_center, RAW_CENTRE_BGR, 1, dots=True)
+    draw_path(canvas, left_lane_center, LEFT_LANE_CENTRE_BGR, 2, dots=True)
+    draw_path(canvas, track_center, TRACK_CENTRE_BGR, 2, dots=True)
+    draw_path(canvas, right_lane_center, RIGHT_LANE_CENTRE_BGR, 2, dots=True)
+
+    path_colour = PATH_AFTER if after else PATH_BEFORE
+    legend = [
+        ("EDGE", BOUNDARY_BGR),
+        ("LEFT LANE", LEFT_LANE_CENTRE_BGR),
+        ("YELLOW/TRACK", TRACK_CENTRE_BGR),
+        ("RIGHT LANE", RIGHT_LANE_CENTRE_BGR),
+        ("21PT", path_colour),
+    ]
+    legend_x = 112
+    cv2.rectangle(canvas, (legend_x - 6, 3), (PANEL_WIDTH - 5, 25),
+                  (17, 17, 20), -1)
+    for label, colour in legend:
+        cv2.line(canvas, (legend_x, 14), (legend_x + 13, 14), colour, 2,
+                 cv2.LINE_AA)
+        cv2.putText(canvas, label, (legend_x + 17, 18),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.30, colour, 1, cv2.LINE_AA)
+        legend_x += 30 + len(label) * 6
 
     for x, y, radius in data["obstacles"]:
         cv2.circle(canvas, to_px(x, y), max(3, int(radius * SCALE)), OBSTACLE_BGR, 2,
                    cv2.LINE_AA)
 
-    path_colour = PATH_AFTER if after else PATH_BEFORE
     draw_path(canvas, result["path"], path_colour, 4, dots=True)
+    if "creep" in result["role"] and math.isfinite(result["steering"]):
+        draw_path(canvas, recovery_arc(result["steering"]), RECOVERY_BGR, 4, dots=True)
+        recovery_label = ("5-LINE BLENDED CREEP" if result["five_line_recovery"]
+                          else "HELD STEERING CREEP")
+        cv2.putText(canvas, recovery_label, (12, 48),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, RECOVERY_BGR, 1, cv2.LINE_AA)
     if result["target"] is not None:
         target = to_px(*result["target"])
         cv2.line(canvas, to_px(0.0, 0.0), target, (150, 150, 160), 1, cv2.LINE_AA)
@@ -242,7 +304,7 @@ def format_clock(seconds: float) -> str:
 
 
 def add_panel_hud(panel: np.ndarray, result: dict, measured_speed: float,
-                  title: str, after: bool) -> np.ndarray:
+                  title: str, after: bool, show_details: bool = True) -> np.ndarray:
     header = np.full((82, PANEL_WIDTH, 3), 24, np.uint8)
     colour = PATH_AFTER if after else PATH_BEFORE
     cv2.putText(header, title, (8, 21), cv2.FONT_HERSHEY_SIMPLEX,
@@ -256,12 +318,31 @@ def add_panel_hud(panel: np.ndarray, result: dict, measured_speed: float,
                 (8, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.40,
                 (232, 232, 235), 1, cv2.LINE_AA)
     memory = ""
-    if after:
+    if show_details:
         memory = (f"  memory fill {result['filled']} / extend {result['extended']}  "
                   f"fit {result['condition']}")
+        if result["feasible_recovered"]:
+            memory += "  21PT MEMORY"
+        if result["temporal_rejected"]:
+            memory += (f"  JUMP HOLD {result['jump_distance']:.2f}m/"
+                       f"{math.degrees(result['jump_heading']):.0f}deg"
+                       f" {result['jump_confirm']}")
+        if result["five_line_recovery"]:
+            memory += "  5LINE BLEND"
+        if result["obstacle_pass_tracking"]:
+            memory += "  CONE PASS TRACK"
+        if result["corner_inside_applied"]:
+            memory += ("  CORNER INSIDE LEFT" if result["corner_inside_sign"] > 0
+                       else "  CORNER INSIDE RIGHT")
+    speed_plan = ""
+    if math.isfinite(result["speed_limit"]):
+        speed_plan = (
+            f" plan {result['speed_limit']:.2f}  k90 {result['curvature']:.2f}/m"
+            f"{' CORNER' if result['corner_active'] else ''}"
+        )
     cv2.putText(header,
                 f"cmd {result['speed']:.2f} m/s  measured {measured_speed:.2f} m/s"
-                f"  points {len(result['path'])}{memory}",
+                f"{speed_plan}  points {len(result['path'])}{memory}",
                 (8, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.38,
                 (205, 205, 212), 1, cv2.LINE_AA)
     return np.vstack([header, panel])
@@ -273,6 +354,13 @@ def main() -> None:
                         help="session directory; replay files use its basename")
     parser.add_argument("--replay-dir", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--left-suffix", default="before")
+    parser.add_argument("--right-suffix", default="after")
+    parser.add_argument("--left-title", default="BEFORE  sparse selected path")
+    parser.add_argument(
+        "--right-title", default="AFTER  odom memory + feasible 21-point path")
+    parser.add_argument(
+        "--caption", default="red cross = controller lookahead target")
     parser.add_argument("--export-cache-only", action="store_true",
                         help="read ROS bags and save drawing-only NPZ; does not require cv2")
     args = parser.parse_args()
@@ -301,8 +389,8 @@ def main() -> None:
         session = Path(session_text)
         stem = session.name
         inputs = read_input(replay_dir / f"{stem}.frames.tsv")
-        before = read_replay(replay_dir / f"{stem}.before.tsv")
-        after = read_replay(replay_dir / f"{stem}.after.tsv")
+        before = read_replay(replay_dir / f"{stem}.{args.left_suffix}.tsv")
+        after = read_replay(replay_dir / f"{stem}.{args.right_suffix}.tsv")
         if not (len(inputs) == len(before) == len(after)):
             raise RuntimeError(
                 f"{stem}: row mismatch input={len(inputs)} before={len(before)} after={len(after)}")
@@ -326,16 +414,18 @@ def main() -> None:
             previous_time = seconds
             left = add_panel_hud(
                 render_panel(cached, old, False), old,
-                row["measured_speed"], "BEFORE  sparse selected path", False)
+                row["measured_speed"], args.left_title, False,
+                args.left_suffix == "after")
             right = add_panel_hud(
                 render_panel(cached, new, True), new,
-                row["measured_speed"], "AFTER  odom memory + feasible 21-point path", True)
+                row["measured_speed"], args.right_title, True,
+                args.right_suffix == "after")
             frame = np.hstack([left, np.full((left.shape[0], 4, 3), 85, np.uint8), right])
             frame = cv2.copyMakeBorder(frame, 34, 0, 0, 0, cv2.BORDER_CONSTANT,
                                        value=(18, 18, 20))
             cv2.putText(
                 frame, f"{stem}  bag time {format_clock(seconds)}  "
-                "red cross = controller lookahead target",
+                f"{args.caption}",
                 (8, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.52,
                 (230, 230, 235), 1, cv2.LINE_AA)
             writer.write(frame)

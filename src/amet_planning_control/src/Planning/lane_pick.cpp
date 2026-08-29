@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 
+#include "Planning/path_conditioner.hpp"
 #include "Planning/planning.hpp"
 
 namespace
@@ -165,7 +166,7 @@ bool GridMaySupportObstacle(const Obstacle2D & obstacle, const DrivableGrid & gr
 
 PlanningLane MakeEmergencyLimit(
   const PlanningLane & boundary, const PlanningLane & opposite_boundary,
-  float64 inset_m, bool is_left)
+  float64 inset_m)
 {
   PlanningLane limit;
   if (!IsUsableReferenceLane(boundary) || !IsUsableReferenceLane(opposite_boundary) ||
@@ -180,8 +181,11 @@ PlanningLane MakeEmergencyLimit(
   for (std::size_t index = 0U; index < boundary.path.size(); ++index) {
     const auto & edge = boundary.path[index];
     const auto & other = opposite_boundary.path[index];
-    const float64 across_x = is_left ? edge.x - other.x : other.x - edge.x;
-    const float64 across_y = is_left ? edge.y - other.y : other.y - edge.y;
+    // 어느 쪽 경계든 edge-other는 반대 경계에서 현재 경계로 향하는 바깥
+    // 방향이다. 이를 빼야 항상 도로 안쪽으로 이동한다. 이전 오른쪽 분기는
+    // 부호를 한 번 더 뒤집어 오른쪽 비상 경로를 도로 밖으로 밀었다.
+    const float64 across_x = edge.x - other.x;
+    const float64 across_y = edge.y - other.y;
     const float64 width = std::hypot(across_x, across_y);
     if (width <= inset_m + 1.0e-6) {return PlanningLane{};}
     // across는 항상 도로 바깥쪽을 향한다. 경계에서 그 반대 방향으로 차량
@@ -196,6 +200,87 @@ PlanningLane MakeEmergencyLimit(
     limit.heading_rad = std::atan2(last.y - first.y, last.x - first.x);
   }
   return limit;
+}
+
+float64 SmoothStep5(float64 value) noexcept
+{
+  const float64 t = std::clamp(value, 0.0, 1.0);
+  return t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
+}
+
+PlanningLane MakeVehicleAnchoredEmergencyLimit(
+  const PlanningLane & raw_limit, const PlanningLane & conditioned_centre,
+  const PlanningLane & left_boundary, const PlanningLane & right_boundary,
+  const PlanningParameters & planning_parameters,
+  const PathConditionerParameters & path_conditioner_parameters)
+{
+  if (!path_conditioner_parameters.enable) {return raw_limit;}
+  if (!IsUsableReferenceLane(raw_limit) ||
+    !IsUsableReferenceLane(conditioned_centre) ||
+    conditioned_centre.path.size() != path_conditioner_parameters.output_point_count)
+  {
+    return PlanningLane{};
+  }
+
+  const auto & centre = conditioned_centre.path;
+  const Point2D & centre_before = centre[centre.size() - 2U];
+  const Point2D & centre_last = centre.back();
+  const float64 terminal_dx = centre_last.x - centre_before.x;
+  const float64 terminal_dy = centre_last.y - centre_before.y;
+  const float64 terminal_length = std::hypot(terminal_dx, terminal_dy);
+  if (terminal_length <= 1.0e-8) {return PlanningLane{};}
+  const float64 terminal_nx = -terminal_dy / terminal_length;
+  const float64 terminal_ny = terminal_dx / terminal_length;
+  const Point2D & raw_last = raw_limit.path.back();
+  const float64 terminal_offset =
+    (raw_last.x - centre_last.x) * terminal_nx +
+    (raw_last.y - centre_last.y) * terminal_ny;
+
+  std::vector<float64> arc(centre.size(), 0.0);
+  for (std::size_t index = 1U; index < centre.size(); ++index) {
+    arc[index] = arc[index - 1U] + std::hypot(
+      centre[index].x - centre[index - 1U].x,
+      centre[index].y - centre[index - 1U].y);
+  }
+  if (arc.back() <= 1.0e-8) {return PlanningLane{};}
+
+  // The nominal limit only subtracts half the vehicle width. During the
+  // transition, yaw makes the rectangle's longitudinal extent project onto
+  // the road normal too. Try the outermost offset first, then move inward just
+  // enough for the real footprint/envelope check to pass; no duplicate margin
+  // parameter is needed.
+  for (std::size_t attempt = 0U; attempt <= 10U; ++attempt) {
+    const float64 scale = 1.0 - 0.05 * static_cast<float64>(attempt);
+    PlanningLane output = raw_limit;
+    output.path.clear();
+    output.path.reserve(centre.size());
+    for (std::size_t index = 0U; index < centre.size(); ++index) {
+      const Point2D & before = centre[index == 0U ? 0U : index - 1U];
+      const Point2D & after = centre[index + 1U < centre.size() ? index + 1U : index];
+      const float64 dx = after.x - before.x;
+      const float64 dy = after.y - before.y;
+      const float64 length = std::hypot(dx, dy);
+      if (length <= 1.0e-8) {return PlanningLane{};}
+      const float64 offset =
+        scale * terminal_offset * SmoothStep5(arc[index] / arc.back());
+      output.path.push_back({
+        centre[index].x - offset * dy / length,
+        centre[index].y + offset * dx / length});
+    }
+    output.valid = true;
+    output.heading_rad = std::atan2(
+      output.path[1].y - output.path[0].y,
+      output.path[1].x - output.path[0].x);
+    if (!PathSelfIntersects(output.path) &&
+      MaximumDiscreteCurvature(output.path) <=
+      path_conditioner_parameters.maximum_curvature_m_inv + 1.0e-6 &&
+      IsTrackPathInsideEnvelope(
+        output, left_boundary, right_boundary, planning_parameters))
+    {
+      return output;
+    }
+  }
+  return PlanningLane{};
 }
 
 }  // namespace
@@ -219,8 +304,31 @@ std::vector<Obstacle2D> KeepObstaclesOnRoad(
       kept.push_back(obstacle);
       continue;
     }
-    if (boundary_support == RoadSupport::kOutside) {continue;}
+    // 6점 경계가 짧거나 코너에서 순간적으로 틀어져도 전방 LiDAR 물체를 한
+    // 근거만으로 버리지 않는다. 경계 밖이면서 grid 주변까지 확정 non-road일
+    // 때만 제외한다. grid 밖/unknown/콘 구멍 주변 road는 모두 보수적으로 유지한다.
     if (GridMaySupportObstacle(obstacle, lanes.drivable_grid)) {kept.push_back(obstacle);}
+  }
+  return kept;
+}
+
+std::vector<Obstacle2D> KeepNearbyLidarObstaclesForActiveAvoidance(
+  const std::vector<Obstacle2D> & obstacles)
+{
+  std::vector<Obstacle2D> kept;
+  kept.reserve(obstacles.size());
+  for (const auto & obstacle : obstacles) {
+    if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y) ||
+      !IsFinite(obstacle.radius) || obstacle.radius < 0.0)
+    {
+      continue;
+    }
+    if (obstacle.x < c_LANE_PICK_REAR_HORIZON_M ||
+      obstacle.x > c_LANE_PICK_HORIZON_M)
+    {
+      continue;
+    }
+    kept.push_back(obstacle);
   }
   return kept;
 }
@@ -245,6 +353,15 @@ TrackPathPickResult PickTrackPath(
   const PerceivedTrackGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
   const PlanningParameters & parameters)
 {
+  return PickTrackPath(
+    lanes, obstacles, parameters, PathConditionerParameters{});
+}
+
+TrackPathPickResult PickTrackPath(
+  const PerceivedTrackGeometry & lanes, const std::vector<Obstacle2D> & obstacles,
+  const PlanningParameters & parameters,
+  const PathConditionerParameters & path_conditioner_parameters)
+{
   TrackPathPickResult result;
   result.obstacles_seen = obstacles.size();
   const auto on_road = KeepObstaclesOnRoad(obstacles, lanes);
@@ -253,13 +370,21 @@ TrackPathPickResult PickTrackPath(
   const std::vector<Point2D> & centre_path = lanes.track_center.path;
   const float64 emergency_inset_m =
     parameters.vehicle_half_width_m + parameters.road_edge_margin_m;
-  const PlanningLane left_emergency = MakeEmergencyLimit(
-    lanes.left_track_boundary, lanes.right_track_boundary, emergency_inset_m, true);
-  const PlanningLane right_emergency = MakeEmergencyLimit(
-    lanes.right_track_boundary, lanes.left_track_boundary, emergency_inset_m, false);
+  const PlanningLane raw_left_emergency = MakeEmergencyLimit(
+    lanes.left_track_boundary, lanes.right_track_boundary, emergency_inset_m);
+  const PlanningLane raw_right_emergency = MakeEmergencyLimit(
+    lanes.right_track_boundary, lanes.left_track_boundary, emergency_inset_m);
+  const PlanningLane left_emergency = MakeVehicleAnchoredEmergencyLimit(
+    raw_left_emergency, lanes.track_center, lanes.left_track_boundary,
+    lanes.right_track_boundary, parameters, path_conditioner_parameters);
+  const PlanningLane right_emergency = MakeVehicleAnchoredEmergencyLimit(
+    raw_right_emergency, lanes.track_center, lanes.left_track_boundary,
+    lanes.right_track_boundary, parameters, path_conditioner_parameters);
 
   // 정상 주행 후보는 세 중심 경로뿐이다. 비상 한계는 세 경로 모두 장애물에
-  // 막혔을 때만 선택될 수 있도록 동일 오프셋이면 뒤에 놓는다.
+  // 막혔을 때만 선택될 수 있도록 동일 오프셋이면 뒤에 놓는다. 외곽 경계는
+  // 측정 envelope로 보존하고, 여기의 비상 후보만 차량 원점에서 시작하는
+  // 곡률 제한 경로로 바꾼다.
   const std::pair<TrackPathRole, const PlanningLane *> order[] = {
     {TrackPathRole::kTrackCenter, &lanes.track_center},
     {TrackPathRole::kLeftLaneCenter, &lanes.left_lane_center},
@@ -309,7 +434,6 @@ TrackPathPickResult PickTrackPath(
   result.valid = true;
   result.role = best->role;
   result.lane = best->lane;
-  result.lane.drivable_grid = lanes.drivable_grid;
   if (best->role != TrackPathRole::kTrackCenter) {
     result.lane.confidence = 1.0;
     result.lane.has_corner = false;

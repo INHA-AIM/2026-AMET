@@ -100,8 +100,6 @@ amet_planning_control:
     obstacle_topic: /obstacles
     odom_topic: /odom
     output_topic: /cmd_vel
-    planning_debug_topic: /amet/planning/debug_markers
-    publish_planning_debug: true
     publish_rate_hz: 20.0
     input_timeout_sec: 1.5
     obstacle_timeout_sec: 0.5
@@ -114,10 +112,16 @@ amet_planning_control:
     # 기본 40 — 인식이 실패해도 그 자리에 멈춰 있지 않고 출발한다(빨간불 자동
     # 출발은 10초 페널티지만, 못 움직이는 것보다는 낫다는 판단).
     start_timeout_sec: 40.0
-    # 차로 토픽이 끊기거나 모든 경로가 invalid가 되면, 정상 추종 때의 마지막
-    # 조향각을 유지하고 이 속도로 전진해 차로를 다시 찾는다. 0=기존처럼 즉시 정지.
-    # 출발 전·정상 추종 이력 없음·LiDAR/odom stale이면 이 값과 무관하게 정지한다.
+    # 출발 뒤 인지·계획·LiDAR·odom이 일시적으로 끊겨도 마지막 조향각을
+    # 유지하고 이 속도로 계속 전진한다. 한 번도 추종하지 못했으면 저속 직진한다.
+    # 출발 전과 enable_motion=false만 0속도를 유지한다. 0=실패 시 정지.
     lane_loss_creep_speed_mps: 0.10
+    # 신호등-바퀴 연결만 보는 벤치 테스트 전용. 경기 설정에서는 항상 0.
+    test_creep_speed_mps: 0.0
+    # 21점 fit이 점 부족/짧은 지평으로만 실패했을 때, 성긴 추종선 0.30 m
+    # 방향을 이전 조향에 30% 섞는다. 물리·envelope·충돌 거부에는 적용하지 않는다.
+    five_line_recovery_lookahead_m: 0.30
+    five_line_recovery_blend_ratio: 0.30
     enable_avoidance: true
     start_signal_topic: /traffic_light/green_flag
 
@@ -127,6 +131,9 @@ amet_planning_control:
     vehicle_half_length_m: 0.135
     vehicle_half_width_m: 0.0975
     road_edge_margin_m: 0.0
+    # 차체 전체를 도로 안에 가두지 않는다. 최소 1 cm라도 트랙 횡단면과
+    # 겹치면 주행 후보로 허용하고, 완전 이탈만 hard reject한다.
+    minimum_track_overlap_m: 0.01
     obstacle_clearance_margin_m: 0.03
     avoidance_activation_x_m: 1.40
     avoidance_confirm_frames: 2
@@ -146,21 +153,31 @@ amet_planning_control:
     path_memory_append_gap_m: 0.03
     path_memory_max_pose_jump_m: 0.50
     path_memory_max_yaw_jump_deg: 45.0
+    # odom 보상 뒤에도 10 cm/20 deg 이상 순간 이동한 corridor는 한 프레임
+    # 메모리로 대체하고, 같은 새 관측이 2프레임 이어질 때만 교체한다.
+    path_memory_max_lateral_jump_m: 0.10
+    path_memory_max_heading_jump_deg: 20.0
+    path_memory_jump_confirm_frames: 2
+    feasible_path_memory_sec: 0.40
 
-    # Advanced Stanley 조향 제어
+    # 공통 차량 형상과 제어기별 lookahead
     wheelbase_m: 0.18
     control_point_offset_m: 0.0
     lookahead_min_m: 0.12
     lookahead_max_m: 0.40
     lookahead_speed_gain_sec: 1.0
     corner_lookahead_m: 0.06
-    # Adaptive Pure Pursuit는 비교용 shadow 토픽에만 발행한다. 실제 /cmd_vel은
-    # 검증 전까지 아래 Advanced Stanley가 유일한 publisher다.
-    enable_pure_pursuit_shadow: true
-    pure_pursuit_shadow_topic: /amet/control/cmd_vel_pp_shadow
+    # 실제 /cmd_vel 제어기. PP가 기본이며 Stanley는 rollback용으로 남긴다.
+    controller_mode: pure_pursuit
     pure_pursuit_lookahead_min_m: 0.25
     pure_pursuit_lookahead_max_m: 0.45
     pure_pursuit_lookahead_speed_gain_sec: 0.45
+
+    # 9단계. 회피 중에는 자동 비활성화되며, 1.0도 안쪽 차로 중심을 넘지 않는다.
+    enable_corner_inside_blend: true
+    corner_inside_ratio: 1.0
+    corner_inside_curvature_m_inv: 0.45
+    corner_inside_transition_m: 0.25
     stanley_gain_low_speed: 1.4
     stanley_gain_high_speed: 0.1
     gain_speed_min_mps: 0.0
@@ -169,6 +186,7 @@ amet_planning_control:
 
     # 속도 및 차량 한계
     cruise_speed_mps: 0.5
+    minimum_speed_mps: 0.15
     corner_speed_mps: 0.1
     corner_slow_distance_m: 0.65
     minimum_confidence: 0.0
@@ -184,6 +202,18 @@ amet_planning_control:
     maximum_lateral_acceleration_mps2: 2.50
     maximum_acceleration_mps2: 0.25
     maximum_deceleration_mps2: 0.50
+
+    # 7단계 전방 경로 곡률 속도계획. 좌/우는 곡률 절댓값으로 동일하게 다룬다.
+    # 2.5 m/s^2는 위의 느슨한 최후 보호치이고, 평상시 코너 속도는 이 0.8로 정한다.
+    enable_curvature_speed_planner: true
+    speed_preview_min_m: 0.20
+    speed_preview_max_m: 1.20
+    corner_enter_curvature_m_inv: 0.55
+    corner_exit_curvature_m_inv: 0.35
+    speed_corner_enter_confirm_frames: 2
+    speed_corner_exit_confirm_frames: 3
+    planned_lateral_acceleration_mps2: 0.80
+    corner_approach_buffer_m: 0.10
 
 amet_mock_sensors:
   ros__parameters:
@@ -215,8 +245,6 @@ amet_road_sem:
     bev_cx: 231.820
     bev_cy: 169.603
     bev_pitch_down_deg: 15.6
-    bev_camera_x_m: 0.1076
-    bev_camera_y_m: 0.0
     bev_camera_z_m: 0.1430
     # 도로가 0.70~0.875 m 인데 기본 창이 ±0.50 m 라, 차가 조금만 치우쳐도
     # 마스크가 도로 경계가 아니라 창 경계에 막힌다(0.8 m 지점 행의 99.8%).
@@ -225,6 +253,7 @@ amet_road_sem:
     # 20260825 15° bag 2,160프레임: x=1.4 m 코너 경계 |y| p99=1.11 m.
     # 전방은 노면 존재율과 모델 종방향 해상도가 급격히 떨어지는 1.40 m로 제한한다.
     bev_y_half_width_m: 1.10
+    road_width_m: 0.70
     min_road_width_m: 0.4
     max_road_width_m: 1.1
     # 실차 실측: threads=1 만 예산(66.7ms) 안에 든다. 2 이상은 스핀 대기로

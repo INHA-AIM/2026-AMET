@@ -28,6 +28,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       sudo \
     && rm -rf /var/lib/apt/lists/*
 
+# A stale development image once contained pytest but no cv2 even though the
+# package list above had already been updated.  Make the image build itself
+# prove the Python binding used by perception tests and video tools is usable.
+RUN python3 -c "import cv2; print('OpenCV Python', cv2.__version__)"
+
 RUN existing_user="$(getent passwd "${USER_UID}" | cut -d: -f1)"; \
     if [ -n "${existing_user}" ]; then \
       if [ "${existing_user}" != ros ]; then \

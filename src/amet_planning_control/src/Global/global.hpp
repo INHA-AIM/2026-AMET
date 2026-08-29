@@ -56,7 +56,6 @@ struct PlanningLane
   float64 heading_rad{0.0};
   bool has_corner{false};
   float64 distance_to_corner_m{0.0};
-  DrivableGrid drivable_grid;
 };
 
 // 주행 경로의 의미를 색/과거 구현명(line1, line2)이 아니라 트랙에서의 역할로
@@ -84,13 +83,6 @@ struct PerceivedTrackGeometry
   DrivableGrid drivable_grid;
 };
 
-struct ReferenceLaneSelection
-{
-  TrackPathRole role{TrackPathRole::kNone};
-  PlanningLane lane;
-  [[nodiscard]] bool valid() const noexcept {return role != TrackPathRole::kNone && lane.valid;}
-};
-
 struct SharedDrivingState
 {
   PerceivedTrackGeometry perceived_track;
@@ -105,15 +97,6 @@ struct SharedDrivingState
 };
 
 // ==================== 플래닝 구조체 ====================
-struct ObstaclePathRelation
-{
-  bool valid{false};
-  std::size_t obstacle_id{0};
-  float64 longitudinal_m{0.0};
-  float64 lateral_m{0.0};
-  Point2D projection;
-};
-
 struct PlanningParameters
 {
   // 실차 footprint와 장애물 회피 상태기계. obstacle.radius는 이미 콘의
@@ -121,6 +104,9 @@ struct PlanningParameters
   float64 vehicle_half_length_m{0.135};
   float64 vehicle_half_width_m{0.0975};
   float64 road_edge_margin_m{0.0};
+  // 대회 판정은 차체 전체가 아니라 트랙과의 접촉을 허용한다. 경로 차체의
+  // 횡단면이 도로와 이 길이만큼이라도 겹치면 envelope 안으로 본다.
+  float64 minimum_track_overlap_m{0.01};
   float64 obstacle_clearance_margin_m{0.03};
   float64 avoidance_activation_x_m{1.40};
   std::size_t avoidance_confirm_frames{2U};
@@ -186,8 +172,8 @@ struct ControlParameters
   float64 lookahead_max_m{0.40};
   float64 lookahead_speed_gain_sec{1.0};
   float64 corner_lookahead_m{0.06};
-  // Adaptive Pure Pursuit는 활성 Stanley와 독립된 shadow 제어기다. 별도
-  // 파라미터를 써서 shadow 튜닝이 실제 /cmd_vel을 바꾸지 않게 한다.
+  // PP와 Stanley는 서로 다른 lookahead를 쓰되, 선택 경로·속도계획·출력
+  // 제한은 공유한다. Stanley는 rollback 제어기로 남아 있다.
   float64 pure_pursuit_lookahead_min_m{0.25};
   float64 pure_pursuit_lookahead_max_m{0.45};
   float64 pure_pursuit_lookahead_speed_gain_sec{0.45};
@@ -206,33 +192,10 @@ struct ControlParameters
   float64 maximum_lateral_acceleration_mps2{2.50};
   float64 maximum_acceleration_mps2{0.25};
   float64 maximum_deceleration_mps2{0.50};
-};
-
-enum class PlanningStatus {kPlanned, kInvalidReference, kNoSafePath};
-
-struct CandidatePath
-{
-  std::vector<Point2D> path;
-  float64 lateral_offset_m{0.0};
-  float64 drivable_area_cost{0.0};
-  float64 obstacle_collision_ratio{0.0};
-  float64 obstacle_collision_cost{0.0};
-  float64 cost{0.0};
-  bool collision{true};
-  bool boundary_violation{false};
-};
-
-struct PlanningResult
-{
-  PlanningStatus status{PlanningStatus::kInvalidReference};
-  PlanningLane selected_lane;
-  float64 selected_lateral_offset_m{0.0};
-  std::size_t candidate_count{0};
-  std::size_t collision_free_count{0};
-  std::vector<CandidatePath> candidates;
-  ObstaclePathRelation blocking_obstacle;
-  int preferred_avoidance_direction{0};  // +1=left, -1=right
-  [[nodiscard]] bool valid() const noexcept {return status == PlanningStatus::kPlanned;}
+  // 21점 경로를 만들지 못했지만 신뢰 가능한 성긴 5선 방향이 남았을 때,
+  // 이전 조향을 버리지 않고 근거리 PP 방향을 이 비율만큼 섞는다.
+  float64 five_line_recovery_lookahead_m{0.30};
+  float64 five_line_recovery_blend_ratio{0.30};
 };
 
 enum class ControlStatus
@@ -283,7 +246,6 @@ struct PathTarget
   float64 low_speed_gain, float64 high_speed_gain);
 [[nodiscard]] float64 BicycleYawRate(
   float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
-[[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
 [[nodiscard]] std::string_view TrackPathRoleName(TrackPathRole role) noexcept;
 [[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;
 

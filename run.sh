@@ -18,18 +18,16 @@
 #                         -1=초록까지 무한정, 0=신호등 안 봄
 #   AMET_ROI_PRESET       current(기본) | wide | wider   신호등 창
 #   AMET_HSV_PRESET       measured(기본, 내가 bag 으로 잰 값) | wontae(원태가 손으로 딴 값)
-#   AMET_SPEED_GOVERNOR   true(기본) | false   동적 속도 조절기
-#   AMET_CORRIDOR_GUARD   true(기본) | false   코리도 거르기(A+B)
-#   AMET_CORNER_INSIDE    코너 안쪽 편향 임계(도). 0 이면 항상 도로 중앙
 #   AMET_CRUISE_SPEED     기본 0.6 m/s
 #   AMET_MAXIMUM_SPEED    기본 0.8 m/s
+#   AMET_CONTROLLER_MODE  pure_pursuit(기본) | stanley(rollback)
+#   AMET_CORNER_INSIDE_RATIO  0.0(끔) ~ 1.0(안쪽 차로 중심)
 #   AMET_MINIMUM_SPEED    비우면 config 값 그대로
 #   AMET_ENABLE_AVOIDANCE true(기본) | false
-#   AMET_EXTRA            런치에 그대로 붙일 추가 인자 (예: "corner_inside_deg:=0")
-#   AMET_LABEL            이번 주행의 이름. /amet/run_config 로 bag 에 남는다
+#   AMET_EXTRA            런치에 그대로 붙일 추가 인자
 #
-# 기본값은 **분석해서 추가한 옵션을 모두 켠 상태**다(코너 안쪽 편향, 한 칸씩
-# 경유, 회피 마진, 코리도 거르기 A+B, 동적 속도). 속도는 이 스크립트 자체
+# 기본값은 코너 안쪽 블렌딩·경로 메모리·곡률 속도계획·회피를 켠 상태다.
+# 속도는 이 스크립트 자체
 # 기본값 cruise 0.6 / max 0.8 에서 시작한다(config/system.yaml 값과 무관하게
 # 항상 이 값이 적용된다) — AMET_CRUISE_SPEED / AMET_MAXIMUM_SPEED 로 바꾼다.
 #
@@ -56,7 +54,6 @@ _amet_run() (
   local traffic_light="${AMET_TRAFFIC_LIGHT:-wontae}"
   local roi_preset="${AMET_ROI_PRESET:-current}"
   local hsv_preset="${AMET_HSV_PRESET:-measured}"
-  local label="${AMET_LABEL:-}"
   local cruise_speed="${AMET_CRUISE_SPEED:-0.6}"
   local maximum_speed="${AMET_MAXIMUM_SPEED:-0.8}"
   local ros_domain_id="${ROS_DOMAIN_ID:-0}"
@@ -101,9 +98,7 @@ _amet_run() (
     *) echo "AMET_ENABLE_MOTION 은 true 또는 false 여야 합니다: ${enable_motion}" >&2; return 1 ;;
   esac
 
-  for pair in "AMET_SPEED_GOVERNOR:${AMET_SPEED_GOVERNOR:-}" \
-              "AMET_CORRIDOR_GUARD:${AMET_CORRIDOR_GUARD:-}" \
-              "AMET_ENABLE_AVOIDANCE:${AMET_ENABLE_AVOIDANCE:-}"; do
+  for pair in "AMET_ENABLE_AVOIDANCE:${AMET_ENABLE_AVOIDANCE:-}"; do
     local name="${pair%%:*}" value="${pair#*:}"
     if [[ -n "${value}" && "${value}" != "true" && "${value}" != "false" ]]; then
       echo "${name} 은 true 또는 false 여야 합니다: ${value}" >&2
@@ -186,17 +181,6 @@ _amet_run() (
     echo "camera_pose_hold 가 이미 떠 있습니다 (녹화 쪽). 런치에서는 건너뜁니다."
   fi
 
-  # 라벨을 안 주면 설정에서 만들어 준다 — 무명 주행이 bag 에 섞이지 않게.
-  if [[ -z "${label}" ]]; then
-    label="${profile}/${road_source}/tl-${traffic_light}-${hsv_preset}-${roi_preset}"
-    label+="/max${maximum_speed}/cruise${cruise_speed}"
-    [[ -n "${AMET_ENABLE_AVOIDANCE:-}" ]] && label+="/avoid-${AMET_ENABLE_AVOIDANCE}"
-    [[ -n "${AMET_SPEED_GOVERNOR:-}" ]] && label+="/gov-${AMET_SPEED_GOVERNOR}"
-    [[ -n "${AMET_CORRIDOR_GUARD:-}" ]] && label+="/guard-${AMET_CORRIDOR_GUARD}"
-    [[ -n "${AMET_CORNER_INSIDE:-}" ]] && label+="/corner${AMET_CORNER_INSIDE}"
-    [[ -n "${AMET_EXTRA:-}" ]] && label+="/${AMET_EXTRA// /,}"
-  fi
-
   local -a launch_args=(
     "profile:=${profile}"
     "enable_motion:=${enable_motion}"
@@ -205,7 +189,6 @@ _amet_run() (
     "roi_preset:=${roi_preset}"
     "hsv_preset:=${hsv_preset}"
     "start_camera_pose_hold:=${start_pose_hold}"
-    "run_label:=${label}"
   )
   # 비어 있는 값은 넘기지 않는다 — 런치가 빈 문자열을 "config 값 그대로"로 읽는다.
   [[ -n "${AMET_START_TIMEOUT:-}" ]] && launch_args+=("start_timeout_sec:=${AMET_START_TIMEOUT}")
@@ -213,15 +196,8 @@ _amet_run() (
   launch_args+=("maximum_speed_mps:=${maximum_speed}")
   [[ -n "${AMET_MINIMUM_SPEED:-}" ]] && launch_args+=("minimum_speed_mps:=${AMET_MINIMUM_SPEED}")
   [[ -n "${AMET_ENABLE_AVOIDANCE:-}" ]] && launch_args+=("enable_avoidance:=${AMET_ENABLE_AVOIDANCE}")
-  [[ -n "${AMET_SPEED_GOVERNOR:-}" ]] && launch_args+=("enable_speed_governor:=${AMET_SPEED_GOVERNOR}")
-  [[ -n "${AMET_CORNER_INSIDE:-}" ]] && launch_args+=("corner_inside_deg:=${AMET_CORNER_INSIDE}")
-  # 코리도 거르기는 A(곡률)와 B(기억)가 한 쌍이다. A 만 켜면 오히려 나쁘므로
-  # (재생에서 조향 포화 13.5 -> 14.4%) 하나의 스위치로 묶어 둔다.
-  if [[ "${AMET_CORRIDOR_GUARD:-}" == "false" ]]; then
-    launch_args+=("corridor_max_curvature:=0" "corridor_memory_sec:=0")
-  elif [[ "${AMET_CORRIDOR_GUARD:-}" == "true" ]]; then
-    launch_args+=("corridor_max_curvature:=2.022" "corridor_memory_sec:=0.5")
-  fi
+  [[ -n "${AMET_CONTROLLER_MODE:-}" ]] && launch_args+=("controller_mode:=${AMET_CONTROLLER_MODE}")
+  [[ -n "${AMET_CORNER_INSIDE_RATIO:-}" ]] && launch_args+=("corner_inside_ratio:=${AMET_CORNER_INSIDE_RATIO}")
   if [[ -n "${AMET_EXTRA:-}" ]]; then
     # shellcheck disable=SC2206
     launch_args+=(${AMET_EXTRA})
@@ -243,7 +219,7 @@ _amet_run() (
     fi
   fi
 
-  echo "[2/2] AMET 인지·계획·제어를 시작합니다...  라벨: ${label}"
+  echo "[2/2] AMET 인지·계획·제어를 시작합니다..."
   echo "      ${launch_args[*]}"
   ros2 launch amet_bringup amet.launch.py "${launch_args[@]}" &
   child_pids+=("$!")

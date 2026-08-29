@@ -401,6 +401,7 @@ THREE_LINE_MAX_Y_M = 1.20
 THREE_LINE_MIN_SOURCE_SPAN_M = 0.22
 THREE_LINE_YELLOW_AGREEMENT_M = 0.12
 THREE_LINE_HUBER_M = 0.06
+THREE_LINE_START_TANGENT_SPAN_M = 0.30
 
 
 def _xy(points):
@@ -529,13 +530,78 @@ def _source_samples(points, count=12):
     return sampled, targets
 
 
-def _fit_constrained_bezier(sources, *, horizon_m=None):
-    """IRLS fit of a parametric cubic with fixed vehicle pose at its start.
+def _observed_start_pose(prepared):
+    """Estimate the track pose nearest the vehicle without snapping it to ego.
 
-    P0=(0,0) and P1=(0.20,0) remove the two unstable degrees of freedom that
-    made the old unconstrained ``y = cubic(x)`` flip at near-vertical corners.
-    Each source has total weight one, so hundreds of boundary pixels do not
-    swamp two or three trustworthy yellow dash centroids.
+    Every prepared source already represents the *track centre*: outer road
+    boundaries have been shifted inward by the nominal half width, while a
+    gated yellow source is a direct centre observation.  For each source we fit
+    a short near-field tangent and project the vehicle origin onto that line.
+    The coordinate-wise median of those projections preserves a real lateral
+    offset while preventing one ragged mask edge from owning the result.
+
+    The returned point is the nearest point on the observed track extension,
+    not the vehicle origin.  This distinction is essential: perception reports
+    where the track is; the downstream 21-point path conditioner is responsible
+    for joining the current vehicle pose to it.
+    """
+
+    poses = []
+    for _name, sampled, _old_progress in prepared:
+        if len(sampled) < 2:
+            continue
+        cumulative = np.r_[
+            0.0, np.cumsum(np.linalg.norm(np.diff(sampled, axis=0), axis=1))
+        ]
+        usable = np.flatnonzero(cumulative <= THREE_LINE_START_TANGENT_SPAN_M)
+        end = max(1, int(usable[-1]) if len(usable) else 1)
+        local = sampled[:end + 1]
+        direction = local[-1] - local[0]
+        norm = float(np.linalg.norm(direction))
+        if norm <= 1.0e-8:
+            continue
+        tangent = direction / norm
+        # The ordered source runs near-to-far, so its chord fixes the sign.
+        if float(np.dot(tangent, sampled[-1] - sampled[0])) < 0.0:
+            tangent = -tangent
+        mean = np.mean(local, axis=0)
+        closest = mean - float(np.dot(mean, tangent)) * tangent
+        poses.append((closest, tangent))
+
+    if not poses:
+        return None
+
+    reference = poses[0][1]
+    aligned_tangents = [
+        tangent if float(np.dot(tangent, reference)) >= 0.0 else -tangent
+        for _closest, tangent in poses
+    ]
+    tangent = np.sum(aligned_tangents, axis=0)
+    tangent_norm = float(np.linalg.norm(tangent))
+    if tangent_norm <= 1.0e-8:
+        return None
+    tangent /= tangent_norm
+
+    closest = np.median(
+        np.asarray([point for point, _tangent in poses], dtype=np.float64), axis=0
+    )
+    # Re-project the robust point onto the normal plane of the robust tangent.
+    # This removes a small along-track discrepancy between sources without
+    # deleting the observed lateral offset.
+    closest = closest - float(np.dot(closest, tangent)) * tangent
+    if not np.all(np.isfinite(closest)) or not np.all(np.isfinite(tangent)):
+        return None
+    return closest, tangent
+
+
+def _fit_constrained_bezier(sources, *, horizon_m=None):
+    """IRLS fit of a parametric cubic with an observed track start pose.
+
+    The curve remains parametric, so a near-vertical square corner cannot make
+    ``y=f(x)`` flip.  Unlike the old implementation, P0/P1 come from observed
+    road edges/yellow rather than the vehicle pose.  Each source has total
+    weight one, so hundreds of boundary pixels do not swamp a few trustworthy
+    yellow dash centroids.
     """
 
     prepared = []
@@ -545,6 +611,24 @@ def _fit_constrained_bezier(sources, *, horizon_m=None):
             prepared.append((name, sampled, progress))
     if not prepared:
         return None, {"reason": "no_continuous_source"}
+    start_pose = _observed_start_pose(prepared)
+    if start_pose is None:
+        return None, {"reason": "no_start_pose"}
+    p0, start_tangent = start_pose
+
+    prepared_with_progress = []
+    for name, sampled, _old_progress in prepared:
+        along_to_first = max(
+            0.0, float(np.dot(sampled[0] - p0, start_tangent))
+        )
+        progress = np.r_[
+            along_to_first,
+            along_to_first + np.cumsum(
+                np.linalg.norm(np.diff(sampled, axis=0), axis=1)
+            ),
+        ]
+        prepared_with_progress.append((name, sampled, progress))
+    prepared = prepared_with_progress
     if horizon_m is None:
         horizon_m = min(
             THREE_LINE_MAX_X_M,
@@ -572,14 +656,16 @@ def _fit_constrained_bezier(sources, *, horizon_m=None):
     measured = np.vstack(observations)
     t = np.concatenate(parameters)
     weights = np.concatenate(base_weights)
-    p0 = np.asarray((0.0, 0.0))
-    p1 = np.asarray((0.20, 0.0))
+    p1 = p0 + 0.20 * start_tangent
     a = np.column_stack((3.0 * (1.0 - t) * t * t, t ** 3))
     fixed = ((1.0 - t) ** 3)[:, None] * p0 + (
         3.0 * (1.0 - t) ** 2 * t
     )[:, None] * p1
     target = measured - fixed
-    controls = np.asarray(((0.55, 0.0), (horizon_m, 0.0)), dtype=np.float64)
+    controls = np.asarray(
+        (p0 + 0.55 * start_tangent, p0 + horizon_m * start_tangent),
+        dtype=np.float64,
+    )
     for _iteration in range(5):
         root_weight = np.sqrt(np.maximum(weights, 1.0e-9))
         aw = a * root_weight[:, None]
@@ -623,6 +709,8 @@ def _fit_constrained_bezier(sources, *, horizon_m=None):
         "samples": int(len(measured)),
         "horizon_m": round(float(horizon_m), 3),
         "rms_m": round(rms, 4),
+        "start_point": [float(p0[0]), float(p0[1])],
+        "start_heading_rad": float(math.atan2(start_tangent[1], start_tangent[0])),
         "control_points": control.tolist(),
     }
 

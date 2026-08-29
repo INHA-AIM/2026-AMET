@@ -23,7 +23,9 @@ AMET_ENABLE_MOTION=true source ./run.sh
 | `AMET_ROI_PRESET` | current | 신호등 창. 안 잡히면 `wide` |
 | `AMET_CRUISE_SPEED` / `AMET_MAXIMUM_SPEED` / `AMET_MINIMUM_SPEED` | (config) | 속도 |
 | `AMET_ENABLE_AVOIDANCE` | (config true) | `false` 면 항상 중앙 |
-| `AMET_EXTRA` | | 런치에 그대로 붙일 인자 (`"corner_inside_deg:=0"`) |
+| `AMET_CONTROLLER_MODE` | pure_pursuit | 실제 `/cmd_vel` 제어기 (`pure_pursuit`/`stanley`) |
+| `AMET_CORNER_INSIDE_RATIO` | (config 1.0) | `0`=끔, `1`=안쪽 차로 중심까지 |
+| `AMET_EXTRA` | | 런치에 그대로 붙일 추가 인자 |
 
 `source` 로 불러도 **셸이 닫히지 않는다.** 예전 판은 끝에서 `exit` 를 불러
 운영자의 터미널을 통째로 닫았다.
@@ -127,67 +129,32 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 실패해도 주행 시험이 멈추지 않는다.** 시간으로 열렸으면 로그에
 `started on the 5.0s timeout without a GREEN latch` 가 찍힌다.
 
-### T4b. 선 선택 손잡이 가르기
+### T4b. 제어기와 코너 안쪽 블렌딩 가르기
 
-08-26 bag 에서 세 가지를 바꿨다. **하나씩 꺼서** 무엇 때문에 달라졌는지 가른다.
-셋 다 0 이면 그날 실차에서 돌던 동작 그대로다.
-
-```bash
-#: 그날 실차 동작으로 되돌리기 (셋 다 끈다)
-ros2 launch amet_bringup amet.launch.py profile:=vehicle road_source:=sem \
-  enable_motion:=true traffic_light_source:=off start_timeout_sec:=0 \
-  corner_inside_deg:=0 lane_hold_scale:=0 avoid_margin_m:=0
-
-#: 코너 안쪽 편향만 빼기 (회피 개선만 시험)
-ros2 launch amet_bringup amet.launch.py profile:=vehicle road_source:=sem \
-  enable_motion:=true traffic_light_source:=off start_timeout_sec:=0 \
-  corner_inside_deg:=0
-
-#: 코너가 과하면 임계를 올린다 (20 -> 30 이면 안쪽 목표가 26.9% -> 16.9%)
-  corner_inside_deg:=30
-```
-
-같은 bag(`20260826_094102`, 2347 프레임) 재생으로 잰 것:
-
-| 설정 | 중앙 주행 | 선 전환 | 조향 포화 | 조향 반전 |
-|---|---|---|---|---|
-| 셋 다 off (그날 동작) | 87.6% | 93 회 | 9.0% | 1.73 Hz |
-| 마진 + 경유 | 77.5% | **74 회** | 9.3% | 1.59 Hz |
-| 기본값 (코너까지) | 56.7% | 116 회 | 13.3% | **1.53 Hz** |
-
-**경유가 전환 횟수를 148 → 74 회로 반토막낸다**(마진만 켠 중간 단계가 148 회다).
-코너 편향은 조향 포화를 9.3 → 13.3% 로 올리는데, 재생은 오픈루프라 안쪽 선을
-탔을 때 **코너가 실제로 쉬워지는 이득은 잡히지 않고 비용만 보인다.** 그래서
-실차에서 판단해야 하고, 그러라고 손잡이로 뺐다.
-
-### T4c. 코리도 거르기와 동적 속도
+Pure Pursuit와 Stanley는 같은 21점 경로·회피·속도계획을 사용한다. 기본 PP로
+달리고, 문제가 있으면 제어기만 Stanley로 바꿔 원인을 가른다.
 
 ```bash
-#: 전부 끄기 — 08-26 실차와 같은 동작
-  corridor_max_curvature:=0 corridor_memory_sec:=0 enable_speed_governor:=false
+#: 기본 PP, 코너 안쪽 블렌딩 끔
+ros2 launch amet_bringup amet.launch.py profile:=vehicle road_source:=sem \
+  enable_motion:=true traffic_light_source:=off start_timeout_sec:=0 \
+  controller_mode:=pure_pursuit corner_inside_ratio:=0
 
-#: 코리도 거르기만 (A+B). A 는 B 없이 쓰지 말 것 — 아래 표 참고
-  corridor_max_curvature:=2.022 corridor_memory_sec:=0.5 enable_speed_governor:=false
+#: 안쪽 블렌딩만 켬. 1.0이어도 안쪽 차로 중심을 넘지 않는다
+ros2 launch amet_bringup amet.launch.py profile:=vehicle road_source:=sem \
+  enable_motion:=true traffic_light_source:=off start_timeout_sec:=0 \
+  controller_mode:=pure_pursuit corner_inside_ratio:=1.0
 
-#: 동적 속도까지 (기본)
-  maximum_speed_mps:=0.8      # 조절기가 쉬운 곳에서 여기까지 쓴다
+#: 같은 경로·속도계획에서 Stanley rollback 비교
+ros2 launch amet_bringup amet.launch.py profile:=vehicle road_source:=sem \
+  enable_motion:=true traffic_light_source:=off start_timeout_sec:=0 \
+  controller_mode:=stanley corner_inside_ratio:=1.0
 ```
 
-같은 bag(`20260826_094102`) 재생:
-
-| 설정 | 조향 포화 | 불가능 코리도 | 기억으로 메움 | 평균 속도 |
-|---|---|---|---|---|
-| 전부 off | 13.5% | — | 0.3% | 0.291 |
-| A 만 | **14.4%** | 7.0% | 1.5% | 0.291 |
-| A + B | **12.4%** | 7.0% | 5.6% | 0.292 |
-| A + B + 속도 | 12.4% | 7.0% | 5.6% | **0.398** (+37%) |
-
-**A 는 혼자 쓰면 오히려 나쁘다**(13.5 → 14.4%). 버린 프레임을 움직임 보정 없이
-한 프레임 홀드하면 낡은 코리도가 나가기 때문이다. B 와 같이 켜야 12.4% 가 된다.
-
-속도 조절기는 평균 속도를 37% 올린다. **다만 재생은 오픈루프라 그 속도에서
-차가 길 위에 남는지는 알 수 없다** — `maximum_speed_mps` 를 한 단계씩 올리며
-실차에서 확인할 것.
+`corner_inside_ratio`는 `0.0~1.0` 범위에서 조절한다. 장애물 회피 latch가
+활성인 동안에는 이 값과 무관하게 회피 경로가 우선한다. bag 재생은 동일 프레임에서
+명령 차이를 보는 오픈루프 검증이므로 어느 제어기가 실제로 덜 밀리는지는 폐루프
+주행으로 판정한다.
 
 ### T5. 속도 올리기
 
@@ -219,20 +186,15 @@ ros2 launch amet_bringup amet.launch.py profile:=vehicle \
 |---|---|---|
 | `start_timeout_sec` | 40.0 | `-1` 초록까지 무한정 / `0` 즉시 / `40` 40 초 뒤 자동(기본) |
 | `enable_avoidance` | true | false 면 항상 중앙, `/obstacles` 신선도도 안 봄 |
-| `cruise_speed_mps` | 0.30 | 순항 속도 |
+| `cruise_speed_mps` | run.sh 0.60 | 순항 속도 |
 | `minimum_speed_mps` | 0.15 | 코너·곡률 감속의 하한. 0 이면 하한 없음 |
-| `maximum_speed_mps` | 2.00 | 상한 |
-| `corner_inside_deg` | 20.0 | 코너 안쪽 선을 노리기 시작하는 방위각. `0` 이면 항상 중앙 |
-| `lane_hold_scale` | 1.0 | 경유 칸 점유 시간 배율. `0` 이면 경유 없이 곧바로 |
-| `avoid_margin_m` | 0.06 | 확실히 비켜가려고 최소 여유에 얹는 값. `0` 이면 이전 동작 |
-| `corridor_max_curvature` | 2.022 | 이보다 급한 코리도는 인지 오류로 버림. `0` 이면 끔 |
-| `corridor_memory_sec` | 0.5 | 버린 자리를 직전 코리도로 메우는 시간. `0` 이면 한 프레임 |
-| `enable_speed_governor` | true | 곡률·가시거리·도로폭·장애물로 동적 감속. `false` 면 예전 규칙 |
-| `speed_preview_time_sec` | 2.0 | 보이는 거리를 몇 초로 칠지. 크면 보수적 |
-| `maximum_acceleration_mps2` | 0.60 | 예전 0.25 에 명령이 27.4% 프레임 붙어 있었다 |
+| `maximum_speed_mps` | run.sh 0.80 | 상한 |
+| `controller_mode` | pure_pursuit | 실제 `/cmd_vel` 제어기. `pure_pursuit` 또는 `stanley` |
+| `corner_inside_ratio` | 1.0 | `0`=끔, `1`=코너 안쪽 차로 중심까지 블렌딩 |
+| `maximum_acceleration_mps2` | 0.25 | 종방향 명령 가속도 상한 |
 | `roi_preset` | current | 신호등 창. 안 잡히면 `wide` |
 | `hsv_preset` | measured | 초록 HSV. `wontae` 는 원태가 손으로 딴 값 |
-| `road_source` | cv | `sem` 이 이번에 시험할 학습 기반 인지 |
+| `road_source` | run.sh sem | 학습 기반 인지. `cv`는 rollback |
 | `traffic_light_source` | wontae | `off` 면 신호등 노드를 안 띄움. `roi` 는 08-26 실차 실패로 기본에서 뺌 |
 | `enable_motion` | true | 정지 시험은 false를 명시한다 |
 

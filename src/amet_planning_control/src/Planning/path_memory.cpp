@@ -18,6 +18,58 @@ float64 Distance(const Point2D & first, const Point2D & second) noexcept
   return std::hypot(second.x - first.x, second.y - first.y);
 }
 
+float64 PointSegmentDistance(
+  const Point2D & point, const Point2D & from, const Point2D & to) noexcept
+{
+  const float64 dx = to.x - from.x;
+  const float64 dy = to.y - from.y;
+  const float64 squared = dx * dx + dy * dy;
+  if (squared <= 1.0e-12) {return Distance(point, from);}
+  const float64 ratio = std::clamp(
+    ((point.x - from.x) * dx + (point.y - from.y) * dy) / squared, 0.0, 1.0);
+  return std::hypot(
+    point.x - (from.x + ratio * dx), point.y - (from.y + ratio * dy));
+}
+
+struct TemporalDifference
+{
+  bool valid{false};
+  float64 median_distance_m{0.0};
+  float64 heading_difference_rad{0.0};
+};
+
+TemporalDifference CompareLanes(
+  const PlanningLane & current, const PlanningLane & reference)
+{
+  TemporalDifference result;
+  if (!IsUsableReferenceLane(current) || !IsUsableReferenceLane(reference)) {return result;}
+  std::vector<float64> distances;
+  distances.reserve(current.path.size());
+  for (const auto & point : current.path) {
+    float64 nearest = std::numeric_limits<float64>::infinity();
+    for (std::size_t index = 1U; index < reference.path.size(); ++index) {
+      nearest = std::min(nearest,
+        PointSegmentDistance(point, reference.path[index - 1U], reference.path[index]));
+    }
+    if (IsFinite(nearest)) {distances.push_back(nearest);}
+  }
+  if (distances.empty()) {return result;}
+  std::sort(distances.begin(), distances.end());
+  result.valid = true;
+  result.median_distance_m = distances[distances.size() / 2U];
+  result.heading_difference_rad = std::abs(NormalizeAngle(
+    current.heading_rad - reference.heading_rad));
+  return result;
+}
+
+bool IsConsistent(
+  const TemporalDifference & difference, const PathMemoryParameters & parameters)
+{
+  return difference.valid &&
+         difference.median_distance_m <= parameters.maximum_lateral_jump_m &&
+         difference.heading_difference_rad <= parameters.maximum_heading_jump_rad;
+}
+
 float64 PathLengthFromOrigin(const std::vector<Point2D> & path) noexcept
 {
   if (path.empty()) {return 0.0;}
@@ -97,7 +149,11 @@ void ValidatePathMemoryParameters(const PathMemoryParameters & parameters)
     parameters.minimum_required_horizon_m <= 0.0 ||
     !IsFinite(parameters.minimum_append_gap_m) || parameters.minimum_append_gap_m < 0.0 ||
     !IsFinite(parameters.maximum_pose_jump_m) || parameters.maximum_pose_jump_m <= 0.0 ||
-    !IsFinite(parameters.maximum_yaw_jump_rad) || parameters.maximum_yaw_jump_rad <= 0.0)
+    !IsFinite(parameters.maximum_yaw_jump_rad) || parameters.maximum_yaw_jump_rad <= 0.0 ||
+    !IsFinite(parameters.maximum_lateral_jump_m) ||
+    parameters.maximum_lateral_jump_m <= 0.0 ||
+    !IsFinite(parameters.maximum_heading_jump_rad) ||
+    parameters.maximum_heading_jump_rad <= 0.0 || parameters.jump_confirm_frames < 1U)
   {
     throw std::invalid_argument("invalid path memory parameters");
   }
@@ -128,6 +184,8 @@ void TrackPathMemory::Reset() noexcept
   track_center_ = RememberedLane{};
   right_lane_center_ = RememberedLane{};
   right_boundary_ = RememberedLane{};
+  pending_jump_center_ = RememberedLane{};
+  pending_jump_confirm_count_ = 0U;
   previous_pose_ = OdomPose2D{};
   previous_time_sec_ = 0.0;
   has_previous_pose_ = false;
@@ -212,6 +270,70 @@ PerceivedTrackGeometry TrackPathMemory::Apply(
   previous_pose_ = current_pose;
   previous_time_sec_ = now_sec;
   has_previous_pose_ = true;
+
+  // 다섯 선은 하나의 corridor에서 파생된다. track center가 odom 보상된
+  // 직전 corridor와 갑자기 달라지면 선별적으로 섞지 않고 다섯 선 전체를
+  // 이전 프레임으로 유지한다. 같은 새 위치가 독립 인지 프레임 두 번에서
+  // 반복돼야 실제 관측 변화로 받아들인다.
+  const bool current_center_usable = IsUsableReferenceLane(current.track_center);
+  const float64 centre_age = track_center_.valid ?
+    now_sec - track_center_.observation_time_sec : std::numeric_limits<float64>::infinity();
+  if (current_center_usable && track_center_.valid && IsFinite(centre_age) &&
+    centre_age >= 0.0 && centre_age <= parameters.retention_sec &&
+    current.track_center.frame_sequence != track_center_.frame_sequence)
+  {
+    const PlanningLane carried_center = CarryLane(
+      track_center_.lane, track_center_.pose, current_pose);
+    const TemporalDifference memory_difference = CompareLanes(
+      current.track_center, carried_center);
+    if (!IsConsistent(memory_difference, parameters)) {
+      bool same_pending_jump = false;
+      if (pending_jump_center_.valid &&
+        current.track_center.frame_sequence != pending_jump_center_.frame_sequence)
+      {
+        const PlanningLane carried_pending = CarryLane(
+          pending_jump_center_.lane, pending_jump_center_.pose, current_pose);
+        same_pending_jump = IsConsistent(
+          CompareLanes(current.track_center, carried_pending), parameters);
+      }
+      if (same_pending_jump) {
+        ++pending_jump_confirm_count_;
+      } else if (!pending_jump_center_.valid ||
+        current.track_center.frame_sequence != pending_jump_center_.frame_sequence)
+      {
+        pending_jump_center_.lane = current.track_center;
+        pending_jump_center_.pose = current_pose;
+        pending_jump_center_.observation_time_sec = now_sec;
+        pending_jump_center_.frame_sequence = current.track_center.frame_sequence;
+        pending_jump_center_.valid = true;
+        pending_jump_confirm_count_ = 1U;
+      }
+      report.jump_confirmation_count = pending_jump_confirm_count_;
+      report.temporal_jump_distance_m = memory_difference.median_distance_m;
+      report.temporal_jump_heading_rad = memory_difference.heading_difference_rad;
+      if (pending_jump_confirm_count_ < parameters.jump_confirm_frames) {
+        PerceivedTrackGeometry held = current;
+        ApplyLane(PlanningLane{}, held.left_track_boundary, left_boundary_,
+          current_pose, now_sec, parameters, report);
+        ApplyLane(PlanningLane{}, held.left_lane_center, left_lane_center_,
+          current_pose, now_sec, parameters, report);
+        ApplyLane(PlanningLane{}, held.track_center, track_center_,
+          current_pose, now_sec, parameters, report);
+        ApplyLane(PlanningLane{}, held.right_lane_center, right_lane_center_,
+          current_pose, now_sec, parameters, report);
+        ApplyLane(PlanningLane{}, held.right_track_boundary, right_boundary_,
+          current_pose, now_sec, parameters, report);
+        held.drivable_grid = current.drivable_grid;
+        report.rejected_temporal_jump = true;
+        return held;
+      }
+    }
+    pending_jump_center_ = RememberedLane{};
+    pending_jump_confirm_count_ = 0U;
+  } else if (current_center_usable && (!track_center_.valid || centre_age > parameters.retention_sec)) {
+    pending_jump_center_ = RememberedLane{};
+    pending_jump_confirm_count_ = 0U;
+  }
 
   PerceivedTrackGeometry output = current;
   ApplyLane(current.left_track_boundary, output.left_track_boundary, left_boundary_,

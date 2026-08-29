@@ -235,4 +235,3 @@ ros2 launch amet_bringup amet.launch.py enable_motion:=true road_source:=sem
 **3.7 m 밖 전체가 고작 10 행**이다. 한 행이 수십 cm 를 뜻하므로 경계 정밀도가 급격히
 떨어진다. 관측 구간이 대체로 2 m 안쪽인 것도 이 때문이고, 크롭을 줄여봐야 하늘만
 더 볼 뿐이다.
-

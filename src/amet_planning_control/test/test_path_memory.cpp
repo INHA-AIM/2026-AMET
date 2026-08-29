@@ -24,6 +24,22 @@ PerceivedTrackGeometry Geometry(const PlanningLane & center)
   return geometry;
 }
 
+PerceivedTrackGeometry FullGeometry(double centre_y, uint64 sequence)
+{
+  PerceivedTrackGeometry geometry;
+  geometry.track_center = Lane(
+    {{0.2, centre_y}, {0.5, centre_y}, {0.8, centre_y}}, sequence);
+  geometry.left_track_boundary = Lane(
+    {{0.2, centre_y + 0.35}, {0.5, centre_y + 0.35}, {0.8, centre_y + 0.35}}, sequence);
+  geometry.left_lane_center = Lane(
+    {{0.2, centre_y + 0.175}, {0.5, centre_y + 0.175}, {0.8, centre_y + 0.175}}, sequence);
+  geometry.right_lane_center = Lane(
+    {{0.2, centre_y - 0.175}, {0.5, centre_y - 0.175}, {0.8, centre_y - 0.175}}, sequence);
+  geometry.right_track_boundary = Lane(
+    {{0.2, centre_y - 0.35}, {0.5, centre_y - 0.35}, {0.8, centre_y - 0.35}}, sequence);
+  return geometry;
+}
+
 OdomPose2D Pose(double x, double y = 0.0, double yaw = 0.0)
 {
   return OdomPose2D{true, x, y, yaw};
@@ -87,9 +103,64 @@ TEST(PathMemory, PoseDiscontinuityClearsMemory)
   EXPECT_FALSE(output.track_center.valid);
 }
 
+TEST(PathMemory, SingleValidButJumpedCorridorUsesWholePreviousGeometry)
+{
+  TrackPathMemory memory;
+  PathMemoryReport report;
+  const auto initial = memory.Apply(
+    FullGeometry(0.0, 1U), Pose(0.0), 0.0, PathMemoryParameters{}, report);
+  ASSERT_TRUE(initial.track_center.valid);
+
+  const auto held = memory.Apply(
+    FullGeometry(0.20, 2U), Pose(0.0), 0.07, PathMemoryParameters{}, report);
+  ASSERT_TRUE(report.rejected_temporal_jump);
+  EXPECT_EQ(report.jump_confirmation_count, 1U);
+  EXPECT_NEAR(held.track_center.path.front().y, 0.0, 1.0e-9);
+  EXPECT_NEAR(held.left_track_boundary.path.front().y, 0.35, 1.0e-9);
+  EXPECT_NEAR(held.right_track_boundary.path.front().y, -0.35, 1.0e-9);
+}
+
+TEST(PathMemory, PersistentNewCorridorIsAcceptedAfterTwoDistinctFrames)
+{
+  TrackPathMemory memory;
+  PathMemoryReport report;
+  const auto initial = memory.Apply(
+    FullGeometry(0.0, 1U), Pose(0.0), 0.0, PathMemoryParameters{}, report);
+  ASSERT_TRUE(initial.track_center.valid);
+  const auto first = memory.Apply(
+    FullGeometry(0.20, 2U), Pose(0.0), 0.07, PathMemoryParameters{}, report);
+  ASSERT_TRUE(report.rejected_temporal_jump);
+  EXPECT_NEAR(first.track_center.path.front().y, 0.0, 1.0e-9);
+
+  const auto accepted = memory.Apply(
+    FullGeometry(0.20, 3U), Pose(0.0), 0.14, PathMemoryParameters{}, report);
+  EXPECT_FALSE(report.rejected_temporal_jump);
+  EXPECT_NEAR(accepted.track_center.path.front().y, 0.20, 1.0e-9);
+}
+
+TEST(PathMemory, RepeatingSameControlFrameDoesNotConfirmJump)
+{
+  TrackPathMemory memory;
+  PathMemoryReport report;
+  const auto initial = memory.Apply(
+    FullGeometry(0.0, 1U), Pose(0.0), 0.0, PathMemoryParameters{}, report);
+  ASSERT_TRUE(initial.track_center.valid);
+  const auto held = memory.Apply(
+    FullGeometry(0.20, 2U), Pose(0.0), 0.07, PathMemoryParameters{}, report);
+  ASSERT_TRUE(held.track_center.valid);
+  const auto repeated = memory.Apply(
+    FullGeometry(0.20, 2U), Pose(0.0), 0.08, PathMemoryParameters{}, report);
+  EXPECT_TRUE(report.rejected_temporal_jump);
+  EXPECT_EQ(report.jump_confirmation_count, 1U);
+  EXPECT_NEAR(repeated.track_center.path.front().y, 0.0, 1.0e-9);
+}
+
 TEST(PathMemory, InvalidParametersAreRejected)
 {
   PathMemoryParameters parameters;
   parameters.retention_sec = -0.1;
+  EXPECT_THROW(ValidatePathMemoryParameters(parameters), std::invalid_argument);
+  parameters = PathMemoryParameters{};
+  parameters.maximum_lateral_jump_m = 0.0;
   EXPECT_THROW(ValidatePathMemoryParameters(parameters), std::invalid_argument);
 }

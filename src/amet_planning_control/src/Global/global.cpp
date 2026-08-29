@@ -170,19 +170,6 @@ float64 BicycleYawRate(
   return linear_velocity_mps / wheelbase_m * std::tan(steering_angle_rad);
 }
 
-std::string_view PlanningStatusMessage(PlanningStatus status) noexcept
-{
-  switch (status) {
-    case PlanningStatus::kPlanned:
-      return "planned";
-    case PlanningStatus::kInvalidReference:
-      return "invalid reference path";
-    case PlanningStatus::kNoSafePath:
-      return "no collision-free path";
-  }
-  return "unknown planning status";
-}
-
 std::string_view TrackPathRoleName(TrackPathRole role) noexcept
 {
   switch (role) {

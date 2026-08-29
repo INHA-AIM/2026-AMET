@@ -16,10 +16,18 @@ def _launch_nodes(context):
     road_source = LaunchConfiguration("road_source").perform(context)
     road_model_path = LaunchConfiguration("road_model_path").perform(context)
     traffic_light_source = LaunchConfiguration("traffic_light_source").perform(context)
+    roi_preset = LaunchConfiguration("roi_preset").perform(context)
+    hsv_preset = LaunchConfiguration("hsv_preset").perform(context)
+    raw_start_camera_pose_hold = LaunchConfiguration(
+        "start_camera_pose_hold"
+    ).perform(context)
     if profile not in {"mock", "sim", "vehicle"}:
         raise RuntimeError(f"unsupported AMET profile: {profile}")
     if traffic_light_source not in {"off", "roi", "wontae"}:
         raise RuntimeError(f"unsupported traffic_light_source: {traffic_light_source}")
+    if raw_start_camera_pose_hold not in {"true", "false"}:
+        raise RuntimeError("start_camera_pose_hold must be true or false")
+    start_camera_pose_hold = raw_start_camera_pose_hold == "true"
 
     config = (
         Path(get_package_share_directory("amet_bringup"))
@@ -49,10 +57,17 @@ def _launch_nodes(context):
         ("start_timeout_sec", float),
         ("test_creep_speed_mps", float),
         ("lane_loss_creep_speed_mps", float),
+        ("corner_inside_ratio", float),
     ):
         raw = LaunchConfiguration(name).perform(context)
         if raw:
             control_overrides[name] = cast(raw)
+    raw_controller_mode = LaunchConfiguration("controller_mode").perform(context)
+    if raw_controller_mode:
+        if raw_controller_mode not in {"stanley", "pure_pursuit"}:
+            raise RuntimeError(
+                "controller_mode must be stanley, pure_pursuit, or empty")
+        control_overrides["controller_mode"] = raw_controller_mode
     raw_avoidance = LaunchConfiguration("enable_avoidance").perform(context)
     if raw_avoidance:
         if raw_avoidance not in {"true", "false"}:
@@ -92,14 +107,15 @@ def _launch_nodes(context):
                     },
                 ],
             ),
-            Node(
+        ]
+        if start_camera_pose_hold:
+            camera_nodes.append(Node(
                 package="amet_perception",
                 executable="camera_pose_hold",
                 name="camera_pose_hold",
                 output="screen",
                 parameters=[str(config)],
-            ),
-        ]
+            ))
     else:
         camera_nodes = [
             Node(
@@ -148,6 +164,10 @@ def _launch_nodes(context):
                 remappings=[
                     ("/traffic_light/green_flag_roi", "/traffic_light/green_flag"),
                 ],
+                parameters=[{
+                    "roi_preset": roi_preset,
+                    "hsv_preset": hsv_preset,
+                }],
             ),
         ]
     elif traffic_light_source == "wontae":
@@ -212,6 +232,24 @@ def generate_launch_description():
                 ),
             ),
             DeclareLaunchArgument(
+                "roi_preset", default_value="current",
+                choices=["current", "wide", "wider"],
+                description="traffic_light_source:=roi의 영상 ROI preset",
+            ),
+            DeclareLaunchArgument(
+                "hsv_preset", default_value="measured",
+                choices=["measured", "wontae"],
+                description="traffic_light_source:=roi의 초록 HSV preset",
+            ),
+            DeclareLaunchArgument(
+                "start_camera_pose_hold", default_value="true",
+                choices=["true", "false"],
+                description=(
+                    "road_source:=sem에서 camera_pose_hold를 시작할지. 녹화 프로세스가 "
+                    "이미 실행 중이면 false"
+                ),
+            ),
+            DeclareLaunchArgument(
                 "profile",
                 default_value="sim",
                 choices=["mock", "sim", "vehicle"],
@@ -239,6 +277,15 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "maximum_speed_mps", default_value="",
                 description="비우면 config/system.yaml 값 그대로",
+            ),
+            DeclareLaunchArgument(
+                "controller_mode", default_value="",
+                choices=["", "stanley", "pure_pursuit"],
+                description="비우면 config 값. 실제 /cmd_vel 제어기 선택",
+            ),
+            DeclareLaunchArgument(
+                "corner_inside_ratio", default_value="",
+                description="비우면 config 값. 0~1 코너 안쪽 차로 중심 블렌딩 비율",
             ),
             DeclareLaunchArgument(
                 "require_camera_confirmation", default_value="",

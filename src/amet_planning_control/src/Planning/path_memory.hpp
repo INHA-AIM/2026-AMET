@@ -16,6 +16,12 @@ struct PathMemoryParameters
   float64 minimum_append_gap_m{0.03};
   float64 maximum_pose_jump_m{0.50};
   float64 maximum_yaw_jump_rad{0.7853981634};
+  // odom 보상 뒤에도 track center가 이보다 크게 움직이면 한 프레임의 인지
+  // 점프로 보고 기존 corridor 전체를 유지한다. 이 값은 차로 중심 간격 0.175 m
+  // 보다 작게 둬 한 프레임에 다른 차로로 순간이동하는 것을 막는다.
+  float64 maximum_lateral_jump_m{0.10};
+  float64 maximum_heading_jump_rad{0.3490658504};
+  std::size_t jump_confirm_frames{2U};
 };
 
 struct PathMemoryReport
@@ -25,6 +31,10 @@ struct PathMemoryReport
   std::size_t appended_point_count{0U};
   float64 oldest_used_age_sec{0.0};
   bool reset_for_pose_discontinuity{false};
+  bool rejected_temporal_jump{false};
+  std::size_t jump_confirmation_count{0U};
+  float64 temporal_jump_distance_m{0.0};
+  float64 temporal_jump_heading_rad{0.0};
 };
 
 void ValidatePathMemoryParameters(const PathMemoryParameters & parameters);
@@ -64,6 +74,8 @@ private:
   RememberedLane track_center_;
   RememberedLane right_lane_center_;
   RememberedLane right_boundary_;
+  RememberedLane pending_jump_center_;
+  std::size_t pending_jump_confirm_count_{0U};
   OdomPose2D previous_pose_;
   float64 previous_time_sec_{0.0};
   bool has_previous_pose_{false};

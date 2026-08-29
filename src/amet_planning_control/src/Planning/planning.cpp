@@ -1,12 +1,10 @@
 #include "Planning/planning.hpp"
-#include "CollisionCheck/collision_check.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
 using namespace std;
 
@@ -16,7 +14,6 @@ constexpr float64 kEnvelopeToleranceM = 1.0e-6;
 
 }  // namespace
 
-// YAML 후보 경로 설정의 홀수 개수·양수 거리·비음수 비용을 시작 전에 검사한다.
 // ==================== 플래닝 파라미터 검증 ====================
 void RequirePositive(float64 value, const char * name)
 {
@@ -25,23 +22,71 @@ void RequirePositive(float64 value, const char * name)
   }
 }
 
-Point2D SamplePathAtRatio(const std::vector<Point2D> & path, float64 ratio)
+struct RoadCrossSection
 {
-  if (path.empty()) {return {};}
-  if (path.size() == 1U) {return path.front();}
-  const float64 position = std::clamp(ratio, 0.0, 1.0) *
-    static_cast<float64>(path.size() - 1U);
-  const std::size_t first_index = std::min<std::size_t>(
-    static_cast<std::size_t>(std::floor(position)), path.size() - 2U);
-  const float64 local_ratio = position - static_cast<float64>(first_index);
-  const auto & first = path[first_index];
-  const auto & second = path[first_index + 1U];
-  return {
-    first.x + local_ratio * (second.x - first.x),
-    first.y + local_ratio * (second.y - first.y)};
+  bool valid{false};
+  Point2D left;
+  Point2D right;
+};
+
+RoadCrossSection ProjectRoadCrossSection(
+  const Point2D & point, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary)
+{
+  RoadCrossSection result;
+  if (left_boundary.path.size() != right_boundary.path.size() ||
+    left_boundary.path.size() < 2U)
+  {
+    return result;
+  }
+
+  float64 nearest_squared = std::numeric_limits<float64>::infinity();
+  std::size_t nearest_segment = 0U;
+  float64 nearest_ratio = 0.0;
+  const std::size_t last_segment = left_boundary.path.size() - 2U;
+  for (std::size_t index = 0U; index <= last_segment; ++index) {
+    const Point2D centre_from{
+      0.5 * (left_boundary.path[index].x + right_boundary.path[index].x),
+      0.5 * (left_boundary.path[index].y + right_boundary.path[index].y)};
+    const Point2D centre_to{
+      0.5 * (left_boundary.path[index + 1U].x + right_boundary.path[index + 1U].x),
+      0.5 * (left_boundary.path[index + 1U].y + right_boundary.path[index + 1U].y)};
+    const float64 dx = centre_to.x - centre_from.x;
+    const float64 dy = centre_to.y - centre_from.y;
+    const float64 length_squared = dx * dx + dy * dy;
+    if (length_squared <= 1.0e-12) {continue;}
+    const float64 raw_ratio =
+      ((point.x - centre_from.x) * dx + (point.y - centre_from.y) * dy) /
+      length_squared;
+    const float64 clamped_ratio = std::clamp(raw_ratio, 0.0, 1.0);
+    const float64 projected_x = centre_from.x + clamped_ratio * dx;
+    const float64 projected_y = centre_from.y + clamped_ratio * dy;
+    const float64 distance_squared =
+      (point.x - projected_x) * (point.x - projected_x) +
+      (point.y - projected_y) * (point.y - projected_y);
+    if (distance_squared >= nearest_squared) {continue;}
+    nearest_squared = distance_squared;
+    nearest_segment = index;
+    // 차량 원점은 첫 0.20 m 단면보다 뒤에 있다. 첫/마지막 segment만 선형
+    // 외삽해 근거리도 같은 도로 폭과 방향으로 검사한다.
+    nearest_ratio = ((index == 0U && raw_ratio < 0.0) ||
+      (index == last_segment && raw_ratio > 1.0)) ? raw_ratio : clamped_ratio;
+  }
+  if (!IsFinite(nearest_squared)) {return result;}
+
+  const auto interpolate = [&](const PlanningLane & boundary) {
+      const Point2D & from = boundary.path[nearest_segment];
+      const Point2D & to = boundary.path[nearest_segment + 1U];
+      return Point2D{from.x + nearest_ratio * (to.x - from.x),
+        from.y + nearest_ratio * (to.y - from.y)};
+    };
+  result.left = interpolate(left_boundary);
+  result.right = interpolate(right_boundary);
+  result.valid = true;
+  return result;
 }
 
-bool FootprintFitsAt(
+bool FootprintOverlapsAt(
   const Point2D & centre, float64 tangent_x, float64 tangent_y,
   const Point2D & left, const Point2D & right,
   const PlanningParameters & parameters)
@@ -57,18 +102,19 @@ bool FootprintFitsAt(
   const float64 nx = across_x / road_width;
   const float64 ny = across_y / road_width;
   const float64 centre_from_right = (centre.x - right.x) * nx + (centre.y - right.y) * ny;
-  const float64 centre_from_left = (left.x - centre.x) * nx + (left.y - centre.y) * ny;
   const float64 body_extent =
     parameters.vehicle_half_length_m * std::abs(tx * nx + ty * ny) +
     parameters.vehicle_half_width_m * std::abs(-ty * nx + tx * ny);
-  const float64 required = body_extent + parameters.road_edge_margin_m;
-  return centre_from_right + kEnvelopeToleranceM >= required &&
-         centre_from_left + kEnvelopeToleranceM >= required;
+  // 도로 횡단면 [0,width]와 차체 횡단면 [d-e,d+e]의 실제 겹침 길이.
+  // 차체 전체를 가두지 않고 트랙에서 완전히 떨어질 때만 hard reject한다.
+  const float64 overlap = std::max(0.0,
+    std::min(road_width, centre_from_right + body_extent) -
+    std::max(0.0, centre_from_right - body_extent));
+  return overlap + kEnvelopeToleranceM >= parameters.minimum_track_overlap_m;
 }
 
 bool SegmentInsideEnvelope(
-  const Point2D & from, const Point2D & to, std::size_t segment_index,
-  std::size_t segment_count, const PlanningLane & left_boundary,
+  const Point2D & from, const Point2D & to, const PlanningLane & left_boundary,
   const PlanningLane & right_boundary, const PlanningParameters & parameters)
 {
   const float64 dx = to.x - from.x;
@@ -79,12 +125,11 @@ bool SegmentInsideEnvelope(
     1U, static_cast<std::size_t>(std::ceil(length / 0.02)));
   for (std::size_t sample = 0U; sample <= samples; ++sample) {
     const float64 local = static_cast<float64>(sample) / static_cast<float64>(samples);
-    const float64 path_ratio = (static_cast<float64>(segment_index) + local) /
-      static_cast<float64>(segment_count);
     const Point2D centre{from.x + local * dx, from.y + local * dy};
-    if (!FootprintFitsAt(
-        centre, dx, dy, SamplePathAtRatio(left_boundary.path, path_ratio),
-        SamplePathAtRatio(right_boundary.path, path_ratio), parameters))
+    const RoadCrossSection cross_section = ProjectRoadCrossSection(
+      centre, left_boundary, right_boundary);
+    if (!cross_section.valid || !FootprintOverlapsAt(
+        centre, dx, dy, cross_section.left, cross_section.right, parameters))
     {
       return false;
     }
@@ -99,6 +144,8 @@ void ValidatePlanningParameters(const PlanningParameters & parameters)
   RequirePositive(parameters.avoidance_activation_x_m, "avoidance_activation_x_m");
   RequirePositive(parameters.obstacle_match_distance_m, "obstacle_match_distance_m");
   if (!IsFinite(parameters.road_edge_margin_m) || parameters.road_edge_margin_m < 0.0 ||
+    !IsFinite(parameters.minimum_track_overlap_m) ||
+    parameters.minimum_track_overlap_m < 0.0 ||
     !IsFinite(parameters.obstacle_clearance_margin_m) ||
     parameters.obstacle_clearance_margin_m < 0.0 ||
     parameters.avoidance_confirm_frames < 1U || parameters.pass_confirm_frames < 1U)
@@ -126,11 +173,10 @@ bool IsTrackPathInsideEnvelope(
     // 유지하되, 경계가 있는 새 corridor에서는 아래 footprint 검사를 강제한다.
     return true;
   }
-  const std::size_t segment_count = lane.path.size() - 1U;
-  for (std::size_t index = 0U; index < segment_count; ++index) {
+  if (left_boundary.path.size() != right_boundary.path.size()) {return false;}
+  for (std::size_t index = 0U; index + 1U < lane.path.size(); ++index) {
     if (!SegmentInsideEnvelope(
-        lane.path[index], lane.path[index + 1U], index, segment_count,
-        left_boundary, right_boundary, parameters))
+        lane.path[index], lane.path[index + 1U], left_boundary, right_boundary, parameters))
     {
       return false;
     }
@@ -165,25 +211,3 @@ bool WorldToDrivableGrid(
   y_index = static_cast<std::size_t>(grid_y);
   return true;
 }
-
-// 후보 경로에서 주행불가능 셀 또는 격자 밖에 놓인 점의 개수를 센다.
-
-// 후보 경로점이 주행불가능 셀 또는 격자 밖에 놓인 비율만큼 높은 비용을 계산한다.
-
-// 인지 기준 경로를 계획 거리 안에서 일정한 호 길이 간격의 점으로 다시 샘플링한다.
-// ==================== 후보 경로 생성 ====================
-
-
-// 기준 경로의 법선 방향으로 5차 smooth-step 횡이동을 적용해 후보 경로 하나를 만든다.
-
-
-// 윤태 팀원의 IsCollision 함수를 각 후보 경로점에 호출해 충돌 후보를 폐기한다.
-// ==================== 후보 경로 평가·선택 ====================
-
-// 각 경로점이 하나 이상의 장애물 원과 겹치는지 검사해 중복 없이 센다.
-
-// 충돌한 경로점의 비율에 YAML 가중치를 곱해 연속적인 장애물 비용을 만든다.
-
-// 중앙선 이탈·방향 변화·주행가능영역·장애물 충돌 비용을 합산한다.
-
-// 장애물의 경로 기준 좌우와 흰 경계 허용 범위를 반영해 최소비용 후보를 선택한다.
