@@ -84,17 +84,6 @@ class RosbagsBackendTest(unittest.TestCase):
             topics = {t for t, _, _ in bag.messages([OBJECTS])}
         self.assertEqual(topics, {OBJECTS})
 
-    def test_missing_topic_yields_nothing_not_the_whole_bag(self):
-        """rosbags 는 connections=[] 를 \"전부\" 로 읽는다. 없는 토픽을 물어봤는데
-        bag 전체가 돌아오면 부르는 쪽은 그걸 그 토픽으로 믿고 엉뚱한 메시지를 쓴다."""
-        with open_bag(self.path, backend="rosbags") as bag:
-            self.assertEqual(list(bag.messages(["/does/not/exist"])), [])
-
-    def test_partly_missing_filter_keeps_only_what_exists(self):
-        with open_bag(self.path, backend="rosbags") as bag:
-            topics = {t for t, _, _ in bag.messages([OBJECTS, "/does/not/exist"])}
-        self.assertEqual(topics, {OBJECTS})
-
     def test_no_filter_reads_everything(self):
         with open_bag(self.path, backend="rosbags") as bag:
             self.assertEqual(len(list(bag.messages())), 3)

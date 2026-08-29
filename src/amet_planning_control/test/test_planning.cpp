@@ -1,3 +1,4 @@
+#include <cmath>
 #include <stdexcept>
 #include "CollisionCheck/collision_check.hpp"
 #include "Planning/planning.hpp"
@@ -12,257 +13,62 @@ PlanningLane StraightLane(double y)
   return lane;
 }
 
-PerceivedLaneGeometry LaneGeometry()
+PerceivedTrackGeometry LaneGeometry()
 {
-  PerceivedLaneGeometry lanes;
-  lanes.yellow = StraightLane(0.0);
-  lanes.white_left = StraightLane(0.35);
-  lanes.white_line1 = StraightLane(0.175);
-  lanes.white_center = StraightLane(0.0);
-  lanes.white_line2 = StraightLane(-0.175);
-  lanes.white_right = StraightLane(-0.35);
+  PerceivedTrackGeometry lanes;
+  lanes.track_center = StraightLane(0.0);
+  lanes.left_track_boundary = StraightLane(0.35);
+  lanes.left_lane_center = StraightLane(0.175);
+  lanes.right_lane_center = StraightLane(-0.175);
+  lanes.right_track_boundary = StraightLane(-0.35);
   return lanes;
 }
 }
 
-TEST(Planning, ChoosesCenterPathWhenItIsSafe)
-{
-  const auto r = PlanLocalPath(StraightReference(), {}, PlanningParameters{});
-  ASSERT_TRUE(r.valid()); EXPECT_DOUBLE_EQ(r.selected_lateral_offset_m, 0.0);
-}
-TEST(Planning, SelectsMinimumCostPathWhenObstacleCoversLattice)
-{
-  const Obstacle2D o{0U, 0.5, 0.0, 1.0};
-  const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
-  EXPECT_FALSE(r.valid());
-  EXPECT_EQ(r.collision_free_count, 0U);
-  EXPECT_EQ(r.status, PlanningStatus::kNoSafePath);
-}
-TEST(Planning, SelectsLeastOverlappingLateralPathWhenEveryCandidateCollides)
-{
-  const Obstacle2D o{0U, 0.7, 0.0, 0.10};
-  const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
 
-  ASSERT_FALSE(r.valid());
-  EXPECT_EQ(r.collision_free_count, 0U);
-  EXPECT_LT(r.candidates.front().obstacle_collision_ratio,
-    r.candidates[5].obstacle_collision_ratio);
-}
-TEST(Planning, PenalizesBlockedCenterAndSelectsLateralPath)
-{
-  const Obstacle2D o{0U, 1.0, 0.0, 0.05};
-  const auto r = PlanLocalPath(StraightReference(), {o}, PlanningParameters{});
-  ASSERT_TRUE(r.valid());
-  EXPECT_NE(r.selected_lateral_offset_m, 0.0);
-  ASSERT_EQ(r.candidates.size(), 11U);
-  EXPECT_TRUE(r.candidates[5].collision);
-}
-TEST(Planning, AddsCostForNonDrivablePathPointsWithoutRejectingPath)
-{
-  DrivableGrid grid;
-  grid.resolution_m = 0.1;
-  grid.x_min_m = 0.0;
-  grid.y_min_m = 0.0;
-  grid.width = 2U;
-  grid.height = 1U;
-  grid.data = {0, 100};
-  PlanningParameters parameters;
-  parameters.drivable_area_weight = 6.0;
 
-  const double cost = CalculateDrivableAreaCost(
-    {{0.05, 0.05}, {0.15, 0.05}}, grid, parameters);
-  EXPECT_DOUBLE_EQ(cost, 3.0);
-}
-TEST(Planning, UsesCollidingPathPointRatioAsObstacleCost)
+TEST(Planning, NegativeRoadEdgeMarginIsRejected)
 {
-  PlanningParameters parameters;
-  parameters.obstacle_collision_weight = 100.0;
-  const std::vector<Point2D> path{{0.0, 0.0}, {0.5, 0.0}, {1.0, 0.0}};
-  const std::vector<Obstacle2D> obstacles{{0U, 0.5, 0.0, 0.0}};
-
-  const std::size_t collision_count = CountCollidingPathPoints(path, obstacles);
-  const double collision_cost = CalculateObstacleCollisionCost(
-    collision_count, path.size(), parameters);
-
-  EXPECT_EQ(collision_count, 1U);
-  EXPECT_NEAR(collision_cost, 100.0 / 3.0, 1e-9);
-}
-TEST(Planning, CandidateCountMustBeOdd)
-{
-  PlanningParameters p; p.candidate_path_count = 8;
+  PlanningParameters p; p.road_edge_margin_m = -0.01;
   EXPECT_THROW(ValidatePlanningParameters(p), std::invalid_argument);
 }
 
-TEST(ReferenceSmoothing, RoundsCornerAndPreservesEndpoints)
+TEST(Planning, TrackCentreFitsInsideStraightBoundaries)
 {
-  PlanningLane corner;
-  corner.valid = true;
-  corner.heading_rad = 0.0;
-  corner.path = {{0.0, 0.0}, {0.4, 0.0}, {0.4, 0.4}, {0.8, 0.4}};
-  PerceivedLaneGeometry lanes;
+  const auto lanes = LaneGeometry();
+  EXPECT_TRUE(IsTrackPathInsideEnvelope(
+    lanes.track_center, lanes.left_track_boundary, lanes.right_track_boundary,
+    PlanningParameters{}));
+}
 
-  PlanningParameters parameters;
-  parameters.planning_horizon_m = 2.0;
-  parameters.path_sample_spacing_m = 0.01;
-  const auto smoothed = SmoothReferenceLane(corner, lanes, {}, parameters);
+TEST(Planning, BoundaryPathIsAllowedWhileVehicleStillOverlapsTrack)
+{
+  const auto lanes = LaneGeometry();
+  EXPECT_TRUE(IsTrackPathInsideEnvelope(
+    lanes.left_track_boundary, lanes.left_track_boundary, lanes.right_track_boundary,
+    PlanningParameters{}));
+}
 
-  ASSERT_GT(smoothed.path.size(), corner.path.size());
-  EXPECT_NEAR(smoothed.path.front().x, corner.path.front().x, 1e-9);
-  EXPECT_NEAR(smoothed.path.front().y, corner.path.front().y, 1e-9);
-  EXPECT_NEAR(smoothed.path.back().x, corner.path.back().x, 0.05);
-  EXPECT_NEAR(smoothed.path.back().y, corner.path.back().y, 0.05);
-  bool found_rounded_point = false;
-  for (const auto & point : smoothed.path) {
-    if (point.x > 0.30 && point.x < 0.40 && point.y > 0.0 && point.y < 0.10) {
-      found_rounded_point = true;
-    }
+TEST(Planning, FullyDetachedVehicleIsRejected)
+{
+  const auto lanes = LaneGeometry();
+  EXPECT_FALSE(IsTrackPathInsideEnvelope(
+    StraightLane(0.47), lanes.left_track_boundary, lanes.right_track_boundary,
+    PlanningParameters{}));
+}
+
+TEST(Planning, BoundaryCrossSectionUsesSpatialProjectionNotArrayRatio)
+{
+  PlanningLane left = StraightLane(0.35);
+  PlanningLane right = StraightLane(-0.35);
+  // 같은 직선이지만 경계 표본은 앞쪽에 몰려 있다. 배열 index 비율로 비교하면
+  // 21점 경로와 잘못 대응되지만 공간 투영은 중앙 경로를 안정적으로 허용한다.
+  left.path = {{0.2, 0.35}, {0.25, 0.35}, {0.3, 0.35}, {0.9, 0.35}, {1.2, 0.35}};
+  right.path = {{0.2, -0.35}, {0.25, -0.35}, {0.3, -0.35}, {0.9, -0.35}, {1.2, -0.35}};
+  PlanningLane candidate = StraightLane(0.0);
+  candidate.path.clear();
+  for (int index = 0; index <= 20; ++index) {
+    candidate.path.push_back({0.06 * index, 0.0});
   }
-  EXPECT_TRUE(found_rounded_point);
-}
-
-TEST(ReferenceSmoothing, FallsBackWhenRoundedPathCrossesWhiteBoundary)
-{
-  PlanningLane corner;
-  corner.valid = true;
-  corner.heading_rad = 0.0;
-  corner.path = {{0.0, 0.0}, {0.4, 0.0}, {0.4, 0.4}, {0.8, 0.4}};
-  PerceivedLaneGeometry lanes;
-  lanes.white_left = StraightLane(0.02);
-
-  const auto smoothed = SmoothReferenceLane(corner, lanes, {}, PlanningParameters{});
-
-  EXPECT_EQ(smoothed.path.size(), corner.path.size());
-  EXPECT_DOUBLE_EQ(smoothed.path[1].x, corner.path[1].x);
-  EXPECT_DOUBLE_EQ(smoothed.path[1].y, corner.path[1].y);
-}
-
-TEST(ReferenceSelection, PrefersYellowWhenAllLanesAreUsable)
-{
-  const auto selected = SelectReferenceLane(LaneGeometry(), {}, PlanningParameters{});
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kYellow);
-}
-
-TEST(ReferenceSelection, SkipsBlockedYellowAndSelectsSafeDerivedWhiteLine)
-{
-  const Obstacle2D obstacle{0U, 0.6, 0.0, 0.0};
-
-  const auto selected = SelectReferenceLane(
-    LaneGeometry(), {obstacle}, PlanningParameters{});
-
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kWhiteLine1);
-}
-
-TEST(ReferenceSelection, IgnoresObstacleBeyondPlanningHorizon)
-{
-  auto lanes = LaneGeometry();
-  lanes.yellow.path.push_back({1.4, 0.0});
-  const Obstacle2D obstacle{0U, 1.4, 0.0, 0.17};
-
-  const auto selected = SelectReferenceLane(
-    lanes, {obstacle}, PlanningParameters{});
-
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kYellow);
-}
-
-TEST(ReferenceSelection, ReturnsInvalidWhenObstacleBlocksAllSixReferences)
-{
-  const Obstacle2D obstacle{0U, 0.6, 0.0, 0.40};
-
-  const auto selected = SelectReferenceLane(
-    LaneGeometry(), {obstacle}, PlanningParameters{});
-
-  EXPECT_FALSE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kNone);
-}
-
-TEST(ReferenceSelection, DoesNotRejectLaneBecauseDrivableGridMarksEveryPointNonDrivable)
-{
-  auto lanes = LaneGeometry();
-  lanes.drivable_grid.resolution_m = 1.0;
-  lanes.drivable_grid.x_min_m = 0.0;
-  lanes.drivable_grid.y_min_m = -1.0;
-  lanes.drivable_grid.width = 2U;
-  lanes.drivable_grid.height = 2U;
-  lanes.drivable_grid.data = {100, 100, 100, 100};
-
-  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
-
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kYellow);
-}
-
-TEST(ReferenceSelection, FallsBackToWhiteCenterWhenYellowIsInvalid)
-{
-  auto lanes = LaneGeometry();
-  lanes.yellow.valid = false;
-  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kWhiteCenter);
-}
-
-TEST(ReferenceSelection, FallsBackToLine1WhenCenterAndLine2AreInvalid)
-{
-  auto lanes = LaneGeometry();
-  lanes.yellow.valid = false;
-  lanes.white_center.valid = false;
-  lanes.white_line2.valid = false;
-  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kWhiteLine1);
-}
-
-TEST(ReferenceSelection, RejectsLaneOutsideObservedWhiteBoundaryAndFallsBackToBoundary)
-{
-  auto lanes = LaneGeometry();
-  lanes.yellow = StraightLane(0.40);
-  lanes.white_center.valid = false;
-  lanes.white_line1.valid = false;
-  lanes.white_line2.valid = false;
-  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kWhiteLeft);
-}
-
-TEST(ReferenceSelection, FallsBackToNearestWhiteBoundaryWhenDerivedPathsAreInvalid)
-{
-  auto lanes = LaneGeometry();
-  lanes.yellow.valid = false;
-  lanes.white_center.valid = false;
-  lanes.white_line1.valid = false;
-  lanes.white_line2.valid = false;
-  lanes.white_left = StraightLane(0.50);
-  lanes.white_right = StraightLane(-0.30);
-  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kWhiteRight);
-}
-
-TEST(ReferenceSelection, FallsBackToOnlyVisibleWhiteBoundary)
-{
-  auto lanes = LaneGeometry();
-  lanes.yellow.valid = false;
-  lanes.white_center.valid = false;
-  lanes.white_line1.valid = false;
-  lanes.white_line2.valid = false;
-  lanes.white_left.valid = false;
-  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
-  ASSERT_TRUE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kWhiteRight);
-}
-
-TEST(ReferenceSelection, ReturnsInvalidWhenEveryDrivingLaneIsInvalid)
-{
-  auto lanes = LaneGeometry();
-  lanes.yellow.valid = false;
-  lanes.white_center.valid = false;
-  lanes.white_line1.valid = false;
-  lanes.white_line2.valid = false;
-  lanes.white_left.valid = false;
-  lanes.white_right.valid = false;
-  const auto selected = SelectReferenceLane(lanes, {}, PlanningParameters{});
-  EXPECT_FALSE(selected.valid());
-  EXPECT_EQ(selected.source, LaneSource::kNone);
+  EXPECT_TRUE(IsTrackPathInsideEnvelope(candidate, left, right, PlanningParameters{}));
 }

@@ -5,4 +5,3 @@ numpy>=1.26,<3
 torch==2.13.0+cpu
 ultralytics==8.4.126
 ncnn==1.0.20260526
-pnnx==20260526

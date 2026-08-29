@@ -11,11 +11,11 @@ AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크�
                                       |
 /odom --------------------------------+
                                       v
-                                amet_control -> /cmd_vel
+                       amet_planning_control -> /cmd_vel
 ```
 
-주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_control`만 발행합니다. 시뮬레이터와
-실차 프로필을 포함한 모든 환경에서 차량 동작은 기본적으로 비활성화되어 있습니다.
+주최 측 공식 제어 토픽은 `/cmd_vel`입니다. race 실행은 차량 동작이 기본적으로
+활성화되므로, 정지 상태 검증에서는 `enable_motion:=false`를 명시합니다.
 
 ## Docker로 빠르게 시작하기
 
@@ -173,6 +173,8 @@ push하여 Codespace에만 존재하는 변경 사항을 남기지 않습니다.
 - [인지 학습 파이프라인 입문](docs/perception-primer.md) — 학습 모델이 처음이라면
 - [S2 수집 실증 runbook](docs/perception-s2-runbook.md) — 시뮬에서 처음 돌릴 때
 - [Binary Road Sem runbook](docs/perception-road-sem-runbook.md) — 자동라벨·학습·shadow·sim2real
+- [race-seunghyun final handoff](docs/race-seunghyun-handoff.md) — 최종 실차 코드·검증·rollback 요약
+- [Planning/control runbook](docs/planning-control-runbook.md) — PP·회피·속도계획·실차 시험 절차
 - [시뮬레이터 및 실차 운영 지침](docs/operations.md)
 
 ## 차선 검출 코드
@@ -199,4 +201,4 @@ source ~/physicar_ws/install/setup.bash
 
 ros2 run amet_planning_control control_node \
  --ros-args \
- --params-file config/control.yaml
+ --params-file config/system.yaml

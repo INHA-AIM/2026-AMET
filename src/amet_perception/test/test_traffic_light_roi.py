@@ -128,3 +128,78 @@ class AnnotateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ==================== 크기가 콘과 램프를 가른다 ====================
+
+def _disc(frame, cx, cy, radius, bgr):
+    cv2.circle(frame, (cx, cy), radius, bgr, -1)
+    return frame
+
+
+def test_oversized_green_blob_is_not_a_lamp():
+    """형광 라바콘은 색도 모양도 램프인데 크기가 아니다.
+
+    08-26 주행 bag(신호등이 설치되지 않은 세션)에서 화면 오른쪽의 콘이
+    2687 px, 48x80 으로 잡혀 종횡비와 채움을 모두 통과했고 15 프레임 연속
+    GREEN 이 됐다 — confirm_frames 가 2 이므로 그대로 오출발이다.
+    """
+
+    x0, y0, x1, y1 = tlr.DEFAULT_ROI
+    frame = np.zeros((360, 480, 3), np.uint8)
+    # ROI 를 거의 채우는 초록 원. 램프 색(H≈45)이고 둥글다.
+    centre = ((x0 + x1) // 2, (y0 + y1) // 2)
+    _disc(frame, *centre, 34, (60, 220, 60))
+    assert tlr.detect(frame) is None
+
+    # 같은 색, 램프 크기면 잡힌다.
+    frame = np.zeros((360, 480, 3), np.uint8)
+    _disc(frame, *centre, 9, (60, 220, 60))
+    lamp = tlr.detect(frame)
+    assert lamp is not None and lamp.colour == "green"
+
+
+def test_area_cap_clears_the_measured_lamps():
+    """08-25 신호등 bag 의 램프는 97~627 px 였다. 상한은 그 위에 있어야 한다."""
+
+    assert tlr.MAX_AREA_PX > 627
+    assert tlr.MIN_AREA_PX < 97
+
+
+# ==================== 창을 이름으로 고른다 ====================
+
+def test_roi_presets_nest_outwards():
+    """current 가 가장 좁고, wide/wider 가 그것을 감싼다."""
+
+    current = tlr.ROI_PRESETS["current"]
+    assert current == tlr.DEFAULT_ROI
+    for name in ("wide", "wider"):
+        x0, y0, x1, y1 = tlr.ROI_PRESETS[name]
+        assert x0 <= current[0] and y0 <= current[1]
+        assert x1 >= current[2] and y1 >= current[3]
+
+
+def test_wider_presets_see_a_lamp_the_narrow_one_misses():
+    """넓히는 이유. 램프가 current 밖에 있으면 wide 라야 보인다."""
+
+    frame = np.zeros((360, 480, 3), np.uint8)
+    x0, y0, _x1, _y1 = tlr.DEFAULT_ROI
+    _disc(frame, x0 - 15, y0 - 12, 9, (60, 220, 60))     # current 바로 바깥
+    assert tlr.detect(frame, tlr.ROI_PRESETS["current"]) is None
+    assert tlr.detect(frame, tlr.ROI_PRESETS["wide"]) is not None
+
+
+def test_green_presets_both_see_a_lamp():
+    """원태 값과 실측값 둘 다 램프를 본다. 08-25 bag 에서 latch 시각도 같았다."""
+
+    frame = np.zeros((360, 480, 3), np.uint8)
+    x0, y0, x1, y1 = tlr.DEFAULT_ROI
+    # 실측 램프에 가까운 색: H≈45, S≈220, V≈250
+    cv2.circle(frame, ((x0 + x1) // 2, (y0 + y1) // 2), 9, (40, 250, 60), -1)
+    for name, ranges in tlr.GREEN_PRESETS.items():
+        lamp = tlr.detect(frame, tlr.DEFAULT_ROI, ranges)
+        assert lamp is not None and lamp.colour == "green", name
+
+
+def test_measured_preset_is_the_default():
+    assert tlr.GREEN_PRESETS["measured"] == tlr.GREEN_RANGES

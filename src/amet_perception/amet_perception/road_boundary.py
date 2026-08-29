@@ -2,9 +2,9 @@
 
 왜 필요한가
 -----------
-``PlanningLaneResult`` 에는 다섯 경로가 이미 있고 판제도 이미 소비한다
-(`white_center` -> `line1`/`line2` -> `white_left`/`white_right`, 그리고 외곽 경계로
-후보 경로의 포함 여부 검사). 그런데 ``road_sem_node`` 는 그 필드를 채우지 않아
+``PlanningLaneResult`` 에는 다섯 경로를 담는 legacy wire 필드가 이미 있다. 내부에서는
+이를 왼쪽 외곽 경계 -> 왼쪽 차로 중심 -> 트랙 중앙 -> 오른쪽 차로 중심 -> 오른쪽
+외곽 경계의 canonical 역할로 변환한다. 그런데 ``road_sem_node`` 는 그 필드를 채우지 않아
 **학습 모델의 강점이 판제 격자에만 들어가고 경로 선택에는 전혀 쓰이지 않았다.**
 
 여기서 마스크의 행별 좌·우 끝을 뽑아 경계 점열로 만들면, 그 뒤(안쪽으로 0.35/0.175
@@ -401,6 +401,7 @@ THREE_LINE_MAX_Y_M = 1.20
 THREE_LINE_MIN_SOURCE_SPAN_M = 0.22
 THREE_LINE_YELLOW_AGREEMENT_M = 0.12
 THREE_LINE_HUBER_M = 0.06
+THREE_LINE_START_TANGENT_SPAN_M = 0.30
 
 
 def _xy(points):
@@ -529,13 +530,78 @@ def _source_samples(points, count=12):
     return sampled, targets
 
 
-def _fit_constrained_bezier(sources, *, horizon_m=None):
-    """IRLS fit of a parametric cubic with fixed vehicle pose at its start.
+def _observed_start_pose(prepared):
+    """Estimate the track pose nearest the vehicle without snapping it to ego.
 
-    P0=(0,0) and P1=(0.20,0) remove the two unstable degrees of freedom that
-    made the old unconstrained ``y = cubic(x)`` flip at near-vertical corners.
-    Each source has total weight one, so hundreds of boundary pixels do not
-    swamp two or three trustworthy yellow dash centroids.
+    Every prepared source already represents the *track centre*: outer road
+    boundaries have been shifted inward by the nominal half width, while a
+    gated yellow source is a direct centre observation.  For each source we fit
+    a short near-field tangent and project the vehicle origin onto that line.
+    The coordinate-wise median of those projections preserves a real lateral
+    offset while preventing one ragged mask edge from owning the result.
+
+    The returned point is the nearest point on the observed track extension,
+    not the vehicle origin.  This distinction is essential: perception reports
+    where the track is; the downstream 21-point path conditioner is responsible
+    for joining the current vehicle pose to it.
+    """
+
+    poses = []
+    for _name, sampled, _old_progress in prepared:
+        if len(sampled) < 2:
+            continue
+        cumulative = np.r_[
+            0.0, np.cumsum(np.linalg.norm(np.diff(sampled, axis=0), axis=1))
+        ]
+        usable = np.flatnonzero(cumulative <= THREE_LINE_START_TANGENT_SPAN_M)
+        end = max(1, int(usable[-1]) if len(usable) else 1)
+        local = sampled[:end + 1]
+        direction = local[-1] - local[0]
+        norm = float(np.linalg.norm(direction))
+        if norm <= 1.0e-8:
+            continue
+        tangent = direction / norm
+        # The ordered source runs near-to-far, so its chord fixes the sign.
+        if float(np.dot(tangent, sampled[-1] - sampled[0])) < 0.0:
+            tangent = -tangent
+        mean = np.mean(local, axis=0)
+        closest = mean - float(np.dot(mean, tangent)) * tangent
+        poses.append((closest, tangent))
+
+    if not poses:
+        return None
+
+    reference = poses[0][1]
+    aligned_tangents = [
+        tangent if float(np.dot(tangent, reference)) >= 0.0 else -tangent
+        for _closest, tangent in poses
+    ]
+    tangent = np.sum(aligned_tangents, axis=0)
+    tangent_norm = float(np.linalg.norm(tangent))
+    if tangent_norm <= 1.0e-8:
+        return None
+    tangent /= tangent_norm
+
+    closest = np.median(
+        np.asarray([point for point, _tangent in poses], dtype=np.float64), axis=0
+    )
+    # Re-project the robust point onto the normal plane of the robust tangent.
+    # This removes a small along-track discrepancy between sources without
+    # deleting the observed lateral offset.
+    closest = closest - float(np.dot(closest, tangent)) * tangent
+    if not np.all(np.isfinite(closest)) or not np.all(np.isfinite(tangent)):
+        return None
+    return closest, tangent
+
+
+def _fit_constrained_bezier(sources, *, horizon_m=None):
+    """IRLS fit of a parametric cubic with an observed track start pose.
+
+    The curve remains parametric, so a near-vertical square corner cannot make
+    ``y=f(x)`` flip.  Unlike the old implementation, P0/P1 come from observed
+    road edges/yellow rather than the vehicle pose.  Each source has total
+    weight one, so hundreds of boundary pixels do not swamp a few trustworthy
+    yellow dash centroids.
     """
 
     prepared = []
@@ -545,6 +611,24 @@ def _fit_constrained_bezier(sources, *, horizon_m=None):
             prepared.append((name, sampled, progress))
     if not prepared:
         return None, {"reason": "no_continuous_source"}
+    start_pose = _observed_start_pose(prepared)
+    if start_pose is None:
+        return None, {"reason": "no_start_pose"}
+    p0, start_tangent = start_pose
+
+    prepared_with_progress = []
+    for name, sampled, _old_progress in prepared:
+        along_to_first = max(
+            0.0, float(np.dot(sampled[0] - p0, start_tangent))
+        )
+        progress = np.r_[
+            along_to_first,
+            along_to_first + np.cumsum(
+                np.linalg.norm(np.diff(sampled, axis=0), axis=1)
+            ),
+        ]
+        prepared_with_progress.append((name, sampled, progress))
+    prepared = prepared_with_progress
     if horizon_m is None:
         horizon_m = min(
             THREE_LINE_MAX_X_M,
@@ -572,14 +656,16 @@ def _fit_constrained_bezier(sources, *, horizon_m=None):
     measured = np.vstack(observations)
     t = np.concatenate(parameters)
     weights = np.concatenate(base_weights)
-    p0 = np.asarray((0.0, 0.0))
-    p1 = np.asarray((0.20, 0.0))
+    p1 = p0 + 0.20 * start_tangent
     a = np.column_stack((3.0 * (1.0 - t) * t * t, t ** 3))
     fixed = ((1.0 - t) ** 3)[:, None] * p0 + (
         3.0 * (1.0 - t) ** 2 * t
     )[:, None] * p1
     target = measured - fixed
-    controls = np.asarray(((0.55, 0.0), (horizon_m, 0.0)), dtype=np.float64)
+    controls = np.asarray(
+        (p0 + 0.55 * start_tangent, p0 + horizon_m * start_tangent),
+        dtype=np.float64,
+    )
     for _iteration in range(5):
         root_weight = np.sqrt(np.maximum(weights, 1.0e-9))
         aw = a * root_weight[:, None]
@@ -623,6 +709,8 @@ def _fit_constrained_bezier(sources, *, horizon_m=None):
         "samples": int(len(measured)),
         "horizon_m": round(float(horizon_m), 3),
         "rms_m": round(rms, 4),
+        "start_point": [float(p0[0]), float(p0[1])],
+        "start_heading_rad": float(math.atan2(start_tangent[1], start_tangent[0])),
         "control_points": control.tolist(),
     }
 
@@ -795,23 +883,16 @@ def _corridor_normals(corridor):
     return centre_xy, normals, bev.normalize_angle(heading)
 
 
-def corridor_to_five_lines(corridor, frame_sequence):
-    """Fill all five white paths from the one corridor curve.
+def corridor_to_track_paths(corridor, frame_sequence):
+    """Build the five canonical track roles from one corridor curve.
 
-    Planning in ``merge_logic`` picks a reference in the order yellow ->
-    white_center -> line1/line2 -> left/right, and checks containment with
-    left/right.  ``corridor_to_three_lines`` leaves centre and line1/line2
-    invalid on purpose, so a planner built around five paths falls straight
-    through to the boundaries.  This fills them from the same curve instead, so
-    every rung of that ladder describes the same road:
-
-        white_center      the corridor centre itself
-        line1 / line2     lane centres, half of each measured clearance out
+    Normal planning selects track_center or one of the two lane centres. The
+    outer paths are track boundaries used as the vehicle envelope, not ordinary
+    tracking candidates. All five are derived from the same local normals.
 
     The offsets use ``left_clearance_m`` / ``right_clearance_m`` per point, not a
-    fixed quarter of a nominal width -- the clearances are measured, and on a
-    road that is not symmetric under the car they are what keeps line1/line2
-    inside the boundaries the containment check uses.
+    fixed quarter of a nominal width. This keeps both lane centres inside the
+    measured boundaries when the road is asymmetric around the vehicle.
 
     Every path here is a rigid offset of one curve, so none of them can jump
     independently of the others.  That is the whole point: the old five fits
@@ -819,35 +900,55 @@ def corridor_to_five_lines(corridor, frame_sequence):
     boundaries it was checked against.
     """
 
-    empty = bev.empty_white_path_result()
     if not corridor.valid or len(corridor.points) < 2:
         return bev.LaneResult(
             False, int(frame_sequence), [], False, None, None,
             float(corridor.confidence), 0, 0,
-        ), bev.empty_white_lane_result()
+        ), bev.empty_track_path_set()
 
     centre_xy, normals, heading = _corridor_normals(corridor)
-    left, right, centre, line1, line2 = [], [], [], [], []
+    left_boundary = []
+    left_lane_center = []
+    track_center = []
+    right_lane_center = []
+    right_boundary = []
     for index, (xy_value, point) in enumerate(zip(centre_xy, corridor.points)):
         normal = normals[index]
-        left.append(bev.MetricPoint(*(xy_value + point.left_clearance_m * normal)))
-        right.append(bev.MetricPoint(*(xy_value - point.right_clearance_m * normal)))
-        centre.append(bev.MetricPoint(*xy_value))
-        line1.append(bev.MetricPoint(*(xy_value + 0.5 * point.left_clearance_m * normal)))
-        line2.append(bev.MetricPoint(*(xy_value - 0.5 * point.right_clearance_m * normal)))
+        left_boundary.append(
+            bev.MetricPoint(*(xy_value + point.left_clearance_m * normal)))
+        right_boundary.append(
+            bev.MetricPoint(*(xy_value - point.right_clearance_m * normal)))
+        track_center.append(bev.MetricPoint(*xy_value))
+        left_lane_center.append(
+            bev.MetricPoint(*(xy_value + 0.5 * point.left_clearance_m * normal)))
+        right_lane_center.append(
+            bev.MetricPoint(*(xy_value - 0.5 * point.right_clearance_m * normal)))
 
     lane = bev.LaneResult(
-        True, int(frame_sequence), list(centre), False, None, heading,
-        float(corridor.confidence), len(centre), len(centre),
+        True, int(frame_sequence), list(track_center), False, None, heading,
+        float(corridor.confidence), len(track_center), len(track_center),
     )
-    boundary = bev.WhiteLaneResult(
-        bev.WhitePathResult(True, left, heading),
-        bev.WhitePathResult(True, right, heading),
-        bev.WhitePathResult(True, list(centre), heading),
-        bev.WhitePathResult(True, line1, heading),
-        bev.WhitePathResult(True, line2, heading),
+    boundary = bev.TrackPathSet(
+        left_track_boundary=bev.WhitePathResult(True, left_boundary, heading),
+        left_lane_center=bev.WhitePathResult(True, left_lane_center, heading),
+        track_center=bev.WhitePathResult(True, list(track_center), heading),
+        right_lane_center=bev.WhitePathResult(True, right_lane_center, heading),
+        right_track_boundary=bev.WhitePathResult(True, right_boundary, heading),
     )
     return lane, boundary
+
+
+def corridor_to_five_lines(corridor, frame_sequence):
+    """Compatibility adapter for offline tools that still expect legacy names."""
+
+    lane, paths = corridor_to_track_paths(corridor, frame_sequence)
+    return lane, bev.WhiteLaneResult(
+        paths.left_track_boundary,
+        paths.right_track_boundary,
+        paths.track_center,
+        paths.left_lane_center,
+        paths.right_lane_center,
+    )
 
 
 def corridor_to_three_lines(corridor, frame_sequence):

@@ -8,7 +8,6 @@ find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/LanePoint.msg"
-  "msg/RoadCorridor.msg"
   "msg/PlanningLaneResult.msg"
   "msg/PerceptionState.msg"
   "msg/Obstacle.msg"

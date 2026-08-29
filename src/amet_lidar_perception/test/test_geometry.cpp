@@ -9,6 +9,7 @@ namespace
 {
 using amet_lidar_perception::ClusterWidth;
 using amet_lidar_perception::EstimateClusterCenter;
+using amet_lidar_perception::FilterRangesByCompositeRoi;
 using amet_lidar_perception::FilterRangesByRectangle;
 using amet_lidar_perception::Point2D;
 using amet_lidar_perception::PolarToCartesian;
@@ -62,5 +63,31 @@ TEST(Geometry, FilterRangesByRectanglePreservesNonFiniteReadings)
     ranges, 0.0, 1.0, 0.0, 0.0, 0.0, -0.2, 2.0, 0.6);
   EXPECT_TRUE(std::isnan(filtered[0]));
   EXPECT_TRUE(std::isinf(filtered[1]));
+}
+
+TEST(Geometry, CompositeRoiKeepsNearRearAndForwardButRejectsFarSide)
+{
+  constexpr double kHalfPi = 1.5707963267948966;
+  // 0deg: forward box, 90deg: beyond both shapes, 180deg: near rear cap,
+  // 270deg: outside the near disk and forward lateral limit.
+  const std::vector<float> ranges{1.3F, 1.0F, 0.1F, 1.0F};
+  const auto filtered = FilterRangesByCompositeRoi(
+    ranges, 0.0, kHalfPi, 0.0, 0.0, 0.0,
+    0.70, -0.20, 0.0, 1.40, 0.90);
+  ASSERT_EQ(filtered.size(), 4U);
+  EXPECT_FLOAT_EQ(filtered[0], 1.3F);
+  EXPECT_TRUE(std::isnan(filtered[1]));
+  EXPECT_FLOAT_EQ(filtered[2], 0.1F);
+  EXPECT_TRUE(std::isnan(filtered[3]));
+}
+
+TEST(Geometry, CompositeRoiDropsPointPastRearPassThreshold)
+{
+  constexpr double kPi = 3.141592653589793;
+  const auto filtered = FilterRangesByCompositeRoi(
+    {0.21F}, kPi, 1.0, 0.0, 0.0, 0.0,
+    0.70, -0.20, 0.0, 1.40, 0.90);
+  ASSERT_EQ(filtered.size(), 1U);
+  EXPECT_TRUE(std::isnan(filtered[0]));
 }
 }  // namespace

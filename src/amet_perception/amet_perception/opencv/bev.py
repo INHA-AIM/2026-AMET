@@ -1,3 +1,4 @@
+import json
 import math
 import sys
 import threading
@@ -19,7 +20,9 @@ from rclpy.qos import (
     QoSReliabilityPolicy,
 )
 from sensor_msgs.msg import CompressedImage
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, String
+
+from amet_perception.road_sem_core import encode_drivable_grid_values
 
 
 # ============================================================
@@ -85,21 +88,21 @@ CY = IMAGE_HEIGHT / 2.0
 
 
 def apply_camera_intrinsics(fx, fy=None, cx=None, cy=None):
-    """지면 투영에 쓸 내참을 **실행 시** 바꾼다. 기본값은 시뮬 값 그대로다.
+    """지면 투영에 쓸 내참을 **실행 시** 바꾼다. 기본값은 그대로 둔다.
 
-    위 상수는 Gazebo ``model.sdf`` 에서 유도한 **시뮬 카메라** 값이다. 실차 카메라는
-    다르다 (``config/vehicle/detector.yaml`` 실측):
+    위 상수는 Gazebo 에서 유도한 **시뮬 카메라** 값이다. 실차는 다르다:
 
         fx  201.39 -> 261.559   (+30%)
         cx  240.0  -> 231.820
         cy  180.0  -> 169.603
 
-    fx 가 30% 틀리면 같은 픽셀이 30% 다른 각도를 뜻한다. 곧은 평행 경계가 BEV 에서
-    **V 자로 벌어지는 것**이 그 증상이다 (2026-08-25 실차 프레임에서 관측).
+    fx 가 30% 틀리면 같은 픽셀이 30% 다른 각도를 뜻한다. 곧고 평행한 경계가
+    BEV 에서 **V 자로 벌어지는 것**이 그 증상이다.
 
-    이 값들은 ``ground_to_pixel`` · ``build_metric_bev_map`` · 이미지 역투영이 모두
-    **호출 시점에 전역으로 읽는다.** 그래서 BEV 맵을 만들기 **전에** 부르면 된다.
-    부르지 않으면 시뮬 값이 유지되므로 기존 호출자는 영향이 없다.
+    ``ground_to_pixel`` · ``build_metric_bev_map`` · ``road_boundary`` 의
+    이미지 역투영이 모두 이 값을 **호출 시점에 전역으로 읽는다.** 그래서 BEV
+    맵을 만들기 **전에** 부르면 된다. 부르지 않으면 기존 값이 유지되므로 지금
+    호출자는 영향이 없다.
     """
     global FX, FY, CX, CY
     FX = float(fx)
@@ -273,10 +276,10 @@ WHITE_ROAD_CONTACT_KERNEL = cv2.getStructuringElement(
 # ============================================================
 
 BEV_X_MIN = 0.15
-BEV_X_MAX = 2.00
+BEV_X_MAX = 1.40
 
-BEV_Y_MIN = -0.50
-BEV_Y_MAX = 0.50
+BEV_Y_MIN = -1.10
+BEV_Y_MAX = 1.10
 
 # 컬러 BEV는 디버그 화면이 켜졌을 때만 생성한다.
 # visualization_mode=off이면 remap, JPEG 인코딩, 웹 전송을 모두
@@ -316,6 +319,42 @@ DRIVABLE_HEIGHT = int(round(
     / DRIVABLE_RESOLUTION_M
 ))
 DRIVABLE_MIN_COVERAGE = 0.5
+
+
+def apply_bev_extent(y_half_width_m):
+    """Set the BEV lateral half-width before building the metric map.
+
+    실차 기본은 전방 0.15~1.40 m, 좌우 ±1.10 m 다. 코너 경계 p99가
+    |y|=1.11 m까지 도달한 실차 15도 bag 분석을 반영했다.
+
+    좁은 창은 두 가지를 못 하게 한다.
+
+    첫째, 도로가 0.70~0.875 m 인데 창이 1.00 m 라 차가 조금만 치우쳐도 마스크가
+    도로 경계가 아니라 **창 경계**에 막힌다. 20260825_113518_practice1 에서
+    0.8 m 지점 행의 99.8% 가 그랬다.
+
+    둘째, 판제가 라이다 장애물을 road 격자로 거를 때 격자 밖은 "도로 아님"이
+    아니라 **모름**이다. 창이 ±0.50 m 면 그 밖의 콘을 판단할 근거가 없다.
+
+    비용은 거의 없다. remap 이 ±0.50 에서 0.021 ms, ±0.85 에서 0.030 ms 이고
+    (프레임 예산 66.7 ms, road_sem NCNN 이 그중 40~46 ms), 판제로 가는 1 cm
+    격자가 18.5 KB 에서 31.5 KB 로 는다.
+
+    ``build_metric_bev_map`` 과 ``make_planning_drivable_data`` 가 이 값들을
+    호출 시점에 읽으므로, BEV 맵을 만들기 **전에** 부른다. 부르지 않으면 기존
+    호출자는 영향이 없다.
+    """
+    global BEV_Y_MIN, BEV_Y_MAX, BEV_WIDTH
+    global DRIVABLE_Y_MIN_M, DRIVABLE_HEIGHT
+    half = float(y_half_width_m)
+    if not 0.30 <= half <= 1.50:
+        raise ValueError(f"bev_y_half_width_m must be in [0.30, 1.50], got {half}")
+    BEV_Y_MIN = -half
+    BEV_Y_MAX = +half
+    BEV_WIDTH = int(round((BEV_Y_MAX - BEV_Y_MIN) / BEV_RESOLUTION))
+    DRIVABLE_Y_MIN_M = BEV_Y_MIN
+    DRIVABLE_HEIGHT = int(round((BEV_Y_MAX - BEV_Y_MIN) / DRIVABLE_RESOLUTION_M))
+    return (BEV_Y_MIN, BEV_Y_MAX, BEV_WIDTH, DRIVABLE_HEIGHT)
 
 VISUALIZATION_MODE_OFF = "off"
 VISUALIZATION_MODE_GUI = "gui"
@@ -530,6 +569,17 @@ class WhiteLaneResult:
     line2: WhitePathResult
 
 
+@dataclass(frozen=True)
+class TrackPathSet:
+    """Canonical five-path geometry; names describe track roles, not colours."""
+
+    left_track_boundary: WhitePathResult
+    left_lane_center: WhitePathResult
+    track_center: WhitePathResult
+    right_lane_center: WhitePathResult
+    right_track_boundary: WhitePathResult
+
+
 def empty_white_path_result():
     return WhitePathResult(False, [], None)
 
@@ -537,6 +587,11 @@ def empty_white_path_result():
 def empty_white_lane_result():
     empty = empty_white_path_result()
     return WhiteLaneResult(empty, empty, empty, empty, empty)
+
+
+def empty_track_path_set():
+    empty = empty_white_path_result()
+    return TrackPathSet(empty, empty, empty, empty, empty)
 
 
 def metric_points_to_ros(points):
@@ -574,7 +629,7 @@ def set_white_message_path(message, field_name, path_result):
 def make_planning_lane_message(
     result,
     drivable_data,
-    white_result=None
+    track_paths=None
 ):
     """Convert an internal LaneResult to the minimal planning ROS contract.
 
@@ -587,10 +642,20 @@ def make_planning_lane_message(
     has_corner가 False이면 distance_to_corner_m를 사용하면 안 된다.
     """
 
-    if white_result is None:
+    if track_paths is None:
         # 기존 import API 호출자는 흰선 파이프라인을 넘기지 않아도
         # 메시지 형식 변경으로 중단되지 않으며 명시적인 무효값을 보낸다.
-        white_result = empty_white_lane_result()
+        track_paths = empty_track_path_set()
+    elif isinstance(track_paths, WhiteLaneResult):
+        # Legacy CV pipeline adapter. PlanningLaneResult wire fields remain
+        # unchanged so old bags and the simulator can still deserialize them.
+        track_paths = TrackPathSet(
+            track_paths.left,
+            track_paths.line1,
+            track_paths.center,
+            track_paths.line2,
+            track_paths.right,
+        )
 
     message = PlanningLaneResult()
     message.valid = bool(result.valid)
@@ -632,14 +697,13 @@ def make_planning_lane_message(
     )
     message.drivable_data = drivable_data
 
-    # 흰 경계선 2개와 그로부터 만든 CENTER/LINE1/LINE2도 같은
-    # frame_sequence에 넣는다. 각 valid가 False인 경로는 비어 있다.
+    # Canonical roles are mapped to the legacy ROS field names only here.
     for field_name, path_result in (
-        ("white_left", white_result.left),
-        ("white_right", white_result.right),
-        ("white_center", white_result.center),
-        ("white_line1", white_result.line1),
-        ("white_line2", white_result.line2)
+        ("white_left", track_paths.left_track_boundary),
+        ("white_right", track_paths.right_track_boundary),
+        ("white_center", track_paths.track_center),
+        ("white_line1", track_paths.left_lane_center),
+        ("white_line2", track_paths.right_lane_center)
     ):
         set_white_message_path(
             message,
@@ -687,21 +751,7 @@ class CornerTracker:
 # 7. Camera orientation
 # ============================================================
 
-@dataclass(frozen=True)
-class CameraModel:
-    """One camera/IPM calibration, kept separate between sim and vehicle."""
-
-    fx: float
-    fy: float
-    cx: float
-    cy: float
-    pitch_down_rad: float
-    x_m: float
-    y_m: float
-    z_m: float
-
-
-def build_optical_to_base_rotation(pitch_down_rad=None):
+def build_optical_to_base_rotation():
     """
     Camera optical coordinate:
         +X = right
@@ -716,7 +766,7 @@ def build_optical_to_base_rotation(pitch_down_rad=None):
     Camera is pitched downward by theta.
     """
 
-    theta = CAMERA_PITCH_DOWN_RAD if pitch_down_rad is None else float(pitch_down_rad)
+    theta = CAMERA_PITCH_DOWN_RAD
 
     c = math.cos(theta)
     s = math.sin(theta)
@@ -759,25 +809,15 @@ R_BASE_FROM_OPTICAL = (
 
 
 def apply_camera_pose(pitch_down_deg=None, height_m=None):
-    """지면 투영에 쓸 카메라 **자세**를 실행 시 바꾼다. 기본값은 시뮬 값 그대로다.
+    """지면 투영에 쓸 카메라 **자세**를 실행 시 바꾼다. 기본값은 그대로 둔다.
 
-    ``CAMERA_PITCH_DOWN_DEG = 17`` 은 **시뮬 영상 정합용 경험값**이지 물리각이 아니다
-    (물리 틸트 명령은 15deg). 실차에서는 그 경험값이 맞지 않는다.
+    ``CAMERA_PITCH_DOWN_DEG`` 는 시뮬 영상 정합용 경험값이지 물리각이 아니다.
+    실차에서는 그 값이 맞지 않는다 — 도로 폭 0.70 m 가 알려진 값이므로 그것으로
+    역산하면, 폭의 **절대값**이 높이를 정하고 폭이 거리에 따라 변하지 않는 것
+    (**기울기 0**)이 피치를 정한다. 실차에서는 15.6 도다.
 
-    2026-08-25 실차 프레임으로 역산했다. 도로 폭 0.70 m 가 알려진 값이므로 그것으로
-    맞출 수 있다 — 폭의 **절대값**이 높이를, 폭이 거리에 따라 변하지 않는 것
-    (**기울기 0**)이 피치를 정한다:
-
-        피치   폭 중앙값   폭 기울기
-        13     0.846      +0.121
-        **15   0.690      +0.020**   <- 둘 다 맞는 유일한 값
-        17     0.562      -0.164     <- 현재 기본값
-        19     0.454      -0.334
-
-    높이 0.1382 m 는 그대로 맞았다. 피치만 실차에서 15deg 로 준다.
-
-    ``R_BASE_FROM_OPTICAL`` 과 ``CAMERA_POSITION`` 을 다시 만든다. BEV 맵을 만들기
-    **전에** 부른다. 부르지 않으면 시뮬 값이 유지되므로 기존 호출자는 영향이 없다.
+    ``R_BASE_FROM_OPTICAL`` 과 ``CAMERA_POSITION`` 을 다시 만든다. BEV 맵을
+    만들기 **전에** 부른다. 부르지 않으면 기존 값이 유지된다.
     """
     global CAMERA_PITCH_DOWN_DEG, CAMERA_PITCH_DOWN_RAD
     global R_BASE_FROM_OPTICAL, CAMERA_POSITION, CAMERA_Z
@@ -800,51 +840,41 @@ CAMERA_POSITION = np.array(
     dtype=np.float64
 )
 
-DEFAULT_CAMERA_MODEL = CameraModel(
-    FX, FY, CX, CY, CAMERA_PITCH_DOWN_RAD,
-    CAMERA_X, CAMERA_Y, CAMERA_Z,
-)
-
 
 # ============================================================
 # 8. Metric BEV projection shared by planning output and debug GUI
 # ============================================================
 
-def ground_to_pixel(x, y, camera_model=None):
+def ground_to_pixel(x, y):
     """Project one vehicle-frame ground point into the camera image."""
 
-    camera = DEFAULT_CAMERA_MODEL if camera_model is None else camera_model
-    sine = math.sin(camera.pitch_down_rad)
-    cosine = math.cos(camera.pitch_down_rad)
-    base_x = float(x) - camera.x_m
-    base_y = float(y) - camera.y_m
-    base_z = -camera.z_m
-    optical_x = -base_y
-    optical_y = -sine * base_x - cosine * base_z
-    optical_z = cosine * base_x - sine * base_z
+    point_base = np.array(
+        [x, y, 0.0],
+        dtype=np.float64
+    )
+    point_optical = (
+        R_BASE_FROM_OPTICAL.T
+        @ (point_base - CAMERA_POSITION)
+    )
 
-    if optical_z <= 1e-6:
+    if point_optical[2] <= 1e-6:
         return None
 
     u = (
-            camera.fx * optical_x
-        / optical_z
-        + camera.cx
+        FX * point_optical[0]
+        / point_optical[2]
+        + CX
     )
     v = (
-            camera.fy * optical_y
-        / optical_z
-        + camera.cy
+        FY * point_optical[1]
+        / point_optical[2]
+        + CY
     )
     return float(u), float(v)
 
 
-def build_metric_bev_map(camera_model=None):
+def build_metric_bev_map():
     """Build the inverse-perspective map shared by output and GUI."""
-
-    camera = DEFAULT_CAMERA_MODEL if camera_model is None else camera_model
-    rotation = build_optical_to_base_rotation(camera.pitch_down_rad)
-    position = np.array((camera.x_m, camera.y_m, camera.z_m), dtype=np.float64)
 
     x_values = (
         BEV_X_MAX
@@ -871,20 +901,20 @@ def build_metric_bev_map(camera_model=None):
     # Each row vector performs the same operation as
     # R_BASE_FROM_OPTICAL.T @ (point - CAMERA_POSITION).
     optical_points = (
-        ground_points - position
-    ) @ rotation
+        ground_points - CAMERA_POSITION
+    ) @ R_BASE_FROM_OPTICAL
     optical_depth = optical_points[:, :, 2]
 
     with np.errstate(divide="ignore", invalid="ignore"):
         image_u = (
-            camera.fx * optical_points[:, :, 0]
+            FX * optical_points[:, :, 0]
             / optical_depth
-            + camera.cx
+            + CX
         )
         image_v = (
-            camera.fy * optical_points[:, :, 1]
+            FY * optical_points[:, :, 1]
             / optical_depth
-            + camera.cy
+            + CY
         )
 
     valid = (
@@ -1247,33 +1277,24 @@ def extract_drivable_center_path(drivable_bev):
     )]
 
 
-def make_planning_drivable_data(drivable_bev):
-    """Convert debug-oriented BEV pixels to vehicle-frame 1cm grid data."""
+def make_planning_drivable_data(drivable_bev, visible_bev=None):
+    """Convert BEV pixels to a vehicle-frame tri-state 1 cm grid.
 
-    reduced_bev = cv2.resize(
+    Values follow OccupancyGrid convention: 0=drivable, 100=observed
+    non-drivable, -1=outside the camera footprint. Legacy callers which omit
+    ``visible_bev`` retain the old behaviour and treat the whole canvas known.
+    """
+
+    if visible_bev is None:
+        visible_bev = np.ones_like(drivable_bev, dtype=np.uint8)
+    grid_values = encode_drivable_grid_values(
         drivable_bev,
-        (DRIVABLE_HEIGHT, DRIVABLE_WIDTH),
-        interpolation=cv2.INTER_AREA
+        visible_bev,
+        DRIVABLE_WIDTH,
+        DRIVABLE_HEIGHT,
+        DRIVABLE_MIN_COVERAGE,
     )
-    drivable = (
-        reduced_bev
-        >= int(round(255 * DRIVABLE_MIN_COVERAGE))
-    )
-
-    # BEV 영상은 위쪽이 먼 +x, 왼쪽이 +y이다.
-    # 판단제어 격자는 x가 내부 열, y가 행이며 둘 다
-    # 최솟값에서 시작하므로 두 축을 뒤집고 전치한다.
-    vehicle_grid = np.flip(
-        drivable,
-        axis=(0, 1)
-    ).T
-    grid_values = np.where(
-        vehicle_grid,
-        0,
-        100
-    ).astype(np.int8)
-    # rosidl_generator_py의 int8[] 필드가 직접 받는
-    # array('b')로 만들어 18,500개 Python int 리스트 변환을 피한다.
+    # rosidl_generator_py int8[] directly accepts array('b').
     grid_data = array("b")
     grid_data.frombytes(
         grid_values.reshape(-1).tobytes()
@@ -1979,7 +2000,7 @@ class BevWebViewer:
 # 9. Image pixel -> metric ground
 # ============================================================
 
-def pixel_to_ground(u, v, camera_model=None):
+def pixel_to_ground(u, v):
     """
     Image pixel (u,v)
         -> normalized camera ray
@@ -1987,22 +2008,25 @@ def pixel_to_ground(u, v, camera_model=None):
         -> vehicle metric coordinate (X,Y)
     """
 
-    camera = DEFAULT_CAMERA_MODEL if camera_model is None else camera_model
-    sine = math.sin(camera.pitch_down_rad)
-    cosine = math.cos(camera.pitch_down_rad)
-    x_normalized = (u - camera.cx) / camera.fx
-    y_normalized = (v - camera.cy) / camera.fy
+    x_normalized = (u - CX) / FX
+    y_normalized = (v - CY) / FY
 
     # 중심점마다 길이 3 NumPy 배열과 행렬곱을 만들지 않고, 고정된
     # 회전행렬 원소로 같은 광선을 직접 계산한다.
     ray_base_x = (
-        -sine * y_normalized + cosine
+        R_BASE_FROM_OPTICAL[0, 0] * x_normalized
+        + R_BASE_FROM_OPTICAL[0, 1] * y_normalized
+        + R_BASE_FROM_OPTICAL[0, 2]
     )
     ray_base_y = (
-        -x_normalized
+        R_BASE_FROM_OPTICAL[1, 0] * x_normalized
+        + R_BASE_FROM_OPTICAL[1, 1] * y_normalized
+        + R_BASE_FROM_OPTICAL[1, 2]
     )
     ray_base_z = (
-        -cosine * y_normalized - sine
+        R_BASE_FROM_OPTICAL[2, 0] * x_normalized
+        + R_BASE_FROM_OPTICAL[2, 1] * y_normalized
+        + R_BASE_FROM_OPTICAL[2, 2]
     )
 
     # Ground intersection requires a downward ray.
@@ -2010,15 +2034,15 @@ def pixel_to_ground(u, v, camera_model=None):
         return None
 
     scale = (
-        -camera.z_m
+        -CAMERA_Z
         / ray_base_z
     )
 
     if scale <= 0:
         return None
 
-    x = float(camera.x_m + scale * ray_base_x)
-    y = float(camera.y_m + scale * ray_base_y)
+    x = float(CAMERA_X + scale * ray_base_x)
+    y = float(CAMERA_Y + scale * ray_base_y)
 
     if x <= 0:
         return None
@@ -2076,8 +2100,7 @@ def make_roi_color_mask(hsv_roi, lower, upper):
 
 def metric_x_range_to_image_rows(
     metric_x_min,
-    metric_x_max,
-    camera_model=None,
+    metric_x_max
 ):
     """Return the small image-row band covering one ground-distance range."""
 
@@ -2085,7 +2108,7 @@ def metric_x_range_to_image_rows(
 
     for x in (metric_x_min, metric_x_max):
         for y in (BEV_Y_MIN, BEV_Y_MAX):
-            pixel = ground_to_pixel(x, y, camera_model)
+            pixel = ground_to_pixel(x, y)
             if pixel is not None:
                 projected_rows.append(pixel[1])
 
@@ -2109,8 +2132,7 @@ def metric_x_range_to_image_rows(
 def extract_centroids_from_original(
     yellow_mask,
     metric_x_min=None,
-    metric_x_max=None,
-    camera_model=None,
+    metric_x_max=None
 ):
 
     row_start = ROI_Y_START
@@ -2123,8 +2145,7 @@ def extract_centroids_from_original(
         row_start, row_end = (
             metric_x_range_to_image_rows(
                 metric_x_min,
-                metric_x_max,
-                camera_model,
+                metric_x_max
             )
         )
 
@@ -2139,8 +2160,7 @@ def extract_centroids_from_original(
         mask_band,
         row_start,
         metric_x_min,
-        metric_x_max,
-        camera_model,
+        metric_x_max
     )
 
 
@@ -2149,15 +2169,13 @@ def extract_centroids_from_hsv_range(
     lower,
     upper,
     metric_x_min,
-    metric_x_max,
-    camera_model=None,
+    metric_x_max
 ):
     """Threshold and analyze only the image rows needed for line2."""
 
     row_start, row_end = metric_x_range_to_image_rows(
         metric_x_min,
-        metric_x_max,
-        camera_model,
+        metric_x_max
     )
     if row_start >= row_end:
         return []
@@ -2175,8 +2193,7 @@ def extract_centroids_from_hsv_range(
         mask_band,
         row_start,
         metric_x_min,
-        metric_x_max,
-        camera_model,
+        metric_x_max
     )
 
 
@@ -2184,8 +2201,7 @@ def extract_centroids_from_mask_band(
     mask_band,
     row_start,
     metric_x_min=None,
-    metric_x_max=None,
-    camera_model=None,
+    metric_x_max=None
 ):
     """Convert connected-component centroids in one image band to metres."""
 
@@ -2227,8 +2243,7 @@ def extract_centroids_from_mask_band(
 
         metric = pixel_to_ground(
             u,
-            v,
-            camera_model,
+            v
         )
 
         if metric is None:
@@ -3873,8 +3888,7 @@ def process_frame(
     corner_tracker=None,
     frame_sequence=0,
     hsv_roi=None,
-    yellow_mask=None,
-    camera_model=None,
+    yellow_mask=None
 ):
     """Run the yellow-centerline pipeline once for one camera frame."""
 
@@ -3904,7 +3918,9 @@ def process_frame(
         )
 
     metric_points = (
-        extract_centroids_from_original(yellow_mask, camera_model=camera_model)
+        extract_centroids_from_original(
+            yellow_mask
+        )
     )
 
     # --------------------------------------
@@ -3935,8 +3951,7 @@ def process_frame(
             DISTANT_YELLOW_LOW,
             DISTANT_YELLOW_HIGH,
             distant_x_min,
-            distant_x_max,
-            camera_model,
+            distant_x_max
         )
     else:
         distant_metric_points = []
@@ -4111,10 +4126,9 @@ def process_frame(
 class YellowCenterlineDetector:
     """Stateful import API for consecutive BGR camera frames."""
 
-    def __init__(self, camera_model=None):
+    def __init__(self):
         self.corner_tracker = CornerTracker()
         self.frame_sequence = 0
-        self.camera_model = camera_model
 
     def process(
         self,
@@ -4135,8 +4149,7 @@ class YellowCenterlineDetector:
             self.corner_tracker,
             self.frame_sequence,
             hsv_roi,
-            yellow_mask,
-            self.camera_model,
+            yellow_mask
         )
 
 
@@ -4173,6 +4186,11 @@ def main():
         planning_lane_topic,
         PLANNING_QOS
     )
+    # road_sem_node의 ~/latency와 같은 이름·스키마로 낸다 — 실증 중 지연이
+    # 어디서 나는지(카메라 디코드/인지/후처리 중 어느 쪽) bag 하나로 두 경로를
+    # 같이 비교할 수 있게. record_vehicle_session.sh가 -a로 전부 받으므로
+    # 이 토픽도 자동으로 bag에 남는다.
+    latency_publisher = node.create_publisher(String, "~/latency", 5)
     visualization_mode = str(
         node.declare_parameter(
             "visualization_mode",
@@ -4301,7 +4319,8 @@ def main():
                 drivable_bev
             )
             drivable_data = make_planning_drivable_data(
-                drivable_bev
+                drivable_bev,
+                (bev_map_x >= 0.0) & (bev_map_y >= 0.0)
             )
             planning_message = make_planning_lane_message(
                 result,
@@ -4404,6 +4423,13 @@ def main():
                     f"corner={result.has_corner}, "
                     f"confidence={result.confidence:.2f}"
                 )
+                latency_publisher.publish(String(data=json.dumps({
+                    "camera_fps": round(camera_fps, 2),
+                    "processed_fps": round(output_fps, 2),
+                    "dropped_frames": dropped_frames,
+                    "total_ms_avg": round(average_processing_ms, 2),
+                    "total_ms_max": round(maximum_processing_ms, 2),
+                })))
                 processed_frames = 0
                 report_started_at = now
                 report_started_sequence = last_sequence

@@ -537,6 +537,41 @@ artifacts:
   not_adopted_because: connected_ge_099 와 empty_zero 두 gate 가 false 다. connected 는
     라벨 자신도 0.58 로 떨어지는 BEV 창(y +-0.5 m) 통계라 모델 결함이 아니고, empty 40/1714 는 트랙을 벗어난 프레임이다.
     그래도 gate 를 통과하지 못했으므로 CV road 가 정본이다.
+- id: road-sem_real_mix_v1
+  created_at: '2026-08-25T21:07:00'
+  task: semantic
+  classes: [road]
+  architecture: yolo26n-sem
+  dataset: >-
+    road_binary_v3 시뮬 + 2026-08-25 실차 혼합 fine-tune.
+    batch 노출 sim 60.0% / real 40.0%, sim train 5,381 / real train 1,592.
+    holdout 세션 20260825_171345 전체를 train 에서 제외.
+    sim 5,381 중 3,769 장에 실차 Lab 통계와 blur/noise/vignette/JPEG 열화 적용.
+  init_from: runs/semantic/road_sim2real_v1/weights/last.pt
+  epochs: 40 (best @ 8)
+  imgsz: [192, 320]
+  metrics:
+    real_holdout: {mIoU: 0.97109, pixel_accuracy: 0.99071}
+    sim_holdout_1714: {mIoU: 0.9925833, baseline_mIoU: 0.9932768, delta: -0.000694}
+    note: catastrophic forgetting gate 통과 (시뮬 성능을 거의 잃지 않았다)
+  export:
+    ncnn_vs_pytorch_iou: 0.9857   # 실차 홀드아웃 세션 40 프레임
+    offline_import_verified: true
+  deploy:
+    artifact: models/road_segmentation/real_mix_v1/best_ncnn_model
+    pytorch: models/road_segmentation/real_mix_v1/weights/best.pt
+    size_mb: 9.7
+  topics:
+    note: >-
+      road_sem_node 가 이 마스크에서 PlanningLaneResult 의 다섯 경로
+      (white_left/right/center/line1/line2)를 채운다. 판제 계약과 코드는 그대로다.
+    sim_validity_20260823_weave_slalom:
+      {center: 1.00, right: 0.98, line2: 0.95, left: 0.52, line1: 0.30}
+    caveat: >-
+      **실차 bag 에서는 유효율이 훨씬 낮다** (center 5% 수준). BEV 창이 좌우
+      ±0.5 m 뿐이라 도로가 창을 넘는 구간에서 경계를 관측하지 못한다.
+      실차 적용 전에 창 크기와 기준을 다시 잡아야 한다.
+  status: 시뮬 시험용 후보 (실차 미검증)
 - id: road-sem_v4_real-mix
   created_at: '2026-08-25T23:40:00+09:00'
   git_commit: 7b2f2a9

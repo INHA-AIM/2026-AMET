@@ -17,22 +17,21 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "profile", default_value="sim", choices=["sim", "vehicle", "mock"]
         ),
-        DeclareLaunchArgument("model_path", description="YOLO26 semantic *_ncnn_model directory"),
+        # 기본은 레포에 들어 있는 real_mix_v1 이다 (실차 40% + 시뮬 60% 혼합 학습).
+        # 다른 모델을 쓰려면 model_path:=… 로 덮어쓴다. share 로 설치되므로
+        # 실행 위치와 빌드 방식에 상관없이 풀린다.
+        DeclareLaunchArgument(
+            "model_path",
+            default_value=PathJoinSubstitution([
+                FindPackageShare("amet_bringup"),
+                "models", "road_segmentation", "real_mix_v1", "best_ncnn_model",
+            ]),
+            description="YOLO26 semantic *_ncnn_model directory",
+        ),
         DeclareLaunchArgument(
             "output_topic",
             default_value="/amet/perception/planning_lane_sem",
             description="Keep shadow topic until all activation gates pass",
-        ),
-        DeclareLaunchArgument(
-            "corridor_topic",
-            default_value="/amet/perception/road_corridor",
-            description="Compact shadow corridor; never aliases the active legacy topic",
-        ),
-        DeclareLaunchArgument(
-            "boundary_source",
-            default_value="white",
-            choices=["white", "semantic"],
-            description="A/B source for the five legacy white_* path fields",
         ),
         Node(
             package="amet_perception",
@@ -44,8 +43,6 @@ def generate_launch_description():
                 {
                     "model_path": LaunchConfiguration("model_path"),
                     "output_topic": LaunchConfiguration("output_topic"),
-                    "boundary_source": LaunchConfiguration("boundary_source"),
-                    "corridor_topic": LaunchConfiguration("corridor_topic"),
                 },
             ],
         ),

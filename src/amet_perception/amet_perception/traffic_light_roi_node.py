@@ -25,13 +25,24 @@ import cv2
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool
 
 from amet_perception import traffic_light_roi as tlr
 
 CAMERA_TOPIC = "/camera/image_raw/compressed"
+
+# 판제(amet_planning_control)의 구독이 TRANSIENT_LOCAL 이라 이 QoS 가 아니면
+# DDS 가 "incompatible QoS" 로 조용히 버린다 — 이 노드가 GREEN 을 정확히
+# 잡아도 판제는 영원히 못 받는다(2026-08-26 통합 테스트로 실측). green_flag_topic
+# 을 /traffic_light/green_flag 로 돌려 쓸 때만 의미가 있지만, 비교용 기본
+# 토픽에서도 같은 QoS 를 쓰는 게 나중에 그대로 바꿔 꽂을 때 안전하다.
+GREEN_FLAG_QOS = QoSProfile(
+    depth=1,
+    reliability=ReliabilityPolicy.RELIABLE,
+    durability=DurabilityPolicy.TRANSIENT_LOCAL,
+)
 
 #: Frames of green needed before the flag latches.  The colour, shape and ROI
 #: gates together produced no false green on any of the twelve 2026-08-25 bags,
@@ -51,10 +62,35 @@ class TrafficLightRoiNode(Node):
     def __init__(self) -> None:
         super().__init__("traffic_light_roi")
 
-        roi = self.declare_parameter("roi", list(tlr.DEFAULT_ROI)).value
-        if len(roi) != 4:
-            raise ValueError(f"roi must be [x0, y0, x1, y1], got {roi}")
-        self._roi = tuple(int(value) for value in roi)
+        # 창은 이름으로 고른다.  기본 current 는 08-25 실측 램프 위치에 맞춘
+        # 가장 좁은 창이고 오검이 제일 적다.  새 세팅에서 램프가 창을 벗어나
+        # 인식이 안 되면 roi_preset:=wide 로 넓힌다 — 좌표를 외울 필요 없이.
+        # roi 를 직접 주면 그쪽이 이긴다(창을 새로 재서 고정할 때).
+        preset = str(self.declare_parameter("roi_preset", "current").value)
+        if preset not in tlr.ROI_PRESETS:
+            raise ValueError(
+                f"roi_preset must be one of {sorted(tlr.ROI_PRESETS)}, got {preset}")
+        # 기본값은 빈 리스트가 아니라 넓이 0 인 상자다. rclpy 는 빈 리스트를
+        # BYTE_ARRAY 로 추론하고 나중에 정수 넷을 주면 거부한다 — 기본값에
+        # 정수를 넣어야 INTEGER_ARRAY 로 잡힌다.
+        roi = self.declare_parameter("roi", [0, 0, 0, 0]).value
+        if any(int(value) for value in roi):
+            if len(roi) != 4:
+                raise ValueError(f"roi must be [x0, y0, x1, y1], got {roi}")
+            self._roi = tuple(int(value) for value in roi)
+            preset = "custom"
+        else:
+            self._roi = tlr.ROI_PRESETS[preset]
+        self._roi_preset = preset
+
+        # 초록 구간도 이름으로 고른다. 기본은 실측값이고, 원태가 손으로 딴
+        # 값(wontae)이 옵션이다 — 둘 다 08-25 bag 에서 같은 시각에 latch 한다.
+        hsv_preset = str(self.declare_parameter("hsv_preset", "measured").value)
+        if hsv_preset not in tlr.GREEN_PRESETS:
+            raise ValueError(
+                f"hsv_preset must be one of {sorted(tlr.GREEN_PRESETS)}, got {hsv_preset}")
+        self._green_ranges = tlr.GREEN_PRESETS[hsv_preset]
+        self._hsv_preset = hsv_preset
         self._confirm_frames = int(
             self.declare_parameter("confirm_frames", DEFAULT_CONFIRM_FRAMES).value)
         self._publish_debug = bool(self.declare_parameter("publish_debug", True).value)
@@ -68,7 +104,7 @@ class TrafficLightRoiNode(Node):
         self._frames = 0
         self._first_green_stamp = None
 
-        self._flag_pub = self.create_publisher(Bool, flag_topic, 10)
+        self._flag_pub = self.create_publisher(Bool, flag_topic, GREEN_FLAG_QOS)
         self._debug_pub = (
             self.create_publisher(CompressedImage, "/traffic_light/debug_roi/compressed", 1)
             if self._publish_debug else None)
@@ -76,7 +112,8 @@ class TrafficLightRoiNode(Node):
             CompressedImage, CAMERA_TOPIC, self._on_frame, qos_profile_sensor_data)
 
         self.get_logger().info(
-            f"roi={self._roi} confirm_frames={self._confirm_frames} -> {flag_topic}"
+            f"roi={self._roi} ({self._roi_preset}) hsv={self._hsv_preset} "
+            f"confirm_frames={self._confirm_frames} -> {flag_topic}"
             + ("" if flag_topic == "/traffic_light/green_flag"
                else "  (comparison topic; not the one the planner reads)"))
 
@@ -88,7 +125,7 @@ class TrafficLightRoiNode(Node):
             self.get_logger().warn("camera frame did not decode", throttle_duration_sec=5.0)
             return
         self._frames += 1
-        lamp = tlr.detect(frame, self._roi)
+        lamp = tlr.detect(frame, self._roi, self._green_ranges)
 
         if lamp is not None and lamp.colour == "green":
             if self._green_streak == 0:

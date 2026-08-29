@@ -24,11 +24,16 @@ scans (default 3), at which point it is dropped. The source scan uses sensor-dat
 
 - `header.stamp` is copied from the source scan and `header.frame_id` is `base_link`.
 - Coordinates are metres in the vehicle base frame: +x forward and +y left.
-- `radius` includes the physical cone radius and the planning safety margin.
+- `radius=0.14 m` is the collision envelope around the cone centre (the circumscribed
+  circle of the 20 cm square base). It does **not** include vehicle size or planning
+  margin. Planning separately adds the official vehicle half-width `0.0975 m` and
+  `obstacle_clearance_margin_m=0.03 m`, so each quantity is counted exactly once.
+- `physical_cone_radius=0.06 m` is used only to recover the centre from the LiDAR
+  surface return. It is not added again during collision checking.
 - `max_obstacle_center_range` limits the final estimated centre distance independently of the
   raw surface-point limit `max_valid_range`.
 - `hold_match_distance` (default 0.30 m) is how close a new detection must be to a held obstacle's
-  last position to refresh it instead of miss-counting it; `hold_frames` (default 3) is how many
+  last position to refresh it instead of miss-counting it; `hold_frames` (vehicle default 1) is how many
   consecutive scans a held obstacle may go undetected before it is dropped.
 
 When `publish_debug_markers` is true, `/lidar/debug_markers` publishes
@@ -169,14 +174,105 @@ makes planning wait.
 `amet_msgs/msg/PlanningLaneResult`. Its path is ordered near-to-far in the
 vehicle base frame, where +x is forward and +y is left.
 
+The message keeps its historical field names so recorded bags remain readable.
+At the perception/planning boundary they map to canonical roles as follows:
+`white_left=left_track_boundary`, `white_line1=left_lane_center`,
+`path/white_center=track_center`, `white_line2=right_lane_center`, and
+`white_right=right_track_boundary`. Normal planning selects only the three centre
+paths. The outer boundaries define the road envelope; a vehicle-centre emergency
+limit is generated `vehicle_half_width_m + road_edge_margin_m` inside them.
+These five perception paths describe the observed track in `base_link`; their
+common centre curve is therefore allowed to start laterally offset from the
+vehicle. Road-edge observations are shifted inward along their local normals,
+and a gated yellow-centre observation is fused with equal source weight. The
+perception curve must never be snapped to `(0,0)`, because that would erase the
+cross-track error whenever the car is not centred. The downstream 21-point
+conditioner, by contrast, deliberately starts its driveable joining trajectory
+at the current vehicle pose `(0,0)` and heading zero.
+
 `/cmd_vel` uses `geometry_msgs/msg/Twist` and has one publisher:
 `amet_planning_control`. Control obtains measured longitudinal speed from
 `nav_msgs/msg/Odometry` on `/odom`.
 
+`controller_mode=pure_pursuit|stanley` selects the sole `/cmd_vel` tracking
+algorithm and defaults to `pure_pursuit`. Path selection, avoidance latch,
+curvature speed planning, and actuator limits are common. Stanley remains a
+rollback mode; the former PP shadow topic was removed after PP became active so
+the race profile no longer calculates the same controller twice. After the
+start gate opens, invalid/stale input uses the held-steering recovery creep.
+
+If a current 5-line role still has at least two finite forward points but the
+21-point conditioner failed only because the input count/horizon was too short,
+recovery aims `five_line_recovery_lookahead_m` ahead on that sparse role and
+blends its Pure-Pursuit steering into the previous steering by
+`five_line_recovery_blend_ratio`. Curvature, self-intersection, envelope, and
+obstacle rejection never use this bypass. During an avoidance latch only the
+held left/right lane role is eligible; an emergency-limit role keeps the prior
+steering. The blended result uses the same steering-angle, steering-rate, and
+yaw-rate clamps as normal Stanley/Pure-Pursuit tracking.
+
+Before lane selection, the integrated planner optionally fills only an invalid
+path or a path shorter than `path_memory_minimum_horizon_m` from odometry-carried
+history. A valid current corridor that jumps by more than the odom-compensated
+distance/heading gate is replaced atomically by all five remembered paths until
+two distinct new frames agree; a rejected jump cannot overwrite memory. History
+expires after `path_memory_sec` and is cleared on odometry discontinuity. The
+resulting centre candidates are then
+fit to 21-point vehicle-anchored cubic Bezier paths. A fitted path is accepted
+only when its curvature is below the steering limit minus
+`path_steering_margin_deg`. The road envelope rejects only a path whose oriented
+vehicle cross-section no longer overlaps the measured track by
+`minimum_track_overlap_m`; it does not require the full body to remain inside.
+Cross-sections are selected by spatial projection onto the paired six-point
+boundaries rather than by array index. Obstacle clearance is evaluated on these
+conditioned paths, not on the original sparse polyline. A separately stored last
+feasible 21-point path may be odom-carried and reconditioned for at most
+`feasible_path_memory_sec`, but only after current boundary and obstacle checks;
+an active avoidance latch also requires the same held lane role.
+Normal avoidance activation still requires a LiDAR obstacle supported by the
+road boundary or drivable grid for two scans. Once the latch is active, however,
+all valid LiDAR obstacles in the local planning horizon participate in swept
+path collision checks. Thus a temporary BEV/6-point road disagreement cannot
+permit an early centre return across an obstacle; this conservative expansion
+does not make off-track objects trigger a new avoidance latch during normal driving.
+Avoidance completion deliberately has no cone-ID tracker, range-trend
+hysteresis, or next-cone queue. It stores only the initially blocked left/right
+side and the longitudinal distance remaining until that cone passes the rear
+axle (plus 0.05 m). Same-side LiDAR observations may reduce this scalar and
+odometry travel reduces it while the cone is outside the side field of view; a
+farther same-side cone can never increase it. Two completed scans debounce the
+release. At completion, the centre-return curve is swept against all current
+LiDAR obstacles. If it is blocked by the next slalom cone, the safest left/right
+role is selected directly from that same scan; otherwise the vehicle returns to
+the track centre.
+
+When avoidance is inactive and the selected role is the track centre, the
+optional corner-inside stage estimates robust signed curvature from the
+conditioned 21-point path. Positive curvature blends toward the left-lane centre
+and negative curvature toward the right-lane centre. A spatial smoothstep makes
+the path centre→inside→centre; `corner_inside_ratio=1` never exceeds the inside
+lane centre. The largest requested ratio is tried first and reduced in 0.1 steps
+until the vehicle-anchored cubic path passes curvature, envelope,
+self-intersection, and swept-LiDAR collision checks. Any active obstacle
+avoidance latch bypasses this shortcut entirely.
+
+The selected 21-point path also feeds one controller-independent forward speed
+planner.  It median-filters discrete curvature, uses the preview-window p90
+rather than a single maximum, and applies separate corner-entry/exit thresholds
+with distinct-frame confirmation.  The curve limit is
+`sqrt(planned_lateral_acceleration_mps2 / abs(curvature))`; the approach limit
+adds the configured maximum-deceleration envelope.  This same longitudinal
+limit is passed identically to active Adaptive Pure Pursuit and rollback
+Advanced Stanley. Each controller still applies the common acceleration/deceleration
+limits and the loose output-steering safety clamp, so the shared plan does not
+remove final actuator protection.
+
 ## Safety contract
 
-- Motion is disabled unless `enable_motion:=true` is supplied explicitly.
-- Stale or invalid lane perception produces a zero official command.
-- Missing or stale odometry produces a zero official command.
+- Motion is disabled only when `enable_motion:=false` is selected or the start
+  gate has not opened.
+- After the start gate opens, stale/invalid lane, obstacle, odometry, or planning
+  input produces the configured held-steering recovery creep instead of an
+  indefinite zero-speed command.
 - Control clamps linear velocity, steering angle, steering rate, and yaw rate
   to profile limits.

@@ -170,38 +170,27 @@ float64 BicycleYawRate(
   return linear_velocity_mps / wheelbase_m * std::tan(steering_angle_rad);
 }
 
-std::string_view PlanningStatusMessage(PlanningStatus status) noexcept
+std::string_view TrackPathRoleName(TrackPathRole role) noexcept
 {
-  switch (status) {
-    case PlanningStatus::kPlanned:
-      return "planned";
-    case PlanningStatus::kInvalidReference:
-      return "invalid reference path";
-    case PlanningStatus::kNoSafePath:
-      return "no collision-free path";
-  }
-  return "unknown planning status";
-}
-
-std::string_view LaneSourceName(LaneSource source) noexcept
-{
-  switch (source) {
-    case LaneSource::kNone:
+  switch (role) {
+    case TrackPathRole::kNone:
       return "none";
-    case LaneSource::kYellow:
-      return "yellow";
-    case LaneSource::kWhiteCenter:
-      return "white_center";
-    case LaneSource::kWhiteLine1:
-      return "white_line1";
-    case LaneSource::kWhiteLine2:
-      return "white_line2";
-    case LaneSource::kWhiteLeft:
-      return "white_left";
-    case LaneSource::kWhiteRight:
-      return "white_right";
+    case TrackPathRole::kTrackCenter:
+      return "track_center";
+    case TrackPathRole::kLeftLaneCenter:
+      return "left_lane_center";
+    case TrackPathRole::kRightLaneCenter:
+      return "right_lane_center";
+    case TrackPathRole::kLeftTrackBoundary:
+      return "left_track_boundary";
+    case TrackPathRole::kRightTrackBoundary:
+      return "right_track_boundary";
+    case TrackPathRole::kLeftEmergencyLimit:
+      return "left_emergency_limit";
+    case TrackPathRole::kRightEmergencyLimit:
+      return "right_emergency_limit";
   }
-  return "unknown";
+  return "unknown_track_path_role";
 }
 
 std::string_view ControlStatusMessage(ControlStatus status) noexcept

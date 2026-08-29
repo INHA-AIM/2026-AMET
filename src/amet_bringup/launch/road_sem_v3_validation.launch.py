@@ -28,7 +28,6 @@ def generate_launch_description():
                 {
                     "model_path": LaunchConfiguration("model_path"),
                     "publish_planning_output": False,
-                    "publish_corridor_output": False,
                     "cv_fallback_enabled": False,
                     "publish_debug_image": True,
                 },

@@ -28,6 +28,14 @@ struct Obstacle2D
   float64 radius{0.0};
 };
 
+struct OdomPose2D
+{
+  bool valid{false};
+  float64 x{0.0};
+  float64 y{0.0};
+  float64 yaw_rad{0.0};
+};
+
 // 카메라가 base_link 좌표계로 제공하는 주행가능영역 격자 데이터.
 struct DrivableGrid
 {
@@ -48,52 +56,104 @@ struct PlanningLane
   float64 heading_rad{0.0};
   bool has_corner{false};
   float64 distance_to_corner_m{0.0};
+};
+
+// 주행 경로의 의미를 색/과거 구현명(line1, line2)이 아니라 트랙에서의 역할로
+// 표현한다. ROS 메시지의 기존 필드는 오래된 bag 호환을 위해 main.cpp 경계에서만
+// 변환한다.
+enum class TrackPathRole
+{
+  kNone,
+  kTrackCenter,
+  kLeftLaneCenter,
+  kRightLaneCenter,
+  kLeftTrackBoundary,
+  kRightTrackBoundary,
+  kLeftEmergencyLimit,
+  kRightEmergencyLimit
+};
+
+struct PerceivedTrackGeometry
+{
+  PlanningLane left_track_boundary;
+  PlanningLane left_lane_center;
+  PlanningLane track_center;
+  PlanningLane right_lane_center;
+  PlanningLane right_track_boundary;
   DrivableGrid drivable_grid;
-};
-
-enum class LaneSource
-{
-  kNone, kYellow, kWhiteCenter, kWhiteLine1, kWhiteLine2, kWhiteLeft, kWhiteRight
-};
-
-struct PerceivedLaneGeometry
-{
-  PlanningLane yellow;
-  PlanningLane white_left;
-  PlanningLane white_center;
-  PlanningLane white_line1;
-  PlanningLane white_line2;
-  PlanningLane white_right;
-  DrivableGrid drivable_grid;
-};
-
-struct ReferenceLaneSelection
-{
-  LaneSource source{LaneSource::kNone};
-  PlanningLane lane;
-  [[nodiscard]] bool valid() const noexcept {return source != LaneSource::kNone && lane.valid;}
 };
 
 struct SharedDrivingState
 {
-  PerceivedLaneGeometry perceived_lanes;
+  PerceivedTrackGeometry perceived_track;
   PlanningLane reference_lane;
   PlanningLane selected_lane;
   std::vector<Obstacle2D> obstacles;
+  uint64 obstacle_sequence{0};
+  float64 obstacle_observation_time_sec{0.0};
   float64 measured_speed_mps{0.0};
+  float64 measured_yaw_rate_rps{0.0};
+  OdomPose2D odom_pose;
 };
 
 // ==================== 플래닝 구조체 ====================
 struct PlanningParameters
 {
-  std::size_t candidate_path_count{11};
-  float64 lateral_sample_spacing_m{0.06};
-  float64 planning_horizon_m{0.80};
-  float64 path_sample_spacing_m{0.04};
-  float64 center_offset_weight{1.0};
-  float64 smoothness_weight{0.15};
-  float64 drivable_area_weight{5.0};
-  float64 obstacle_collision_weight{100.0};
+  // 실차 footprint와 장애물 회피 상태기계. obstacle.radius는 이미 콘의
+  // 안전 외곽을 나타낸다. 장애물 여유와 도로 경계 여유는 독립 파라미터다.
+  float64 vehicle_half_length_m{0.135};
+  float64 vehicle_half_width_m{0.0975};
+  float64 road_edge_margin_m{0.0};
+  // 대회 판정은 차체 전체가 아니라 트랙과의 접촉을 허용한다. 경로 차체의
+  // 횡단면이 도로와 이 길이만큼이라도 겹치면 envelope 안으로 본다.
+  float64 minimum_track_overlap_m{0.01};
+  float64 obstacle_clearance_margin_m{0.03};
+  float64 avoidance_activation_x_m{1.40};
+  std::size_t avoidance_confirm_frames{2U};
+  std::size_t pass_confirm_frames{2U};
+  float64 obstacle_match_distance_m{0.30};
+};
+
+// ==================== 출발 신호 게이트 ====================
+// 출발 게이트. 파라미터는 **초 하나**다.
+//
+//   start_timeout_sec < 0   초록불이 latch 될 때까지 무한정 기다린다
+//   start_timeout_sec = 0   신호등을 보지 않고 즉시 출발한다
+//   start_timeout_sec > 0   그 시간 안에 초록이 오면 그때, 안 오면 시간 뒤 출발
+//
+// 이전에는 require_green_start / start_signal_topic / 노드 쪽 대기 로직이 따로
+// 있었는데, 실제로 정해야 하는 것은 "신호등을 얼마나 기다릴 것인가" 하나뿐이다.
+// 대회에서는 5 초쯤 주고, 신호등 없이 시험할 때는 0 을 준다.
+class StartGate
+{
+public:
+  StartGate() = default;
+  explicit StartGate(float64 timeout_sec) noexcept
+  : timeout_sec_(timeout_sec), released_(timeout_sec == 0.0) {}
+
+  void Update(bool green) noexcept {released_ = released_ || green;}
+
+  // 초록을 못 본 채 흐른 시간. 음수 timeout 은 시간으로 열리지 않는다.
+  void Tick(float64 dt_sec) noexcept
+  {
+    if (released_ || timeout_sec_ < 0.0) {return;}
+    waited_sec_ += dt_sec;
+    if (waited_sec_ >= timeout_sec_) {
+      released_ = true;
+      timed_out_ = true;
+    }
+  }
+
+  [[nodiscard]] bool released() const noexcept {return released_;}
+  // 초록이 아니라 시간이 열었는가. 로그에서 둘을 구분하려고 남긴다.
+  [[nodiscard]] bool timed_out() const noexcept {return timed_out_;}
+  [[nodiscard]] float64 waited_sec() const noexcept {return waited_sec_;}
+
+private:
+  float64 timeout_sec_{-1.0};
+  float64 waited_sec_{0.0};
+  bool timed_out_{false};
+  bool released_{false};
 };
 
 // ==================== 제어 구조체 ====================
@@ -102,12 +162,21 @@ struct ControlParameters
   float64 wheelbase_m{0.18};
   float64 control_point_offset_m{0.0};
   float64 cruise_speed_mps{0.10};
+  // 코너·곡률 감속이 이 아래로는 못 내린다. 감속 자체는 필요하지만, 곡률
+  // 한 프레임이 튀었다고 기어가면 랩타임만 잃고 안정성은 얻지 못한다 —
+  // 조향에는 이미 자체 각도·변화율 제한이 있다. 0 이면 하한 없음.
+  float64 minimum_speed_mps{0.0};
   float64 corner_speed_mps{0.06};
   float64 corner_slow_distance_m{0.65};
   float64 lookahead_min_m{0.12};
   float64 lookahead_max_m{0.40};
   float64 lookahead_speed_gain_sec{1.0};
   float64 corner_lookahead_m{0.06};
+  // PP와 Stanley는 서로 다른 lookahead를 쓰되, 선택 경로·속도계획·출력
+  // 제한은 공유한다. Stanley는 rollback 제어기로 남아 있다.
+  float64 pure_pursuit_lookahead_min_m{0.25};
+  float64 pure_pursuit_lookahead_max_m{0.45};
+  float64 pure_pursuit_lookahead_speed_gain_sec{0.45};
   float64 minimum_confidence{0.50};
   float64 stanley_gain_low_speed{1.4};
   float64 stanley_gain_high_speed{0.1};
@@ -117,34 +186,16 @@ struct ControlParameters
   float64 maximum_speed_mps{0.30};
   float64 maximum_steering_angle_rad{0.3490658504};
   float64 maximum_steering_rate_rps{10.471975512};
-  float64 maximum_yaw_rate_rps{0.80};
-  float64 maximum_lateral_acceleration_mps2{0.40};
+  // max_speed=1.5, steering=20deg, a_y=2.5 speed cap에서 필요한
+  // 2.25 rad/s에 약 10% 여유. 전방 곡률 속도 planner 도입 후 재계산한다.
+  float64 maximum_yaw_rate_rps{2.50};
+  float64 maximum_lateral_acceleration_mps2{2.50};
   float64 maximum_acceleration_mps2{0.25};
   float64 maximum_deceleration_mps2{0.50};
-};
-
-enum class PlanningStatus {kPlanned, kInvalidReference, kNoSafePath};
-
-struct CandidatePath
-{
-  std::vector<Point2D> path;
-  float64 lateral_offset_m{0.0};
-  float64 drivable_area_cost{0.0};
-  float64 obstacle_collision_ratio{0.0};
-  float64 obstacle_collision_cost{0.0};
-  float64 cost{0.0};
-  bool collision{true};
-};
-
-struct PlanningResult
-{
-  PlanningStatus status{PlanningStatus::kInvalidReference};
-  PlanningLane selected_lane;
-  float64 selected_lateral_offset_m{0.0};
-  std::size_t candidate_count{0};
-  std::size_t collision_free_count{0};
-  std::vector<CandidatePath> candidates;
-  [[nodiscard]] bool valid() const noexcept {return status == PlanningStatus::kPlanned;}
+  // 21점 경로를 만들지 못했지만 신뢰 가능한 성긴 5선 방향이 남았을 때,
+  // 이전 조향을 버리지 않고 근거리 PP 방향을 이 비율만큼 섞는다.
+  float64 five_line_recovery_lookahead_m{0.30};
+  float64 five_line_recovery_blend_ratio{0.30};
 };
 
 enum class ControlStatus
@@ -195,8 +246,7 @@ struct PathTarget
   float64 low_speed_gain, float64 high_speed_gain);
 [[nodiscard]] float64 BicycleYawRate(
   float64 linear_velocity_mps, float64 steering_angle_rad, float64 wheelbase_m);
-[[nodiscard]] std::string_view PlanningStatusMessage(PlanningStatus status) noexcept;
-[[nodiscard]] std::string_view LaneSourceName(LaneSource source) noexcept;
+[[nodiscard]] std::string_view TrackPathRoleName(TrackPathRole role) noexcept;
 [[nodiscard]] std::string_view ControlStatusMessage(ControlStatus status) noexcept;
 
 #endif  // AMET_PLANNING_CONTROL__GLOBAL__GLOBAL_HPP_

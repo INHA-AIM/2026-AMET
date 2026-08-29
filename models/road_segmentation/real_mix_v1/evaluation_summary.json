@@ -1,0 +1,22 @@
+{
+  "real_holdout": {
+    "session": "20260825_171345",
+    "human_corrected_frames": 19,
+    "best_epoch": 8,
+    "best_miou": 0.97109,
+    "best_pixel_accuracy": 0.99071
+  },
+  "sim_holdout": {
+    "frames": 1714,
+    "source_sim2real_last": {
+      "miou": 0.9932768345,
+      "pixel_accuracy": 0.9968211658
+    },
+    "new_real_mix_best": {
+      "miou": 0.9925832748,
+      "pixel_accuracy": 0.9964882135
+    },
+    "relative_miou_change": -0.000698,
+    "catastrophic_forgetting_gate": "pass"
+  }
+}

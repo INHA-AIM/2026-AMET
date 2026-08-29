@@ -29,6 +29,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       sudo \
     && rm -rf /var/lib/apt/lists/*
 
+RUN python3 -c "import cv2; print('OpenCV Python', cv2.__version__)"
+
 RUN python3 -m venv --system-site-packages /opt/amet-ml \
     && /opt/amet-ml/bin/pip install --no-cache-dir -r /dev/null
 

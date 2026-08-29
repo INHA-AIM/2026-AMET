@@ -17,8 +17,8 @@ v3 binary road 모델이 실차 트랙 bag 에서 돈다. 연산량은 `ncnn_thr
 | `white_center_path` | 전체 차로 중심 |
 | `white_line1_path` / `white_line2_path` | 1·2 차로 중심 |
 
-판제(`Planning/planning.cpp`)의 실제 선택 순서는 **노란 중앙선** → `white_center` →
-`line1`/`line2`(횡방향 평균 오프셋이 작은 쪽) → `white_left`/`white_right` 다. 그리고
+판제(`Planning/planning.cpp`)의 선택 순서는 `white_center` → `line1`/`line2`(횡방향
+평균 오프셋이 작은 쪽) → `white_left`/`white_right` 다. 그리고
 `IsReferenceInsideWhiteBoundaries()` 가 **외곽 경계로 후보 경로의 포함 여부를 검사**한다.
 
 그런데 `road_sem_node.py` 는 `make_planning_lane_message(lane_result, drivable_data)` 를
@@ -144,33 +144,3 @@ remap 비용이 늘고 먼 거리 마스크 품질도 떨어진다.
 * **품질은 bag 재생으로 비교한다.** 동일 입력이라 공정하고, 반복되고, 경합이 없다
 * **자기진단은 정답 대조가 아니다.** 마스크가 엉뚱해도 진단은 건강해 보일 수 있다 —
   `~/debug/compressed` 육안 확인을 게이트 위에 둔다
-
-## race 실차 corridor 구현 (2026-08-25)
-
-- 구현은 실차 탑재용 `race` 브랜치에만 둔다. 시뮬 통합용 `main`의 기존
-  launch에는 자동 활성화하지 않는다.
-- `/amet/perception/road_corridor`는 한 번의 semantic 추론과 IPM remap을
-  재사용하며 기존 `planning_lane`과 `/cmd_vel` 계약은 변경하지 않는다.
-- semantic corridor가 무효이고 노란 경로가 남은 경우에만 0.70 m band를
-  만들어 `CV_FALLBACK`으로 표시한다. 이때 속도 상한은 0.15 m/s이다.
-- 실차 IPM은 시뮬 상수와 분리한다. 목표 4개 bag의 `/joint_states`는 전부
-  tilt `-0.261799 rad`, pan `0`이었고 `/camera/camera_info`는 전 필드가 0이라
-  사용할 수 없었다. 실차 유효 내참 `fx=fy=261.559, cx=231.820, cy=169.603`을
-  고정한 뒤 직선 실차 5장에서 폭 0.70 m 오차를 스윕해 road-IPM 유효
-  `pitch=15.6 deg`, `camera_z=0.143 m`를 사용한다. 0.70/0.95/1.20 m의
-  프레임별 폭 range 평균은 0.007 m였다. 기계 관절각 15도와 이 유효각을
-  같은 값으로 간주하지 않는다.
-- 중앙점은 같은 BEV 행의 양 끝 평균으로 만들지 않는다. 노면 외곽의 국소
-  접선을 구하고, 왼쪽/오른쪽 외곽점을 각각 접선 법선의 안쪽으로 0.35 m
-  이동시킨 두 중앙 후보를 결합한다. 한쪽만 보이면 그 한쪽에서 0.35 m를
-  복원하고, 노란 점선은 방향과 큰 불일치 게이트로 사용한다. 노란선이
-  없을 때만 외곽 마스크의 Euclidean medial ridge로 방향 seed를 만든다.
-- LiDAR 원은 IPM BEV와 동일한 `base_link` 좌표이지만, 마스크에 구멍만
-  뚫으면 외곽 envelope가 이를 무시한다. 안전 판정은
-  `ego radius + obstacle.radius`의 직접 경로 충돌검사를 기준으로 한다.
-- 장애물 고려 거리는 `d_min + reaction_time*v + v^2/(2*a_brake)`로 속도에
-  따라 증가시킨다. 포텐셜 항은 전역 벡터장이 아니라, 경계·곡률·충돌
-  검사를 통과한 5개 offset 후보의 여유 거리 비용으로만 사용한다.
-- `corridor_shadow_node`는 `/cmd_vel` 출력을 코드에서 거부하고 surface와
-  Bézier 결과를 별도 shadow 토픽으로만 발행한다. 활성 전환은 실차 gate
-  통과 뒤 별도 launch profile에서만 수행한다.

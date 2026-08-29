@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -19,6 +20,7 @@
 #include "geometry_msgs/msg/point.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
+#include "std_msgs/msg/string.hpp"
 #include "visualization_msgs/msg/marker.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
@@ -40,15 +42,17 @@ public:
     range_threshold_ = declare_parameter<double>("range_threshold", 0.10);
     min_valid_range_ = declare_parameter<double>("min_valid_range", 0.10);
     max_valid_range_ = declare_parameter<double>("max_valid_range", 5.00);
-    roi_x_min_ = declare_parameter<double>("roi_x_min", -0.20);
-    roi_x_max_ = declare_parameter<double>("roi_x_max", 2.00);
-    roi_y_half_width_ = declare_parameter<double>("roi_y_half_width", 0.60);
+    near_roi_radius_ = declare_parameter<double>("near_roi_radius", 0.70);
+    near_roi_x_min_ = declare_parameter<double>("near_roi_x_min", -0.20);
+    roi_x_min_ = declare_parameter<double>("roi_x_min", 0.0);
+    roi_x_max_ = declare_parameter<double>("roi_x_max", 1.40);
+    roi_y_half_width_ = declare_parameter<double>("roi_y_half_width", 0.90);
     obstacle_diameter_min_ = declare_parameter<double>("cone_diameter_min", 0.10);
     obstacle_diameter_max_ = declare_parameter<double>("cone_diameter_max", 0.40);
     min_cluster_points_ = declare_parameter<int>("min_cluster_points", 3);
     max_cluster_points_ = declare_parameter<int>("max_cluster_points", 100);
-    physical_obstacle_radius_ = declare_parameter<double>("physical_cone_radius", 0.12);
-    safety_radius_ = declare_parameter<double>("obstacle_radius", 0.17);
+    physical_obstacle_radius_ = declare_parameter<double>("physical_cone_radius", 0.06);
+    safety_radius_ = declare_parameter<double>("obstacle_radius", 0.14);
     lidar_x_offset_ = declare_parameter<double>("lidar_x_offset", 0.0);
     lidar_y_offset_ = declare_parameter<double>("lidar_y_offset", 0.0);
     lidar_yaw_offset_ = declare_parameter<double>("lidar_yaw_offset", 0.0);
@@ -67,6 +71,11 @@ public:
     if (publish_debug_markers_) {
       debug_publisher_ = create_publisher<visualization_msgs::msg::MarkerArray>(debug_topic, 10);
     }
+    // road_sem_node의 ~/latency와 같은 목적 — 실증 중 연산량이 어디서 느려지는지
+    // bag 하나로 파이프라인 전체를 비교하려고 같은 이름 규약을 쓴다. 매 콜백을
+    // 재는 순수 추가 코드라 기존 판정/발행 로직에는 영향이 없다.
+    latency_publisher_ = create_publisher<std_msgs::msg::String>("~/latency", 5);
+    latency_report_started_at_ = std::chrono::steady_clock::now();
     subscription_ = create_subscription<sensor_msgs::msg::LaserScan>(
       scan_topic, rclcpp::SensorDataQoS(),
       std::bind(&LidarObstacleNode::OnScan, this, std::placeholders::_1));
@@ -80,9 +89,11 @@ public:
 
     RCLCPP_INFO(
       get_logger(), "lidar obstacle detector ready: scan=%s output=%s debug=%s "
+      "roi=(near r<=%.2f x>=%.2f OR forward x=[%.2f,%.2f] |y|<=%.2f) "
       "(hold_frames=%d, camera_confirmation=%s, no id, no re-identification)",
       scan_topic.c_str(), output_topic.c_str(),
-      publish_debug_markers_ ? debug_topic.c_str() : "disabled", hold_frames_,
+      publish_debug_markers_ ? debug_topic.c_str() : "disabled",
+      near_roi_radius_, near_roi_x_min_, roi_x_min_, roi_x_max_, roi_y_half_width_, hold_frames_,
       require_camera_confirmation_ ? "enabled" : "disabled");
   }
 
@@ -91,6 +102,7 @@ private:
   {
     const bool finite = std::isfinite(range_threshold_) && std::isfinite(min_valid_range_) &&
       std::isfinite(max_valid_range_) && std::isfinite(obstacle_diameter_min_) &&
+      std::isfinite(near_roi_radius_) && std::isfinite(near_roi_x_min_) &&
       std::isfinite(roi_x_min_) && std::isfinite(roi_x_max_) &&
       std::isfinite(roi_y_half_width_) &&
       std::isfinite(obstacle_diameter_max_) && std::isfinite(physical_obstacle_radius_) &&
@@ -98,7 +110,9 @@ private:
       std::isfinite(lidar_y_offset_) && std::isfinite(lidar_yaw_offset_) &&
       std::isfinite(debug_marker_lifetime_sec_) && std::isfinite(hold_match_distance_);
     if (!finite || range_threshold_ <= 0.0 || min_valid_range_ < 0.0 ||
-      max_valid_range_ <= min_valid_range_ || roi_x_max_ <= roi_x_min_ ||
+      max_valid_range_ <= min_valid_range_ || near_roi_radius_ <= 0.0 ||
+      near_roi_x_min_ > 0.0 || near_roi_x_min_ < -near_roi_radius_ ||
+      roi_x_max_ <= roi_x_min_ ||
       roi_y_half_width_ <= 0.0 ||
       obstacle_diameter_min_ < 0.0 ||
       obstacle_diameter_max_ < obstacle_diameter_min_ || min_cluster_points_ < 1 ||
@@ -114,6 +128,16 @@ private:
 
   void OnScan(const sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
   {
+    const auto callback_started_at = std::chrono::steady_clock::now();
+    OnScanTimed(scan);
+    const auto callback_ms = std::chrono::duration<double, std::milli>(
+      std::chrono::steady_clock::now() - callback_started_at).count();
+    callback_ms_samples_.push_back(callback_ms);
+    ReportLatencyIfDue();
+  }
+
+  void OnScanTimed(const sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
+  {
     if (scan->ranges.empty() || !std::isfinite(scan->angle_min) ||
       !std::isfinite(scan->angle_increment) || scan->angle_increment == 0.0F)
     {
@@ -122,10 +146,10 @@ private:
       return;
     }
 
-    const auto roi_ranges = FilterRangesByRectangle(
+    const auto roi_ranges = FilterRangesByCompositeRoi(
       scan->ranges, scan->angle_min, scan->angle_increment,
       lidar_x_offset_, lidar_y_offset_, lidar_yaw_offset_,
-      roi_x_min_, roi_x_max_, roi_y_half_width_);
+      near_roi_radius_, near_roi_x_min_, roi_x_min_, roi_x_max_, roi_y_half_width_);
     const auto cluster_indices = BreakpointClustering(
       roi_ranges, scan->angle_min, scan->angle_increment, range_threshold_,
       std::max(min_valid_range_, static_cast<double>(scan->range_min)),
@@ -181,7 +205,8 @@ private:
       }
     }
 
-    recent_obstacles_ = UpdateHold(recent_obstacles_, obstacles, hold_match_distance_, hold_frames_);
+    recent_obstacles_ = UpdateHold(recent_obstacles_, obstacles, hold_match_distance_,
+        hold_frames_);
     const auto held_obstacles = HoldResultToTuples(recent_obstacles_);
 
     if (publish_debug_markers_) {
@@ -199,6 +224,35 @@ private:
       output.obstacles.push_back(obstacle);
     }
     publisher_->publish(output);
+  }
+
+  // 1초마다 최근 콜백들의 지연을 요약해 낸다. road_sem_node의 latency_log_period_sec
+  // 과 같은 발상 — bag 하나로 인지·라이다·판제 지연을 나란히 비교하려는 것이다.
+  void ReportLatencyIfDue()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed_sec = std::chrono::duration<double>(
+      now - latency_report_started_at_).count();
+    if (elapsed_sec < 1.0 || callback_ms_samples_.empty()) {
+      return;
+    }
+    std::vector<double> sorted_samples = callback_ms_samples_;
+    std::sort(sorted_samples.begin(), sorted_samples.end());
+    const double median_ms = sorted_samples[sorted_samples.size() / 2];
+    const double max_ms = sorted_samples.back();
+    const double hz = static_cast<double>(callback_ms_samples_.size()) / elapsed_sec;
+
+    std::ostringstream json;
+    json << "{\"hz\": " << std::round(hz * 100.0) / 100.0
+         << ", \"callback_ms_median\": " << std::round(median_ms * 100.0) / 100.0
+         << ", \"callback_ms_max\": " << std::round(max_ms * 100.0) / 100.0
+         << ", \"samples\": " << callback_ms_samples_.size() << "}";
+    std_msgs::msg::String message;
+    message.data = json.str();
+    latency_publisher_->publish(message);
+
+    callback_ms_samples_.clear();
+    latency_report_started_at_ = now;
   }
 
   visualization_msgs::msg::Marker BaseMarker(
@@ -230,13 +284,12 @@ private:
     clear.action = visualization_msgs::msg::Marker::DELETEALL;
     message.markers.push_back(clear);
 
-    auto range_boundary = BaseMarker(
-      stamp, "00_detection_range", 0, visualization_msgs::msg::Marker::LINE_STRIP);
-    range_boundary.scale.x = 0.015;
-    range_boundary.color.r = 0.0F;
-    range_boundary.color.g = 1.0F;
-    range_boundary.color.b = 1.0F;
-    range_boundary.color.a = 0.9F;
+    auto forward_boundary = BaseMarker(
+      stamp, "00_forward_roi", 0, visualization_msgs::msg::Marker::LINE_STRIP);
+    forward_boundary.scale.x = 0.015;
+    forward_boundary.color.g = 1.0F;
+    forward_boundary.color.b = 1.0F;
+    forward_boundary.color.a = 0.9F;
     const std::array<std::pair<double, double>, 5> corners{{
       {roi_x_min_, -roi_y_half_width_},
       {roi_x_min_, roi_y_half_width_},
@@ -248,9 +301,31 @@ private:
       point.x = x;
       point.y = y;
       point.z = 0.01;
-      range_boundary.points.push_back(point);
+      forward_boundary.points.push_back(point);
     }
-    message.markers.push_back(std::move(range_boundary));
+    message.markers.push_back(std::move(forward_boundary));
+
+    auto near_boundary = BaseMarker(
+      stamp, "00_near_roi", 0, visualization_msgs::msg::Marker::LINE_STRIP);
+    near_boundary.scale.x = 0.015;
+    near_boundary.color.g = 1.0F;
+    near_boundary.color.b = 1.0F;
+    near_boundary.color.a = 0.9F;
+    const double angle_limit = std::acos(std::clamp(
+      near_roi_x_min_ / near_roi_radius_, -1.0, 1.0));
+    constexpr int c_NEAR_ARC_SEGMENTS = 48;
+    for (int index = 0; index <= c_NEAR_ARC_SEGMENTS; ++index) {
+      const double ratio = static_cast<double>(index) / c_NEAR_ARC_SEGMENTS;
+      const double angle = -angle_limit + 2.0 * angle_limit * ratio;
+      geometry_msgs::msg::Point point;
+      point.x = near_roi_radius_ * std::cos(angle);
+      point.y = near_roi_radius_ * std::sin(angle);
+      point.z = 0.01;
+      near_boundary.points.push_back(point);
+    }
+    // Close the clipped disk along x=near_roi_x_min_ so RViz shows the exact ROI.
+    near_boundary.points.push_back(near_boundary.points.front());
+    message.markers.push_back(std::move(near_boundary));
 
     int marker_id = 0;
     for (const auto & cluster : clusters) {
@@ -348,15 +423,17 @@ private:
   double range_threshold_{0.10};
   double min_valid_range_{0.10};
   double max_valid_range_{5.00};
-  double roi_x_min_{-0.20};
-  double roi_x_max_{2.00};
-  double roi_y_half_width_{0.60};
+  double near_roi_radius_{0.70};
+  double near_roi_x_min_{-0.20};
+  double roi_x_min_{0.0};
+  double roi_x_max_{1.40};
+  double roi_y_half_width_{0.90};
   double obstacle_diameter_min_{0.10};
   double obstacle_diameter_max_{0.40};
   int min_cluster_points_{3};
   int max_cluster_points_{100};
-  double physical_obstacle_radius_{0.12};
-  double safety_radius_{0.17};
+  double physical_obstacle_radius_{0.06};
+  double safety_radius_{0.14};
   double lidar_x_offset_{0.0};
   double lidar_y_offset_{0.0};
   double lidar_yaw_offset_{0.0};
@@ -373,6 +450,9 @@ private:
   rclcpp::Subscription<amet_msgs::msg::ObstacleArray>::SharedPtr camera_subscription_;
   rclcpp::Publisher<amet_msgs::msg::ObstacleArray>::SharedPtr publisher_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr debug_publisher_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr latency_publisher_;
+  std::vector<double> callback_ms_samples_;
+  std::chrono::steady_clock::time_point latency_report_started_at_;
 };
 
 }  // namespace amet_lidar_perception

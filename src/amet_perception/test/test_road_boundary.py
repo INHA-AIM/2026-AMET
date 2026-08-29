@@ -1,5 +1,6 @@
 """road_boundary 의 기하와 강건성 테스트. ROS 노드 없이 돈다."""
 
+import math
 import unittest
 
 import numpy as np
@@ -305,6 +306,63 @@ def test_good_yellow_dashes_join_two_semantic_edges_as_one_curve():
     assert corridor.source_flags & 2
 
 
+def test_three_line_track_centre_preserves_vehicle_lateral_offset():
+    """Perception reports the track pose; it must not snap the track onto ego."""
+
+    for offset in (-0.18, -0.10, 0.10, 0.18):
+        corridor, detail = rb.build_three_line_corridor(
+            _draw_road(centre_y_m=offset), []
+        )
+        assert corridor.valid, detail
+        observed = np.asarray([point.y for point in corridor.points])
+        assert np.max(np.abs(observed - offset)) < 0.035, (offset, observed, detail)
+        assert abs(detail["start_point"][1] - offset) < 0.035, detail
+
+
+def test_three_line_fit_is_laterally_translation_equivariant():
+    """Moving the observed track 12 cm must move all five lines by 12 cm."""
+
+    base = [bev.MetricPoint(x, 0.0) for x in (0.25, 0.50, 0.78, 1.05, 1.25)]
+    shifted = [bev.MetricPoint(point.x, point.y + 0.12) for point in base]
+    base_corridor, base_detail = rb.build_three_line_corridor(_blank(), base)
+    shifted_corridor, shifted_detail = rb.build_three_line_corridor(_blank(), shifted)
+    assert base_corridor.valid, base_detail
+    assert shifted_corridor.valid, shifted_detail
+    assert len(base_corridor.points) == len(shifted_corridor.points)
+    for original, moved in zip(base_corridor.points, shifted_corridor.points):
+        assert abs(moved.x - original.x) < 1e-6
+        assert abs((moved.y - original.y) - 0.12) < 1e-6
+
+    _base_lane, base_paths = rb.corridor_to_track_paths(base_corridor, 1)
+    _shifted_lane, shifted_paths = rb.corridor_to_track_paths(shifted_corridor, 2)
+    for role in (
+        "left_track_boundary", "left_lane_center", "track_center",
+        "right_lane_center", "right_track_boundary",
+    ):
+        original = getattr(base_paths, role).path
+        moved = getattr(shifted_paths, role).path
+        for original_point, moved_point in zip(original, moved):
+            assert abs((moved_point.y - original_point.y) - 0.12) < 1e-6
+
+
+def test_three_line_start_pose_preserves_observed_offset_and_heading():
+    """A diagonal track reports its own closest pose, not the vehicle pose."""
+
+    heading = math.radians(28.0)
+    tangent = np.asarray((math.cos(heading), math.sin(heading)))
+    normal = np.asarray((-tangent[1], tangent[0]))
+    closest = 0.14 * normal
+    yellow = [
+        bev.MetricPoint(*(closest + distance * tangent))
+        for distance in (0.22, 0.45, 0.70, 0.95, 1.20)
+    ]
+    corridor, detail = rb.build_three_line_corridor(_blank(), yellow)
+
+    assert corridor.valid, detail
+    assert np.linalg.norm(np.asarray(detail["start_point"]) - closest) < 0.01
+    assert abs(bev.normalize_angle(detail["start_heading_rad"] - heading)) < 0.02
+
+
 # ── 끊기지 않게 하는 폴백과 차수 ────────────────────────────
 
 def test_centroid_fallback_keeps_a_path_when_boundaries_are_gone():
@@ -394,6 +452,17 @@ class CorridorToFiveLinesTest(unittest.TestCase):
         _lane, white = rb.corridor_to_five_lines(self._corridor(), 1)
         for field in ("left", "right", "center", "line1", "line2"):
             self.assertTrue(getattr(white, field).valid, field)
+
+    def test_canonical_track_roles_have_unambiguous_names(self):
+        lane, paths = rb.corridor_to_track_paths(self._corridor(), 1)
+        self.assertTrue(lane.valid)
+        for field in (
+            "left_track_boundary", "left_lane_center", "track_center",
+            "right_lane_center", "right_track_boundary",
+        ):
+            self.assertTrue(getattr(paths, field).valid, field)
+        self.assertAlmostEqual(paths.left_lane_center.path[0].y, +0.18, places=6)
+        self.assertAlmostEqual(paths.right_lane_center.path[0].y, -0.17, places=6)
 
     def test_derived_lanes_sit_inside_the_boundaries(self):
         """Planning checks containment with left/right before using a rung."""

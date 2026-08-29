@@ -54,6 +54,16 @@ import numpy as np
 #: ``replay_traffic_light.py --locate`` if the light or the start box moves.
 DEFAULT_ROI = (360, 85, 470, 165)
 
+#: 이름으로 고르는 창. 기본은 ``current`` 다 — 08-25 실측 램프 위치에 맞춘
+#: 가장 좁은 창이고, 오검이 제일 적다(신호등 없는 08-26 bag 에서 19 프레임,
+#: ``wide`` 는 48 프레임). 새 세팅에서 램프가 창을 벗어나 인식이 안 될 때만
+#: ``wide`` 로 넓힌다. 넓히면 관중석과 형광 라바콘이 같이 들어온다.
+ROI_PRESETS = {
+    "current": DEFAULT_ROI,
+    "wide": (330, 60, 480, 210),
+    "wider": (300, 40, 480, 240),
+}
+
 #: Red wraps the hue circle, so it needs two windows.  The S floor is what
 #: separates the lamp (246-250) from the orange lane dashes (148-193).
 RED_RANGES = (
@@ -64,7 +74,34 @@ RED_RANGES = (
 #: from reading as a green light.
 GREEN_RANGES = (((26, 150, 185), (88, 255, 255)),)
 
+#: 초록 구간을 이름으로 고른다. 둘 다 08-25 신호등 bag 에서 같은 시각(18.1 s)에
+#: latch 했다 — 어느 쪽이든 출발한다. 차이는 얼마나 보수적이냐다:
+#:
+#:   measured  H 26~88 S>=150 V>=185   정검 108 프레임, 오검 19
+#:   wontae    H 20~78 S>=152 V>=205   정검  90 프레임, 오검 13
+#:
+#: wontae 쪽 V 하한 205 는 진짜 램프 픽셀의 8.9% 를 깎는다(내 값은 2.6%). 램프
+#: 가장자리를 더 잘라내므로 검출 수가 줄지만, 그만큼 배경도 덜 집는다. 어느
+#: 쪽도 형광 라바콘 문제는 못 고친다 — 그것은 MAX_AREA_PX 가 막는다.
+GREEN_PRESETS = {
+    "measured": GREEN_RANGES,
+    "wontae": (((20, 152, 205), (78, 255, 255)),),
+}
+
 MIN_AREA_PX = 45
+#: 램프는 작다. 08-25 신호등 bag 의 223 개 검출에서 면적은 97~627 px
+#: (11~29 x 9~28 px)였고, 이 상한은 그 최대에 43% 를 얹은 값이다.
+#:
+#: 상한이 없으면 **형광 라바콘이 초록불이 된다.** 08-26 주행 bag(신호등이
+#: 설치되지 않은 세션)에서 화면 오른쪽의 콘이 2687 px, 48x80 으로 잡혔고
+#: 종횡비 0.60 과 채움 0.70 을 모두 통과해 15 프레임 연속 GREEN 이 됐다 —
+#: confirm_frames 가 3 이므로 그대로 오출발이다. 색을 조여도 안 없어진다
+#: (초록 hue 를 26~88 에서 35~70 으로 좁혀도 최대 연속이 15 에서 14 로
+#: 줄 뿐이다). 콘과 램프를 가르는 것은 색이 아니라 크기다.
+#:
+#: 상한을 걸면 오검이 81 -> 19 프레임, 최대 연속이 15 -> 6 으로 떨어지고
+#: 진짜 램프의 검출 수와 latch 시각(18.1 s)은 그대로다.
+MAX_AREA_PX = 900
 MIN_ASPECT = 0.60
 MAX_ASPECT = 1.75
 #: Filled disc vs hollow or ragged blob.  Measured lamps fill 0.58-0.79 of their
@@ -104,6 +141,8 @@ def _largest_round_blob(mask: np.ndarray):
         area = int(stats[index, cv2.CC_STAT_AREA])
         if area < MIN_AREA_PX:
             break
+        if area > MAX_AREA_PX:
+            continue        # 형광 라바콘. 색도 모양도 램프인데 크기가 아니다
         width = int(stats[index, cv2.CC_STAT_WIDTH])
         height = int(stats[index, cv2.CC_STAT_HEIGHT])
         aspect = width / max(height, 1)
@@ -116,7 +155,7 @@ def _largest_round_blob(mask: np.ndarray):
     return None
 
 
-def detect(frame: np.ndarray, roi=DEFAULT_ROI) -> Lamp | None:
+def detect(frame: np.ndarray, roi=DEFAULT_ROI, green_ranges=None) -> Lamp | None:
     """Find the start-line lamp in one BGR frame.
 
     Red wins a tie: reporting red when both fire delays the start, reporting
@@ -130,7 +169,8 @@ def detect(frame: np.ndarray, roi=DEFAULT_ROI) -> Lamp | None:
     if x1 - x0 < 2 or y1 - y0 < 2:
         return None
     hsv = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
-    for colour, ranges in (("red", RED_RANGES), ("green", GREEN_RANGES)):
+    green = GREEN_RANGES if green_ranges is None else green_ranges
+    for colour, ranges in (("red", RED_RANGES), ("green", green)):
         found = _largest_round_blob(_ranges_mask(hsv, ranges))
         if found is not None:
             area, bx, by, bw, bh = found
@@ -157,7 +197,7 @@ def annotate(frame: np.ndarray, lamp: Lamp | None, roi=DEFAULT_ROI,
     return output
 
 
-def locate_candidates(frame: np.ndarray, max_area: int = 600) -> list[Lamp]:
+def locate_candidates(frame: np.ndarray, max_area: int = MAX_AREA_PX) -> list[Lamp]:
     """Every lamp-shaped blob in the WHOLE frame, for re-measuring the ROI.
 
     ``detect`` answers "is the light green"; this answers "where is the light",

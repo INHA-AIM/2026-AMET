@@ -150,7 +150,7 @@ mkdir -p "$SESSION"
 git_sha="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 # `git status | head -c1` 은 head 가 파이프를 먼저 닫아 git 이 SIGPIPE 로 죽는다.
 # set -o pipefail 이 그걸 실패로 보고 set -e 가 스크립트를 조용히 끝낸다 —
-# **녹화가 시작조차 안 된다.** 실제로 그렇게 죽는 것을 확인했다.
+# **녹화가 시작조차 안 된다.** 실차에서 실제로 그렇게 죽는 것을 확인했다.
 git_dirty="$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null || true)"
 # `[[ ... ]] && ...` 를 그냥 쓰면 조건이 거짓일 때 **줄 전체가 거짓을 반환**하고
 # set -e 가 스크립트를 조용히 끝낸다 — 작업트리가 깨끗하면 녹화가 시작조차 안 된다.
