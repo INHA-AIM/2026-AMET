@@ -24,14 +24,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       sudo \
     && rm -rf /var/lib/apt/lists/*
 
+# 한 번은 pytest 는 있는데 cv2 가 없는 이미지가 남아, 위 목록을 고쳤는데도 인지
+# 테스트가 죽은 적이 있다. 빌드가 스스로 파이썬 바인딩을 증명하게 한다.
+RUN python3 -c "import cv2; print('OpenCV Python', cv2.__version__)"
+
 RUN python3 -m venv --system-site-packages /opt/amet-ml \
     && /opt/amet-ml/bin/pip install --no-cache-dir -r /dev/null
 
 COPY docker/requirements-ml.txt /tmp/requirements-ml.txt
 RUN /opt/amet-ml/bin/pip install --no-cache-dir -r /tmp/requirements-ml.txt \
-    && /opt/amet-ml/bin/pip install --no-cache-dir "${ONNXRUNTIME_PACKAGE}>=1.20,<2"
+    && /opt/amet-ml/bin/pip install --no-cache-dir "${ONNXRUNTIME_PACKAGE}==1.29.0"
 # torch requires a recent setuptools, while colcon-core still requires <80.
-RUN /opt/amet-ml/bin/pip install --no-cache-dir "setuptools>=77,<80"
+RUN /opt/amet-ml/bin/pip install --no-cache-dir "setuptools==79.0.1"
 
 RUN existing_user="$(getent passwd "${USER_UID}" | cut -d: -f1)"; \
     if [ -n "${existing_user}" ]; then \

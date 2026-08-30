@@ -16,10 +16,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-jazzy-launch-ros \
       ros-jazzy-nav-msgs \
       ros-jazzy-rosidl-default-generators \
+      # 시뮬 디버깅은 RViz 로 한다. docs/planning-control-runbook.md 가 fixed frame 을
+      # base_link 로 두고 보라고 안내하고, amet_lidar_perception 이 클러스터를
+      # visualization_msgs/MarkerArray 로 뿌린다. 베이스(ros-base)에는 rviz2 가 없다.
+      ros-jazzy-rviz2 \
       ros-jazzy-sensor-msgs \
       shellcheck \
       sudo \
     && rm -rf /var/lib/apt/lists/*
+
+# 한 번은 pytest 는 있는데 cv2 가 없는 이미지가 남아, 위 목록을 고쳤는데도 인지
+# 테스트가 죽은 적이 있다. 빌드가 스스로 파이썬 바인딩을 증명하게 한다.
+RUN python3 -c "import cv2; print('OpenCV Python', cv2.__version__)"
 
 RUN existing_user="$(getent passwd "${USER_UID}" | cut -d: -f1)"; \
     if [ -n "${existing_user}" ]; then \
