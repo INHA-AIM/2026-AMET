@@ -1,7 +1,11 @@
 # Keep model-specific frameworks out of the core image and pin the shadow
 # perception runtime in the opt-in ML image.
 --extra-index-url https://download.pytorch.org/whl/cpu
-numpy>=1.26,<3
+numpy==2.5.2
 torch==2.13.0+cpu
 ultralytics==8.4.126
 ncnn==1.0.20260526
+
+# 아래는 위 핀에서 자동으로 딸려온 전이 의존이다. 2026-08 amet-ml:latest 이미지에서
+# 실제로 돌던 버전을 기록만 해 둔다 (직접 핀하면 ultralytics 의 해석을 방해한다).
+#   torchvision==0.28.0+cpu  opencv-python==5.0.0.93  ultralytics-thop==2.1.6

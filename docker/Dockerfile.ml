@@ -36,9 +36,9 @@ RUN python3 -m venv --system-site-packages /opt/amet-ml \
 
 COPY docker/requirements-ml.txt /tmp/requirements-ml.txt
 RUN /opt/amet-ml/bin/pip install --no-cache-dir -r /tmp/requirements-ml.txt \
-    && /opt/amet-ml/bin/pip install --no-cache-dir "${ONNXRUNTIME_PACKAGE}>=1.20,<2"
+    && /opt/amet-ml/bin/pip install --no-cache-dir "${ONNXRUNTIME_PACKAGE}==1.29.0"
 # torch requires a recent setuptools, while colcon-core still requires <80.
-RUN /opt/amet-ml/bin/pip install --no-cache-dir "setuptools>=77,<80"
+RUN /opt/amet-ml/bin/pip install --no-cache-dir "setuptools==79.0.1"
 
 RUN existing_user="$(getent passwd "${USER_UID}" | cut -d: -f1)"; \
     if [ -n "${existing_user}" ]; then \
