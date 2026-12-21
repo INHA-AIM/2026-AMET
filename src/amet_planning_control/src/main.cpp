@@ -45,7 +45,7 @@ public:
     input_timeout_sec_ = declare_parameter<float64>("input_timeout_sec", 0.5);
     obstacle_timeout_sec_ = declare_parameter<float64>("obstacle_timeout_sec", 0.5);
     odom_timeout_sec_ = declare_parameter<float64>("odom_timeout_sec", 0.5);
-    enable_motion_ = declare_parameter<bool>("enable_motion", true);
+    enable_motion_ = declare_parameter<bool>("enable_motion", false);
     // 신호등을 몇 초 기다릴지. 이것 하나로 세 가지가 다 표현된다.
     //   -1  초록이 올 때까지 무한정 기다린다
     //    0  신호등을 보지 않고 즉시 출발 (신호등 없이 시험할 때)
@@ -670,7 +670,7 @@ private:
   CornerInsideBlendParameters corner_inside_parameters_;
   PathMemoryParameters path_memory_parameters_;
   FeasiblePathMemoryParameters feasible_path_memory_parameters_;
-  bool enable_motion_{true}; bool start_reported_{false}; float64 start_timeout_sec_{40.0};
+  bool enable_motion_{false}; bool start_reported_{false}; float64 start_timeout_sec_{40.0};
   bool enable_avoidance_{true}; StartGate start_gate_; float64 input_timeout_sec_{0.5};
   float64 obstacle_timeout_sec_{0.5}; float64 odom_timeout_sec_{0.5};
   float64 test_creep_speed_mps_{0.0}; bool test_creep_reported_{false};

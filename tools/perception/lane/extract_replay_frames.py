@@ -162,7 +162,8 @@ def main() -> int:
                 ("line1", "white_line1_valid", "white_line1_path"),
                 ("line2", "white_line2_valid", "white_line2_path"),
             ):
-                if getattr(m, valid_attr) and len(getattr(m, path_attr)) >= 2:
+                # Early simulator recordings predate the optional white paths.
+                if getattr(m, valid_attr, False) and len(getattr(m, path_attr)) >= 2:
                     fields.append(f"{key}={format_path(getattr(m, path_attr))}")
 
             obstacle_sample = nearest(obstacle_ns, obstacle_vals, ns)

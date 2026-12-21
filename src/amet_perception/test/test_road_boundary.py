@@ -271,8 +271,35 @@ def test_boundary_half_width_offset_follows_the_local_normal():
     assert np.max(np.linalg.norm(recovered - centre, axis=1)) < 0.01
 
 
-def test_three_line_contract_has_no_line1_line2_or_duplicate_white_center():
+def test_sim_corridor_preserves_visible_points():
+    # The fitted curve can end just short of the final 1.20 m sample at 17°.
     corridor, detail = rb.build_three_line_corridor(_draw_road(), [])
+    lane, paths = rb.corridor_to_three_lines(corridor, frame_sequence=17)
+    assert corridor.valid and lane.valid, detail
+    assert len(corridor.points) >= 5
+    assert len(lane.path) == len(paths.left.path) == len(paths.right.path) == len(corridor.points)
+    np.testing.assert_allclose(
+        [p.x for p in lane.path], rc.CORRIDOR_SAMPLE_DISTANCES_M[:len(lane.path)], atol=0.01
+    )
+    assert not paths.center.valid and not paths.line1.valid and not paths.line2.valid
+
+
+def test_three_line_contract_has_no_line1_line2_or_duplicate_white_center():
+    # The six-point check uses the vehicle calibration that supplies the full horizon.
+    from pathlib import Path
+    import yaml
+
+    config = Path(__file__).resolve().parents[3] / "config/system.yaml"
+    vehicle = yaml.safe_load(config.read_text(encoding="utf-8"))["amet_road_sem"]["ros__parameters"]
+    original_intrinsics = bev.FX, bev.FY, bev.CX, bev.CY
+    original_pose = bev.CAMERA_PITCH_DOWN_DEG, bev.CAMERA_Z
+    try:
+        bev.apply_camera_intrinsics(*(vehicle[f"bev_{k}"] for k in ("fx", "fy", "cx", "cy")))
+        bev.apply_camera_pose(vehicle["bev_pitch_down_deg"], vehicle["bev_camera_z_m"])
+        corridor, detail = rb.build_three_line_corridor(_draw_road(), [])
+    finally:
+        bev.apply_camera_intrinsics(*original_intrinsics)
+        bev.apply_camera_pose(*original_pose)
     lane, paths = rb.corridor_to_three_lines(corridor, frame_sequence=17)
 
     assert corridor.valid, detail

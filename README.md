@@ -1,8 +1,49 @@
 # AMET 자율주행 스택
 
-AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크스페이스입니다.
-대회 환경과 연결되는 외부 인터페이스는 안정적으로 유지하고, 인지·판단·제어 구현은
-각 파트가 독립적으로 발전시킬 수 있도록 구성합니다.
+2026 AMET 종료 후 정리한 ROS 2 Jazzy 워크스페이스입니다. 실차 기준은
+`race-seunghyun`의 `e902af5`입니다. 이전 시뮬레이션용 main은
+`archive/amet-2026/main`, 실차 원본은 `archive/amet-2026/race-seunghyun`에서
+확인할 수 있습니다. [실차 인수인계](docs/race-seunghyun-handoff.md)와
+[제어 구조](docs/planning-control-runbook.md)를 함께 보세요.
+
+## 로봇 없이 다시 확인하기
+
+데이터 백업을 복원한 다음 저장소 루트에서 실행합니다. Python 3.12, C++17
+컴파일러와 `rosbags`가 필요합니다. 주최 측 서비스에 연결하지 않습니다.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install rosbags==0.11.5
+./run.sh replay 20260826_094102
+./run.sh replay 20260824_083924_v15_auto_lap
+```
+
+`data/sessions.csv`에서 `planning_lane_count`가 양수인 세션을 고릅니다.
+다른 위치의 bag 디렉터리를 직접 지정하거나 `AMET_SESSION_ROOT`를 설정해도 됩니다.
+재생은 기록된 유효 주 경로와 가까운 시각의 장애물·주행 상태를 사용합니다.
+C++ 플래너와 제어기가 계산한 값은 `runs/replay/<세션>-*/commands.tsv`에 남습니다.
+첫 네 열은 프레임 번호, 경로 역할, 조향각(rad), 속도(m/s)입니다. ROS 토픽은 발행하지
+않습니다. 카메라 추론, 실차 출발 게이트, 폐루프 주행은 이 검사 범위 밖입니다.
+
+## 실행 모드
+
+| 명령 | 동작 |
+|---|---|
+| `./run.sh build` | Jazzy에서 전체 워크스페이스 빌드 |
+| `./run.sh test` | 전체 빌드·테스트와 가상 입력 중단 후 정지 검사 |
+| `./run.sh mock` | 가상 센서와 별도 명령 토픽 `/amet/mock/cmd_vel` 사용 |
+| `./run.sh sim` | 외부 PhysiCar Gazebo와 브리지 필요. 대회 서비스 종료 후 미검증 |
+| `./run.sh vehicle` | 실차 환경에서 주행 차단 상태로 실행. 카메라 자세 명령은 발행 가능 |
+| `./run.sh vehicle --enable-motion` | 실차 주행 허용. 대회 설정상 초록 신호가 없어도 40초 후 출발 가능 |
+
+실차는 반납되어 현재 코드의 물리 동작을 검증하지 못했습니다. 배포 전 모델과
+센서 보정, 정지 장치, 신호 대기 조건을 다시 검증하세요. `AMET_START_TIMEOUT=-1`은
+초록 신호까지 기다립니다. 실차 인지는 Ultralytics와 NCNN 런타임도 필요합니다.
+
+`src/amet_bringup`에서 환경을 선택하고 인지와 계획·제어 패키지는 공통으로 사용합니다.
+실차의 시맨틱 카메라 보정은 `config/system.yaml`의 15.6°, 시뮬레이션은
+`config/sim/road_sem.yaml`과 BEV 기본값 17°를 사용합니다. 카메라 자세 명령 15°와
+영상 투영에 쓰는 유효각은 구분합니다. 구형 실차 CV 경로는 기존 21°를 유지합니다.
 
 ## 아키텍처
 
@@ -14,8 +55,9 @@ AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크�
                        amet_planning_control -> /cmd_vel
 ```
 
-주최 측 공식 제어 토픽은 `/cmd_vel`입니다. race 실행은 차량 동작이 기본적으로
-활성화되므로, 정지 상태 검증에서는 `enable_motion:=false`를 명시합니다.
+실차 명령 토픽은 `/cmd_vel`입니다. 기본 실행은 주행을 차단합니다.
+기존 대회 방식인 `source ./run.sh`는 환경변수를 읽습니다.
+[당시 실행 기록](docs/vehicle-run-commands.md)의 주행 허용 예제에 유의하세요.
 
 ## Docker로 빠르게 시작하기
 
@@ -56,7 +98,7 @@ ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py enable_motion:=false
 `enable_motion:=false`를 유지합니다.
 
 ```bash
-AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
+./run.sh sim
 ```
 
 ## 카메라 데이터 수집

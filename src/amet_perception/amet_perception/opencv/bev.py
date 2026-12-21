@@ -173,7 +173,7 @@ def apply_camera_intrinsics(fx, fy=None, cx=None, cy=None):
 # 를 **함께** 재봐야 한다. 셋 다 같은 오차를 서로 다른 자리에서 흡수하고 있다.
 #
 # 담당: 장원태(BEV). 2026-08-24 안승현 확인 후 15 -> 17.
-CAMERA_PITCH_DOWN_DEG = 21
+CAMERA_PITCH_DOWN_DEG = 17
 
 # 내부 계산용 radian
 CAMERA_PITCH_DOWN_RAD = math.radians(
@@ -3766,6 +3766,8 @@ class SimulatorCameraCapture(Node):
         super().__init__(
             node_name
         )
+        pitch = self.declare_parameter("bev_pitch_down_deg", float(CAMERA_PITCH_DOWN_DEG))
+        apply_camera_pose(pitch_down_deg=pitch.value)
 
         self.frame = None
         self.frame_sequence = 0

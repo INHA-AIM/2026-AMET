@@ -30,7 +30,7 @@ class EndToEndProbe(Node):
             self._on_lane,
             10,
         )
-        self.create_subscription(Twist, "/cmd_vel", self._on_control, 10)
+        self.create_subscription(Twist, "/amet/mock/cmd_vel", self._on_control, 10)
 
     def _on_state(self, state: PerceptionState) -> None:
         self.seen_state = self.seen_state or state.valid

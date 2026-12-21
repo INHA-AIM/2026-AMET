@@ -11,7 +11,7 @@
 # 인자가 아니라 **환경변수**로 고른다.
 #
 #   AMET_PROFILE          vehicle(기본) | sim
-#   AMET_ENABLE_MOTION    true(기본) | false      <- 정지 시험은 false 를 명시
+#   AMET_ENABLE_MOTION    false(기본) | true
 #   AMET_ROAD_SOURCE      sem(기본) | cv
 #   AMET_TRAFFIC_LIGHT    wontae(기본 — 08-26 실차에서 roi가 안 됨) | off | roi
 #   AMET_START_TIMEOUT    신호등을 몇 초 기다릴지(기본 40 — 안 오면 40초 뒤 자동 출발).
@@ -49,7 +49,7 @@ _amet_run() (
   workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
   local profile="${AMET_PROFILE:-vehicle}"
-  local enable_motion="${AMET_ENABLE_MOTION:-true}"
+  local enable_motion="${AMET_ENABLE_MOTION:-false}"
   local road_source="${AMET_ROAD_SOURCE:-sem}"
   local traffic_light="${AMET_TRAFFIC_LIGHT:-wontae}"
   local roi_preset="${AMET_ROI_PRESET:-current}"
@@ -73,18 +73,6 @@ _amet_run() (
         kill -0 "${pid}" 2>/dev/null && kill -INT "${pid}" 2>/dev/null || true
       done
       wait "${child_pids[@]}" 2>/dev/null || true
-    fi
-    # ros2 launch 가 내려가면 그 밑의 신호등 노드도 같이 죽어서 green_flag 의
-    # TRANSIENT_LOCAL 이력도 같이 사라지는 게 보통이지만, 갈무리 도중에
-    # 바로 재실행하면 아직 안 죽은 잔여 프로세스를 다음 실행이 물려받을 수
-    # 있다. 여기서 한 번 더 확실히 정리해 다음 시도가 항상 깨끗한 상태에서
-    # 시작하게 한다.
-    local -a leftover
-    mapfile -t leftover < <(pgrep -f "amet_perception/traffic_light_node|amet_perception/traffic_light_roi_node|amet_perception/detector_node|amet_traffic_light/traffic_light_node" 2>/dev/null || true)
-    if ((${#leftover[@]} > 0)); then
-      kill -TERM "${leftover[@]}" 2>/dev/null || true
-      sleep 1
-      kill -KILL "${leftover[@]}" 2>/dev/null || true
     fi
   }
   trap cleanup EXIT INT TERM
@@ -128,37 +116,9 @@ _amet_run() (
   # 경로를 못 받아 차가 서 있기만 하는데, 원인이 전혀 드러나지 않는다.
   local -a stale_pids=()
   mapfile -t stale_pids < <(pgrep -f "amet_perception/bev_node|amet_perception/road_sem_node|amet_lidar_perception/lidar_obstacle_node|amet_planning_control/control_node" 2>/dev/null || true)
-  if ((${#stale_pids[@]} > 0)); then
-    if [[ "${FORCE_RESTART:-0}" == "1" ]]; then
-      echo "[0] 이미 떠 있는 스택을 종료합니다 (${stale_pids[*]})"
-      kill -TERM "${stale_pids[@]}" 2>/dev/null || true
-      sleep 3
-      kill -KILL "${stale_pids[@]}" 2>/dev/null || true
-      sleep 1
-    else
-      echo "AMET 노드가 이미 실행 중입니다 (pid: ${stale_pids[*]})." >&2
-      echo "그 터미널에서 Ctrl+C 로 멈추거나, 자동 재시작:" >&2
-      echo "  FORCE_RESTART=1 source ./run.sh" >&2
-      return 1
-    fi
-  fi
-
-  # 신호등 노드는 항상 정리한다(FORCE_RESTART 없이도) — 예전에 비교용으로
-  # 따로 띄운 traffic_light_roi_node/traffic_light_node/detector_node 가 안
-  # 죽은 채 남으면 /traffic_light/green_flag 에 latch 된 지난 주행의 true 를
-  # 이번 판제가 구독하자마자 그대로 받아버린다(TRANSIENT_LOCAL 이라 늦게
-  # 붙어도 마지막 표본을 즉시 받는다) — start_timeout_sec=-1(초록까지
-  # 무한정)이어도 초록 없이 출발하던 사고가 이 경로였다. 이 노드들은 죽여도
-  # 안전하고(모터 제어와 무관) 런치가 매번 새로 띄우므로 묻지 않고 정리한다.
-  local -a stale_light_pids=()
-  mapfile -t stale_light_pids < <(pgrep -f "amet_perception/traffic_light_node|amet_perception/traffic_light_roi_node|amet_perception/detector_node|amet_traffic_light/traffic_light_node" 2>/dev/null || true)
-  if ((${#stale_light_pids[@]} > 0)); then
-    echo "[0] 남아 있는 신호등/검출기 노드를 정리합니다 (pid: ${stale_light_pids[*]}) — green_flag 래치 초기화"
-    kill -TERM "${stale_light_pids[@]}" 2>/dev/null || true
-    sleep 1
-    kill -KILL "${stale_light_pids[@]}" 2>/dev/null || true
-    # DDS 가 죽은 발행자의 TRANSIENT_LOCAL 이력을 놓을 시간을 준다.
-    sleep 1
+  if ((${#stale_pids[@]} > 0)) || pgrep -f 'amet_(perception|traffic_light)/(traffic_light(_roi)?_node|detector_node)' >/dev/null; then
+    echo "다른 AMET 노드가 실행 중입니다. 기존 실행을 종료하고 다시 시도하세요." >&2
+    return 1
   fi
 
   set +u
@@ -199,8 +159,14 @@ _amet_run() (
   [[ -n "${AMET_CONTROLLER_MODE:-}" ]] && launch_args+=("controller_mode:=${AMET_CONTROLLER_MODE}")
   [[ -n "${AMET_CORNER_INSIDE_RATIO:-}" ]] && launch_args+=("corner_inside_ratio:=${AMET_CORNER_INSIDE_RATIO}")
   if [[ -n "${AMET_EXTRA:-}" ]]; then
-    # shellcheck disable=SC2206
-    launch_args+=(${AMET_EXTRA})
+    local -a extra
+    read -ra extra <<< "$AMET_EXTRA"
+    for arg in "${extra[@]}"; do
+      case "$arg" in
+        profile:=*|enable_motion:=*) echo "AMET_EXTRA cannot override $arg" >&2; return 2 ;;
+      esac
+    done
+    launch_args+=("${extra[@]}")
   fi
 
   if [[ "${profile}" == "sim" ]]; then
@@ -208,6 +174,10 @@ _amet_run() (
        || pgrep -x "gz" >/dev/null 2>&1 || pgrep -f "^gz sim" >/dev/null 2>&1; then
       echo "[1/2] 시뮬레이터가 이미 실행 중입니다; 건너뜁니다."
     else
+      ros2 pkg prefix physicar_bringup >/dev/null || {
+        echo "physicar_bringup 패키지가 필요합니다. 오프라인 검증은 ./run.sh replay SESSION 을 쓰세요." >&2
+        return 1
+      }
       echo "[1/2] 시뮬레이터와 ROS-GZ 브리지를 시작합니다..."
       ros2 launch physicar_bringup sim.launch.py &
       child_pids+=("$!")
@@ -233,12 +203,47 @@ _amet_run() (
   fi
   echo "Ctrl+C 한 번으로 전체를 멈춥니다."
 
-  wait -n "${child_pids[@]}" || true
+  wait -n "${child_pids[@]}"
   echo "런치 프로세스 하나가 종료됐습니다; 나머지를 정지합니다." >&2
 )
 
-_amet_run "$@"
-_amet_status=$?
+if (( _amet_sourced )); then
+  _amet_run
+  _amet_status=$?
+else
+  cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+  case "${1:-help}" in
+    help|-h|--help)
+      echo "Usage: ./run.sh build | test | mock | replay SESSION | sim | vehicle [--enable-motion]"
+      exit 0 ;;
+    replay) shift; exec ./scripts/replay.sh "$@" ;;
+    vehicle|sim)
+      export AMET_PROFILE="$1" AMET_ENABLE_MOTION=false
+      if [[ "$1" == vehicle && $# == 2 && "$2" == --enable-motion ]]; then
+        export AMET_ENABLE_MOTION=true
+      elif (( $# != 1 )); then
+        echo "Invalid launch arguments" >&2
+        exit 2
+      fi
+      _amet_run
+      _amet_status=$? ;;
+    build|test|mock)
+      [[ $# == 1 ]] || exit 2
+      case "$1" in
+        build) exec ./scripts/build.sh ;;
+        test) exec ./scripts/check.sh --full ;;
+        mock)
+          set -e
+          # shellcheck disable=SC1091
+          source /opt/ros/jazzy/setup.bash
+          # shellcheck disable=SC1091
+          source install/setup.bash
+          export ROS_DOMAIN_ID="${AMET_TEST_ROS_DOMAIN_ID:-42}" ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+          exec ros2 launch amet_bringup amet.launch.py profile:=mock enable_motion:=false ;;
+      esac ;;
+    *) echo "Unknown command. See ./run.sh help" >&2; exit 2 ;;
+  esac
+fi
 unset -f _amet_run
 # source 됐을 때 exit 하면 운영자의 셸이 닫힌다. 규정이 source 를 요구하므로
 # 여기서 반환값만 남기고 빠진다.

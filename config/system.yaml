@@ -104,9 +104,8 @@ amet_planning_control:
     input_timeout_sec: 1.5
     obstacle_timeout_sec: 0.5
     odom_timeout_sec: 0.5
-    # race 브랜치는 실차 실행 기본값을 활성화한다. 정지 시험은 launch에서
-    # enable_motion:=false 를 명시한다.
-    enable_motion: true
+    # 실차 구동은 명시적으로 허용할 때만 활성화한다.
+    enable_motion: false
     # 출발선에서 확정 GREEN을 한 번 받을 때까지 실제 cmd_vel을 차단한다.
     # 신호등을 몇 초 기다릴지. -1=초록까지 무한정, 0=즉시 출발, 40=40초 뒤 자동 출발.
     # 기본 40 — 인식이 실패해도 그 자리에 멈춰 있지 않고 출발한다(빨간불 자동
@@ -233,7 +232,7 @@ amet_road_sem:
     input_height: 192
     input_width: 320
     # ── 실차 카메라 보정 — **확정. 바꾸지 않는다** ──
-    # opencv/bev.py 의 기본값은 Gazebo 유도라 fx 가 30% 작고 pitch 가 21 도다.
+    # opencv/bev.py 의 기본값은 Gazebo 유도라 fx 가 30% 작고 시뮬 유효각은 17 도다.
     # 그대로 두면 같은 bag 의 0.8 m 지점 도로 폭이 0.740 m 대신 1.040 m 로
     # 나오고(규격 0.70), pitch 21 도에서는 반대로 0.562 m 로 좁아진다. 미터로
     # 잰 값은 전부 이 축 위에 있으므로 섞으면 폭·전방거리·변화율 한계가 함께

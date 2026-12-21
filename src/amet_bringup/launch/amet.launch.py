@@ -93,6 +93,9 @@ def _launch_nodes(context):
     # 그게 사라지므로 camera_pose_hold 를 대신 띄운다 — 카메라 각도가 안 잡히면
     # 지면 투영과 BEV 가 통째로 어긋난다.
     if road_source == "sem":
+        road_config = config.parent / "sim" / "road_sem.yaml" if profile == "sim" else config
+        if not road_config.is_file():
+            raise RuntimeError(f"road configuration not found: {road_config}")
         camera_nodes = [
             Node(
                 package="amet_perception",
@@ -100,7 +103,7 @@ def _launch_nodes(context):
                 name="amet_road_sem",
                 output="screen",
                 parameters=[
-                    str(config),
+                    str(road_config),
                     {
                         "output_topic": "/amet/perception/planning_lane",
                         "model_path": road_model_path,
@@ -123,7 +126,7 @@ def _launch_nodes(context):
                 executable="bev_node",
                 name="amet_bev_sim_capture",
                 output="screen",
-                parameters=[str(config)],
+                parameters=[str(config), {"bev_pitch_down_deg": 21.0 if profile == "vehicle" else 17.0}],
             )
         ]
     if profile == "mock":
@@ -154,6 +157,8 @@ def _launch_nodes(context):
     # topic 이 기본 /traffic_light/green_flag 가 아니므로(비교용으로 분리)
     # 판제가 구독하는 이름으로 remap 한다.
     traffic_light_nodes = []
+    if profile == "mock":
+        traffic_light_source = "off"
     if traffic_light_source == "roi":
         traffic_light_nodes = [
             Node(
@@ -194,6 +199,7 @@ def _launch_nodes(context):
             package="amet_planning_control",
             executable="control_node",
             name="amet_planning_control",
+            remappings=[("/cmd_vel", "/amet/mock/cmd_vel")] if profile == "mock" else [],
             output="screen",
             parameters=[str(config), {"enable_motion": enable_motion}, control_overrides],
         ),
@@ -253,13 +259,13 @@ def generate_launch_description():
                 "profile",
                 default_value="sim",
                 choices=["mock", "sim", "vehicle"],
-                description="Optional compatibility mode; all modes use config/system.yaml",
+                description="Select mock inputs, simulation camera or vehicle calibration",
             ),
             DeclareLaunchArgument(
                 "enable_motion",
-                default_value="true",
+                default_value="false",
                 choices=["true", "false"],
-                description="Motion gate; race default is enabled, pass false for bench tests",
+                description="Motion gate, disabled by default",
             ),
             DeclareLaunchArgument(
                 "mock_stop_after_sec",

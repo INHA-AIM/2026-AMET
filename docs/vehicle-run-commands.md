@@ -1,5 +1,8 @@
 # 실차 연습 세션 명령어 (2026-08-26)
 
+> 아래는 대회 당시 기록입니다. 현재 main은 주행을 차단한 상태로 시작합니다.
+> 현재 실행 방법은 [README](../README.md)를 확인하세요.
+
 ## 대회 본주행 — run.sh 한 줄
 
 규정은 `run.sh` 를 **source** 해서 팀 코드를 실행한다. 동작은 환경변수로 고른다.
@@ -16,7 +19,7 @@ AMET_ENABLE_MOTION=true source ./run.sh
 | 환경변수 | 기본 | 뜻 |
 |---|---|---|
 | `AMET_PROFILE` | vehicle | `sim` 이면 시뮬레이터도 같이 띄운다 |
-| `AMET_ENABLE_MOTION` | **true** | 정지 시험은 `false`를 명시한다 |
+| `AMET_ENABLE_MOTION` | **false** | 주행 허용은 `true`를 명시한다 |
 | `AMET_ROAD_SOURCE` | sem | 학습 기반 인지 |
 | `AMET_TRAFFIC_LIGHT` | wontae | `off` 면 신호등 노드를 안 띄움. `roi` 는 08-26 실차에서 안 돼서 기본에서 뺐다 |
 | `AMET_START_TIMEOUT` | (config 40) | `-1` 초록까지 무한정 / `0` 즉시 / `40` 40 초 뒤 자동(기본) |
