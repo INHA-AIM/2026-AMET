@@ -16,7 +16,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "${repo_root}"
 
-model="${MODEL_PATH:-${repo_root}/models/road_segmentation/v3_binary/best_ncnn_model}"
+model="${MODEL_PATH:-${repo_root}/models/road_segmentation/v4_real_mix/best_ncnn_model}"
 params="${PARAMS_FILE:-${repo_root}/config/vehicle/road_sem.yaml}"
 threads_list="${THREADS:-1 2 3 4}"
 run_sec="${SECONDS_PER_RUN:-40}"

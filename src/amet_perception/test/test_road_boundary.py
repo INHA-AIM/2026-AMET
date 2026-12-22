@@ -289,7 +289,7 @@ def test_three_line_contract_has_no_line1_line2_or_duplicate_white_center():
     from pathlib import Path
     import yaml
 
-    config = Path(__file__).resolve().parents[3] / "config/system.yaml"
+    config = Path(__file__).resolve().parents[3] / "config/vehicle/road_sem.yaml"
     vehicle = yaml.safe_load(config.read_text(encoding="utf-8"))["amet_road_sem"]["ros__parameters"]
     original_intrinsics = bev.FX, bev.FY, bev.CX, bev.CY
     original_pose = bev.CAMERA_PITCH_DOWN_DEG, bev.CAMERA_Z

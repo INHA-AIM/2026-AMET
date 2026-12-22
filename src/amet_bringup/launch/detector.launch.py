@@ -1,8 +1,4 @@
-"""검출기만 단독으로 띄운다 — 시뮬에서 동작·부하 확인용.
-
-    # 시뮬 (내참이 실차와 다르다)
-    ros2 launch amet_bringup detector.launch.py profile:=sim \
-        model_path:=$PWD/data/exports/detect-cones_v9_ncnn_model
+"""실차 검출기를 단독으로 실행한다.
 
     # 실차
     ros2 launch amet_bringup detector.launch.py profile:=vehicle \
@@ -50,8 +46,8 @@ def generate_launch_description():
                               choices=["passive", "active"],
                               description="가용 코어를 예측할 수 없을 때의 안전망"),
         SetEnvironmentVariable("OMP_WAIT_POLICY", LaunchConfiguration("omp_wait_policy")),
-        DeclareLaunchArgument("profile", default_value="sim",
-                              choices=["sim", "vehicle", "mock"],
+        DeclareLaunchArgument("profile", default_value="vehicle",
+                              choices=["vehicle", "mock"],
                               description="내참이 프로파일마다 다르다. 틀리면 거리·방위가 어긋난다"),
         DeclareLaunchArgument("model_path", description="NCNN 디렉터리 (*_ncnn_model 로 끝나야 함)"),
         DeclareLaunchArgument("debug_image", default_value="true",

@@ -10,9 +10,9 @@
 # 예전 판은 끝에서 `exit` 를 불러 운영자의 셸을 통째로 닫았다. 둘째, 동작을
 # 인자가 아니라 **환경변수**로 고른다.
 #
-#   AMET_PROFILE          vehicle(기본) | sim
+#   AMET_PROFILE          vehicle
 #   AMET_ENABLE_MOTION    false(기본) | true
-#   AMET_ROAD_SOURCE      sem(기본) | cv
+#   AMET_ROAD_SOURCE      sem (내부 CV fallback 포함)
 #   AMET_TRAFFIC_LIGHT    wontae(기본 — 08-26 실차에서 roi가 안 됨) | off | roi
 #   AMET_START_TIMEOUT    신호등을 몇 초 기다릴지(기본 40 — 안 오면 40초 뒤 자동 출발).
 #                         -1=초록까지 무한정, 0=신호등 안 봄
@@ -57,7 +57,6 @@ _amet_run() (
   local cruise_speed="${AMET_CRUISE_SPEED:-0.6}"
   local maximum_speed="${AMET_MAXIMUM_SPEED:-0.8}"
   local ros_domain_id="${ROS_DOMAIN_ID:-0}"
-  local simulator_wait_sec="${SIMULATOR_WAIT_SEC:-5}"
   local -a child_pids=()
   local cleanup_started=false
 
@@ -80,10 +79,10 @@ _amet_run() (
   }
   trap cleanup EXIT INT TERM
 
-  case "${profile}" in
-    vehicle|sim) ;;
-    *) echo "AMET_PROFILE 은 vehicle 또는 sim 이어야 합니다: ${profile}" >&2; return 1 ;;
-  esac
+  if [[ "$profile" != vehicle || "$road_source" != sem ]]; then
+    echo "main은 실차 SEM만 지원합니다. 시뮬과 구형 CV는 이전 태그를 참고하세요." >&2
+    return 2
+  fi
   case "${enable_motion}" in
     true|false) ;;
     *) echo "AMET_ENABLE_MOTION 은 true 또는 false 여야 합니다: ${enable_motion}" >&2; return 1 ;;
@@ -112,8 +111,7 @@ _amet_run() (
     return 1
   fi
 
-  # 스택이 두 번 뜨면 bev_node 가 포트 5000 을 못 잡고 죽는다. 그러면 제어가
-  # 경로를 못 받아 차가 서 있기만 하는데, 원인이 전혀 드러나지 않는다.
+  # 과거 버전을 포함해 중복 발행자가 있는지 확인한다.
   local -a stale_pids=()
   mapfile -t stale_pids < <(pgrep -f "amet_perception/bev_node|amet_perception/road_sem_node|amet_lidar_perception/lidar_obstacle_node|amet_planning_control/control_node" 2>/dev/null || true)
   if ((${#stale_pids[@]} > 0)) || pgrep -f 'amet_(perception|traffic_light)/(traffic_light(_roi)?_node|detector_node)' >/dev/null; then
@@ -163,33 +161,13 @@ _amet_run() (
     read -ra extra <<< "$AMET_EXTRA"
     for arg in "${extra[@]}"; do
       case "$arg" in
-        profile:=*|enable_motion:=*) echo "AMET_EXTRA cannot override $arg" >&2; return 2 ;;
+        profile:=*|road_source:=*|enable_motion:=*) echo "AMET_EXTRA cannot override $arg" >&2; return 2 ;;
       esac
     done
     launch_args+=("${extra[@]}")
   fi
 
-  if [[ "${profile}" == "sim" ]]; then
-    if pgrep -f "physicar_bringup sim.launch.py" >/dev/null 2>&1 \
-       || pgrep -x "gz" >/dev/null 2>&1 || pgrep -f "^gz sim" >/dev/null 2>&1; then
-      echo "[1/2] 시뮬레이터가 이미 실행 중입니다; 건너뜁니다."
-    else
-      ros2 pkg prefix physicar_bringup >/dev/null || {
-        echo "physicar_bringup 패키지가 필요합니다. 오프라인 검증은 ./run.sh replay SESSION 을 쓰세요." >&2
-        return 1
-      }
-      echo "[1/2] 시뮬레이터와 ROS-GZ 브리지를 시작합니다..."
-      ros2 launch physicar_bringup sim.launch.py &
-      child_pids+=("$!")
-      sleep "${simulator_wait_sec}"
-      if ! kill -0 "${child_pids[-1]}" 2>/dev/null; then
-        echo "시뮬레이터가 초기화 전에 종료됐습니다." >&2
-        return 1
-      fi
-    fi
-  fi
-
-  echo "[2/2] AMET 인지·계획·제어를 시작합니다..."
+  echo "AMET 실차 인지·계획·제어를 시작합니다..."
   echo "      ${launch_args[*]}"
   ros2 launch amet_bringup amet.launch.py "${launch_args[@]}" &
   child_pids+=("$!")
@@ -214,12 +192,12 @@ else
   cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
   case "${1:-help}" in
     help|-h|--help)
-      echo "Usage: ./run.sh build | test | mock | replay SESSION | sim | vehicle [--enable-motion]"
+      echo "Usage: ./run.sh build | test | mock | replay SESSION | vehicle [--enable-motion]"
       exit 0 ;;
     replay) shift; exec ./scripts/replay.sh "$@" ;;
-    vehicle|sim)
+    vehicle)
       export AMET_PROFILE="$1" AMET_ENABLE_MOTION=false
-      if [[ "$1" == vehicle && $# == 2 && "$2" == --enable-motion ]]; then
+      if [[ $# == 2 && "$2" == --enable-motion ]]; then
         export AMET_ENABLE_MOTION=true
       elif (( $# != 1 )); then
         echo "Invalid launch arguments" >&2

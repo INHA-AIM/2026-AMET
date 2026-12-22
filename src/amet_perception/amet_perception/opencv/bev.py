@@ -1,50 +1,24 @@
-import json
 import math
-import sys
-import threading
-import time
 from array import array
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import List, Optional
 
 import cv2
 import numpy as np
-import rclpy
 from amet_msgs.msg import LanePoint as LanePointMessage
 from amet_msgs.msg import PlanningLaneResult
-from rclpy.node import Node
 from rclpy.qos import (
     QoSHistoryPolicy,
     QoSProfile,
     QoSReliabilityPolicy,
 )
-from sensor_msgs.msg import CompressedImage
-from std_msgs.msg import Float64, String
 
 from amet_perception.road_sem_core import encode_drivable_grid_values
 
 
 # ============================================================
-# 0. PhysiCar simulator ROS input
+# 0. Planning output
 # ============================================================
-
-CAMERA_TOPIC = "/camera/image_raw/compressed"
-CAMERA_TILT_TOPIC = "/camera/tilt"
-CAMERA_TILT_COMMAND_DEG = -15.0
-CAMERA_TILT_COMMAND_PERIOD_SEC = 5.0
-CAMERA_SETTLE_SEC = 0.5
-CAMERA_CAPTURE_TIMEOUT_SEC = 15.0
-
-# 판단제어에는 인지 내부의 RANSAC 계수나 중심점 통계를 보내지 않는다.
-# 아래 토픽은 주행에 필요한 최소 경로 정보만 전달한다.
-PLANNING_LANE_TOPIC = "/amet/perception/planning_lane"
-
-CAMERA_QOS = QoSProfile(
-    history=QoSHistoryPolicy.KEEP_LAST,
-    depth=1,
-    reliability=QoSReliabilityPolicy.BEST_EFFORT,
-)
 
 # 판단제어는 경로와 주행 가능 격자의 최신 결과만 사용한다.
 # 과거 프레임을 쌓지 않되 최신 메시지는 신뢰성 있게 전달한다.
@@ -56,7 +30,7 @@ PLANNING_QOS = QoSProfile(
 
 
 # ============================================================
-# 1. PhysiCar SIM camera parameters
+# 1. Legacy projection for offline tools. The ROS node requires explicit calibration.
 # ============================================================
 
 IMAGE_WIDTH = 480
@@ -355,12 +329,6 @@ def apply_bev_extent(y_half_width_m):
     DRIVABLE_Y_MIN_M = BEV_Y_MIN
     DRIVABLE_HEIGHT = int(round((BEV_Y_MAX - BEV_Y_MIN) / DRIVABLE_RESOLUTION_M))
     return (BEV_Y_MIN, BEV_Y_MAX, BEV_WIDTH, DRIVABLE_HEIGHT)
-
-VISUALIZATION_MODE_OFF = "off"
-VISUALIZATION_MODE_GUI = "gui"
-WEB_GUI_HOST = "0.0.0.0"
-WEB_GUI_PORT = 5000
-WEB_GUI_JPEG_QUALITY = 80
 
 # 도로 튜너에서 확인한 RGB 범위. OpenCV 영상은 BGR 순서이므로
 # make_connected_drivable_mask()에서 BGR 순서로 바꿔 사용한다.
@@ -808,7 +776,7 @@ R_BASE_FROM_OPTICAL = (
 )
 
 
-def apply_camera_pose(pitch_down_deg=None, height_m=None):
+def apply_camera_pose(pitch_down_deg=None, height_m=None, *, x_m=None, y_m=None):
     """지면 투영에 쓸 카메라 **자세**를 실행 시 바꾼다. 기본값은 그대로 둔다.
 
     ``CAMERA_PITCH_DOWN_DEG`` 는 시뮬 영상 정합용 경험값이지 물리각이 아니다.
@@ -820,14 +788,18 @@ def apply_camera_pose(pitch_down_deg=None, height_m=None):
     만들기 **전에** 부른다. 부르지 않으면 기존 값이 유지된다.
     """
     global CAMERA_PITCH_DOWN_DEG, CAMERA_PITCH_DOWN_RAD
-    global R_BASE_FROM_OPTICAL, CAMERA_POSITION, CAMERA_Z
+    global R_BASE_FROM_OPTICAL, CAMERA_POSITION, CAMERA_X, CAMERA_Y, CAMERA_Z
     if pitch_down_deg is not None:
         CAMERA_PITCH_DOWN_DEG = float(pitch_down_deg)
         CAMERA_PITCH_DOWN_RAD = math.radians(CAMERA_PITCH_DOWN_DEG)
         R_BASE_FROM_OPTICAL = build_optical_to_base_rotation()
+    if x_m is not None:
+        CAMERA_X = float(x_m)
+    if y_m is not None:
+        CAMERA_Y = float(y_m)
     if height_m is not None:
         CAMERA_Z = float(height_m)
-        CAMERA_POSITION = np.array([CAMERA_X, CAMERA_Y, CAMERA_Z], dtype=np.float64)
+    CAMERA_POSITION = np.array([CAMERA_X, CAMERA_Y, CAMERA_Z], dtype=np.float64)
     return (CAMERA_PITCH_DOWN_DEG, float(CAMERA_POSITION[2]))
 
 
@@ -1868,132 +1840,6 @@ def render_color_bev_path(
             white_geometry_view
         ]
     )
-
-
-WEB_GUI_HTML = b"""<!doctype html>
-<html lang=\"ko\">
-<head>
-  <meta charset=\"utf-8\">
-  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-  <title>AMET BEV</title>
-  <style>
-    html, body { margin: 0; width: 100%; height: 100%; background: #111; }
-    body { display: flex; align-items: center; justify-content: center; }
-    img { width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
-  </style>
-</head>
-<body>
-  <img id=\"bev\" alt=\"BEV frame waiting\">
-  <script>
-    const base = location.pathname.endsWith('/')
-      ? location.pathname
-      : location.pathname + '/';
-    document.getElementById('bev').src = base + 'stream.mjpg';
-  </script>
-</body>
-</html>
-"""
-
-
-class BevWebViewer:
-    """Serve the latest debug BEV as an MJPEG stream for PhysiCar MYAPP."""
-
-    def __init__(self, host=WEB_GUI_HOST, port=WEB_GUI_PORT):
-        self._condition = threading.Condition()
-        self._jpeg = None
-        self._sequence = 0
-
-        viewer = self
-
-        class RequestHandler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                path = self.path.partition("?")[0]
-
-                if path.endswith("/stream.mjpg"):
-                    self._serve_stream()
-                    return
-
-                if path in ("/", "/myapp", "/myapp/"):
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Content-Length", str(len(WEB_GUI_HTML)))
-                    self.end_headers()
-                    self.wfile.write(WEB_GUI_HTML)
-                    return
-
-                self.send_error(404)
-
-            def _serve_stream(self):
-                self.send_response(200)
-                self.send_header(
-                    "Content-Type",
-                    "multipart/x-mixed-replace; boundary=frame"
-                )
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-
-                last_sequence = -1
-                try:
-                    while True:
-                        with viewer._condition:
-                            frame_updated = viewer._condition.wait_for(
-                                lambda: viewer._sequence != last_sequence,
-                                timeout=1.0
-                            )
-                            if not frame_updated:
-                                continue
-                            jpeg = viewer._jpeg
-                            last_sequence = viewer._sequence
-
-                        if jpeg is None:
-                            continue
-
-                        self.wfile.write(b"--frame\r\n")
-                        self.wfile.write(b"Content-Type: image/jpeg\r\n")
-                        self.wfile.write(
-                            f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
-                        )
-                        self.wfile.write(jpeg)
-                        self.wfile.write(b"\r\n")
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-
-            def log_message(self, format_string, *args):
-                # ROS 로그에 매 프레임 HTTP 접근 로그가 쌓이지 않게 한다.
-                pass
-
-        class ViewerHttpServer(ThreadingHTTPServer):
-            daemon_threads = True
-            allow_reuse_address = True
-
-        self._server = ViewerHttpServer((host, port), RequestHandler)
-        self._thread = threading.Thread(
-            target=self._server.serve_forever,
-            name="amet-bev-web-viewer",
-            daemon=True
-        )
-        self._thread.start()
-
-    def publish(self, image):
-        success, encoded = cv2.imencode(
-            ".jpg",
-            image,
-            [cv2.IMWRITE_JPEG_QUALITY, WEB_GUI_JPEG_QUALITY]
-        )
-        if not success:
-            return False
-
-        with self._condition:
-            self._jpeg = encoded.tobytes()
-            self._sequence += 1
-            self._condition.notify_all()
-        return True
-
-    def close(self):
-        self._server.shutdown()
-        self._server.server_close()
-        self._thread.join(timeout=1.0)
 
 
 # ============================================================
@@ -3756,134 +3602,8 @@ def append_segment(
 
 
 # ============================================================
-# Main
+# Yellow centerline
 # ============================================================
-
-class SimulatorCameraCapture(Node):
-    """Keep the PhysiCar camera tilted and retain the latest JPEG frame."""
-
-    def __init__(self, node_name="amet_bev_sim_capture"):
-        super().__init__(
-            node_name
-        )
-        pitch = self.declare_parameter("bev_pitch_down_deg", float(CAMERA_PITCH_DOWN_DEG))
-        apply_camera_pose(pitch_down_deg=pitch.value)
-
-        self.frame = None
-        self.frame_sequence = 0
-        self.tilt_sent = False
-        self.camera_ready_at = float("inf")
-
-        self.tilt_publisher = (
-            self.create_publisher(
-                Float64,
-                CAMERA_TILT_TOPIC,
-                1
-            )
-        )
-
-        self.image_subscription = (
-            self.create_subscription(
-                CompressedImage,
-                CAMERA_TOPIC,
-                self.on_image,
-                CAMERA_QOS
-            )
-        )
-
-        # 최초 명령은 ROS discovery가 끝나는 즉시 보내고, 이후에는
-        # 시뮬레이터의 피치 초기화를 막기 위해 낮은 주기로 재발행한다.
-        self.initial_tilt_timer = (
-            self.create_timer(
-                0.1,
-                self.publish_initial_tilt
-            )
-        )
-        self.tilt_timer = (
-            self.create_timer(
-                CAMERA_TILT_COMMAND_PERIOD_SEC,
-                self.publish_tilt
-            )
-        )
-
-    def publish_initial_tilt(self):
-
-        if self.tilt_sent:
-            self.initial_tilt_timer.cancel()
-            return
-
-        self.publish_tilt()
-        if self.tilt_sent:
-            self.initial_tilt_timer.cancel()
-
-    def publish_tilt(self):
-        # 생성자에서 바로 발행하면 ROS discovery 전에 유실될 수 있다.
-        if (
-            self.tilt_publisher
-            .get_subscription_count()
-            == 0
-        ):
-            return
-
-        command = Float64()
-        command.data = math.radians(
-            CAMERA_TILT_COMMAND_DEG
-        )
-
-        self.tilt_publisher.publish(
-            command
-        )
-
-        # 최초 명령에서만 카메라 안정화 시간을 적용한다. 이후 주기적인
-        # 재발행 때문에 매번 영상 입력을 막아서는 안 된다.
-        if self.tilt_sent:
-            return
-
-        self.tilt_sent = True
-        self.camera_ready_at = (
-            time.monotonic()
-            + CAMERA_SETTLE_SEC
-        )
-
-        self.get_logger().info(
-            "Publishing camera tilt continuously: "
-            f"{CAMERA_TILT_COMMAND_DEG:.1f} deg "
-            f"({command.data:.6f} rad), "
-            f"period={CAMERA_TILT_COMMAND_PERIOD_SEC:.1f}s"
-        )
-
-    def on_image(self, message):
-
-        if not self.tilt_sent:
-            return
-
-        if (
-            time.monotonic()
-            < self.camera_ready_at
-        ):
-            return
-
-        encoded = np.frombuffer(
-            message.data,
-            dtype=np.uint8
-        )
-
-        frame = cv2.imdecode(
-            encoded,
-            cv2.IMREAD_COLOR
-        )
-
-        if frame is None:
-            self.get_logger().warning(
-                "Failed to decode simulator JPEG"
-            )
-            return
-
-        # depth=1 QoS이므로 처리 속도보다 카메라가 빠르면 오래된 프레임은
-        # 버리고 가장 최근 프레임을 처리한다.
-        self.frame = frame
-        self.frame_sequence += 1
-
 
 def process_frame(
     frame,
@@ -4153,303 +3873,3 @@ class YellowCenterlineDetector:
             hsv_roi,
             yellow_mask
         )
-
-
-def consume_cli_visualization_mode():
-    """Consume an optional ``off``/``gui`` positional argument before ROS."""
-
-    if len(sys.argv) < 2:
-        return VISUALIZATION_MODE_GUI
-
-    requested_mode = sys.argv[1].strip().lower()
-    if requested_mode not in (
-        VISUALIZATION_MODE_OFF,
-        VISUALIZATION_MODE_GUI
-    ):
-        # --ros-args 등 ROS 2 인자는 수정하지 않는다.
-        return VISUALIZATION_MODE_GUI
-
-    del sys.argv[1]
-    return requested_mode
-
-
-def main():
-    detector = YellowCenterlineDetector()
-
-    cli_visualization_mode = consume_cli_visualization_mode()
-    rclpy.init()
-    node = SimulatorCameraCapture()
-    planning_lane_topic = node.declare_parameter(
-        "planning_lane_topic",
-        PLANNING_LANE_TOPIC
-    ).value
-    planning_lane_publisher = node.create_publisher(
-        PlanningLaneResult,
-        planning_lane_topic,
-        PLANNING_QOS
-    )
-    # road_sem_node의 ~/latency와 같은 이름·스키마로 낸다 — 실증 중 지연이
-    # 어디서 나는지(카메라 디코드/인지/후처리 중 어느 쪽) bag 하나로 두 경로를
-    # 같이 비교할 수 있게. record_vehicle_session.sh가 -a로 전부 받으므로
-    # 이 토픽도 자동으로 bag에 남는다.
-    latency_publisher = node.create_publisher(String, "~/latency", 5)
-    visualization_mode = str(
-        node.declare_parameter(
-            "visualization_mode",
-            cli_visualization_mode
-        ).value
-    ).strip().lower()
-
-    if visualization_mode not in (
-        VISUALIZATION_MODE_OFF,
-        VISUALIZATION_MODE_GUI
-    ):
-        raise RuntimeError(
-            "visualization_mode must be 'off' or 'gui'"
-        )
-
-    show_gui = (
-        visualization_mode == VISUALIZATION_MODE_GUI
-    )
-    bev_map_x, bev_map_y = build_metric_bev_map()
-    # 흰 마스크는 ROI 높이만 만들기 때문에 원본 영상 기준 map_y를
-    # ROI 기준으로 한 번만 옮겨 프레임마다 전체 마스크 생성을 피한다.
-    white_bev_map_y = (
-        bev_map_y - float(ROI_Y_START)
-    ).astype(np.float32)
-    web_viewer = None
-
-    if show_gui:
-        web_gui_port = int(
-            node.declare_parameter(
-                "web_gui_port",
-                WEB_GUI_PORT
-            ).value
-        )
-        try:
-            web_viewer = BevWebViewer(
-                WEB_GUI_HOST,
-                web_gui_port
-            )
-        except OSError as error:
-            raise RuntimeError(
-                f"Cannot start BEV web GUI on port {web_gui_port}: "
-                f"{error}"
-            ) from error
-    deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
-    last_sequence = 0
-    processed_frames = 0
-    report_started_at = time.monotonic()
-    report_started_sequence = 0
-    processing_time_total_sec = 0.0
-    processing_time_max_sec = 0.0
-    visualization_time_total_sec = 0.0
-
-    node.get_logger().info(
-        f"Waiting for {CAMERA_TOPIC}; "
-        f"pitch model={CAMERA_PITCH_DOWN_DEG:.1f} deg; "
-        f"planning output={planning_lane_topic}; "
-        f"visualization={visualization_mode.upper()}"
-    )
-
-    if not show_gui:
-        node.get_logger().info(
-            "Timing mode: visualization calculations are disabled "
-            "(no color remap/JPEG/web server)"
-        )
-    else:
-        node.get_logger().info(
-            "BEV web GUI is ready on port "
-            f"{web_gui_port}; open PhysiCar MYAPP (/myapp/)"
-        )
-
-    try:
-        while rclpy.ok():
-            rclpy.spin_once(
-                node,
-                timeout_sec=0.01
-            )
-
-            if node.frame_sequence == last_sequence:
-                if (
-                    last_sequence == 0
-                    and time.monotonic() >= deadline
-                ):
-                    if not node.tilt_sent:
-                        raise RuntimeError(
-                            "No subscriber found on "
-                            f"{CAMERA_TILT_TOPIC}"
-                        )
-                    raise RuntimeError(
-                        "No valid JPEG received from "
-                        f"{CAMERA_TOPIC}"
-                    )
-                continue
-
-            # spin_once와 처리가 같은 스레드에서 실행되고 콜백은
-            # 기존 배열을 수정하지 않고 새 배열을 대입하므로 복사하지 않는다.
-            frame = node.frame
-            last_sequence = node.frame_sequence
-            processing_started_at = time.perf_counter()
-            hsv_roi = make_hsv_roi(frame)
-            yellow_mask = make_roi_color_mask(
-                hsv_roi,
-                YELLOW_LOW,
-                YELLOW_HIGH
-            )
-            result = detector.process(
-                frame,
-                last_sequence,
-                hsv_roi,
-                yellow_mask
-            )
-            drivable_bev = make_drivable_bev(
-                frame,
-                bev_map_x,
-                bev_map_y,
-                yellow_mask
-            )
-            drivable_center_path = extract_drivable_center_path(
-                drivable_bev
-            )
-            # 흰선은 GUI 전용 정보가 아니다. 시각화 OFF에서도 계산해
-            # 같은 프레임의 판단제어 메시지에 5개 경로를 포함한다.
-            white_bev, white_result = process_white_lanes(
-                hsv_roi,
-                bev_map_x,
-                white_bev_map_y,
-                drivable_bev
-            )
-            drivable_data = make_planning_drivable_data(
-                drivable_bev,
-                (bev_map_x >= 0.0) & (bev_map_y >= 0.0)
-            )
-            planning_message = make_planning_lane_message(
-                result,
-                drivable_data,
-                white_result
-            )
-            processing_time_sec = (
-                time.perf_counter()
-                - processing_started_at
-            )
-            processing_time_total_sec += processing_time_sec
-            processing_time_max_sec = max(
-                processing_time_max_sec,
-                processing_time_sec
-            )
-            planning_lane_publisher.publish(
-                planning_message
-            )
-
-            if show_gui:
-                visualization_started_at = time.perf_counter()
-                color_bev = render_color_bev_path(
-                    frame,
-                    result,
-                    bev_map_x,
-                    bev_map_y,
-                    drivable_bev,
-                    drivable_center_path,
-                    white_bev,
-                    white_result
-                )
-                web_viewer.publish(color_bev)
-                visualization_time_total_sec += (
-                    time.perf_counter()
-                    - visualization_started_at
-                )
-
-            processed_frames += 1
-
-            now = time.monotonic()
-            elapsed = now - report_started_at
-            if elapsed >= 1.0:
-                received_frames = max(
-                    0,
-                    last_sequence - report_started_sequence
-                )
-                dropped_frames = max(
-                    0,
-                    received_frames - processed_frames
-                )
-                camera_fps = received_frames / elapsed
-                output_fps = processed_frames / elapsed
-                average_processing_ms = (
-                    1000.0
-                    * processing_time_total_sec
-                    / processed_frames
-                )
-                maximum_processing_ms = (
-                    1000.0 * processing_time_max_sec
-                )
-                processing_capacity_fps = (
-                    1000.0 / average_processing_ms
-                    if average_processing_ms > 0.0
-                    else 0.0
-                )
-
-                node.get_logger().info(
-                    "Rates | "
-                    f"camera={camera_fps:.1f} FPS, "
-                    f"output={output_fps:.1f} FPS, "
-                    f"dropped={dropped_frames}"
-                )
-
-                if show_gui:
-                    average_visualization_ms = (
-                        1000.0
-                        * visualization_time_total_sec
-                        / processed_frames
-                    )
-                    visualization_text = (
-                        f"{average_visualization_ms:.2f} ms avg"
-                    )
-                else:
-                    visualization_text = "OFF"
-
-                node.get_logger().info(
-                    "Timing | "
-                    f"perception={average_processing_ms:.2f} ms avg/"
-                    f"{maximum_processing_ms:.2f} ms max, "
-                    f"capacity={processing_capacity_fps:.1f} FPS, "
-                    f"visualization={visualization_text}"
-                )
-                node.get_logger().info(
-                    "Result | "
-                    f"centroids={result.accepted_centroid_count}/"
-                    f"{result.raw_centroid_count}, "
-                    f"path={len(result.path)}, "
-                    "drivable_center="
-                    f"{bool(drivable_center_path)}, "
-                    f"corner={result.has_corner}, "
-                    f"confidence={result.confidence:.2f}"
-                )
-                latency_publisher.publish(String(data=json.dumps({
-                    "camera_fps": round(camera_fps, 2),
-                    "processed_fps": round(output_fps, 2),
-                    "dropped_frames": dropped_frames,
-                    "total_ms_avg": round(average_processing_ms, 2),
-                    "total_ms_max": round(maximum_processing_ms, 2),
-                })))
-                processed_frames = 0
-                report_started_at = now
-                report_started_sequence = last_sequence
-                processing_time_total_sec = 0.0
-                processing_time_max_sec = 0.0
-                visualization_time_total_sec = 0.0
-
-    except KeyboardInterrupt:
-        # rclpy의 SIGINT 처리기가 ROS context를 먼저 닫을 수 있으므로
-        # 종료 알림은 rosout publisher 대신 표준 출력으로 남긴다.
-        print("Ctrl+C detected", flush=True)
-    finally:
-        if web_viewer is not None:
-            web_viewer.close()
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
-
-
-if __name__ == "__main__":
-    main()

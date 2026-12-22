@@ -3,7 +3,7 @@ import math
 import pathlib
 import unittest
 
-from amet_perception.sim_truth import (
+from sim_truth import (
     SimTruthError,
     parse_objects,
     parse_vehicle_pose,

@@ -1,15 +1,4 @@
-# AMET 카메라 BEV·라이다 장애물 검출·판단제어 통합 설정
-
-sim_truth_publisher:
-  ros__parameters:
-    use_sim_time: true
-    sim_api_base: http://localhost/sim/api
-    vehicle_rate_hz: 20.0
-    objects_rate_hz: 5.0
-    request_timeout_sec: 0.5
-    frame_id: map
-    warn_period_sec: 5.0
-
+# 실차 카메라 자세와 공통 LiDAR·계획·제어. 도로 인식은 vehicle/road_sem.yaml 참고.
 camera_pose_hold:
   ros__parameters:
     tilt_down_deg: 15.0
@@ -19,25 +8,6 @@ camera_pose_hold:
     tilt_joint_sign: 0.0
     pan_joint_sign: 0.0
     joint_timeout_sec: 3.0
-
-amet_perception:
-  ros__parameters:
-    camera_topic: /camera/image_raw/compressed
-    scan_topic: /scan_filtered
-    odom_topic: /odom
-    output_topic: /amet/perception/state
-    publish_rate_hz: 10.0
-    sensor_timeout_sec: 0.5
-    # mock 은 이 노드가 유일한 PerceptionState 발행자라 valid 를 내야 e2e 가 성립한다.
-    # 설정 통합(084bae3) 때 mock 의 true 가 false 로 바뀌면서 mock_e2e 가 깨졌다 —
-    # e2e_probe 는 `state.valid` 를 본다.
-    placeholder_valid: true
-
-amet_bev_sim_capture:
-  ros__parameters:
-    planning_lane_topic: /amet/perception/planning_lane
-    visualization_mode: "off"
-    web_gui_port: 5000
 
 lidar_obstacle_detector:
   ros__parameters:
@@ -213,54 +183,3 @@ amet_planning_control:
     speed_corner_exit_confirm_frames: 3
     planned_lateral_acceleration_mps2: 0.80
     corner_approach_buffer_m: 0.10
-
-amet_mock_sensors:
-  ros__parameters:
-    camera_topic: /camera/image_raw/compressed
-    scan_topic: /scan_filtered
-    odom_topic: /odom
-    planning_lane_topic: /amet/perception/planning_lane
-    publish_rate_hz: 10.0
-    stop_after_sec: 0.0
-
-# road_source:=sem 으로 주행할 때 쓰는 값. cv(기본)로 돌 때는 이 노드가 뜨지 않으므로
-# 아무 영향이 없다. 값 근거는 config/vehicle/road_sem.yaml 과 같다.
-amet_road_sem:
-  ros__parameters:
-    camera_topic: /camera/image_raw/compressed
-    crop_top_px: 72
-    input_height: 192
-    input_width: 320
-    # ── 실차 카메라 보정 — **확정. 바꾸지 않는다** ──
-    # opencv/bev.py 의 기본값은 Gazebo 유도라 fx 가 30% 작고 시뮬 유효각은 17 도다.
-    # 그대로 두면 같은 bag 의 0.8 m 지점 도로 폭이 0.740 m 대신 1.040 m 로
-    # 나오고(규격 0.70), pitch 21 도에서는 반대로 0.562 m 로 좁아진다. 미터로
-    # 잰 값은 전부 이 축 위에 있으므로 섞으면 폭·전방거리·변화율 한계가 함께
-    # 틀린다. 아래는 실차 직선 5 장의 0.7 m 폭 분산을 최소화해 얻고 시각화로
-    # 육안 검증까지 마친 값이다(docs/camera-calibration.md).
-    # /camera/camera_info 는 전부 0 이라 쓰지 않는다.
-    bev_fx: 261.559
-    bev_fy: 261.559
-    bev_cx: 231.820
-    bev_cy: 169.603
-    bev_pitch_down_deg: 15.6
-    bev_camera_z_m: 0.1430
-    # 도로가 0.70~0.875 m 인데 기본 창이 ±0.50 m 라, 차가 조금만 치우쳐도
-    # 마스크가 도로 경계가 아니라 창 경계에 막힌다(0.8 m 지점 행의 99.8%).
-    # 판제가 라이다 장애물을 이 격자로 거르므로, 격자 밖은 "도로 아님"이 아니라
-    # 모름이다 — 좁으면 그 밖의 콘을 판단할 근거가 없다.
-    # 20260825 15° bag 2,160프레임: x=1.4 m 코너 경계 |y| p99=1.11 m.
-    # 전방은 노면 존재율과 모델 종방향 해상도가 급격히 떨어지는 1.40 m로 제한한다.
-    bev_y_half_width_m: 1.10
-    road_width_m: 0.70
-    min_road_width_m: 0.4
-    max_road_width_m: 1.1
-    # 실차 실측: threads=1 만 예산(66.7ms) 안에 든다. 2 이상은 스핀 대기로
-    # 급격히 느려진다(2: 52~114ms, 3~4: 120~160ms) — docs/vehicle-road-v3-test.md §4.
-    ncnn_threads: 1
-    # 모델이 gate 를 못 넘는 프레임에서 CV 로 떨어진다. 주행 중에는 켜 둔다 —
-    # 경로가 통째로 비는 것보다 낫다.
-    cv_fallback_enabled: true
-    publish_debug_image: false
-    # 시맨틱 마스크에서 다섯 경로(white_*)를 만들어 채운다.
-    publish_boundary_paths: true

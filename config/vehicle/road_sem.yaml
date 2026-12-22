@@ -2,24 +2,22 @@ amet_road_sem:
   ros__parameters:
     use_sim_time: false
     camera_topic: /camera/image_raw/compressed
-    # Shadow topic until the model and full-stack Pi gates pass.
+    # 단독 실행은 비교용 토픽, 통합 실행은 launch에서 planning_lane으로 변경한다.
     output_topic: /amet/perception/planning_lane_sem
     crop_top_px: 72
     input_height: 192
     input_width: 320
-    # ── 실차 카메라 보정 — **확정. 바꾸지 않는다** ──
-    # opencv/bev.py 의 기본값은 Gazebo 유도라 fx 가 30% 작고 시뮬 유효각은 17 도다.
-    # 그대로 두면 같은 bag 의 0.8 m 지점 도로 폭이 0.740 m 대신 1.040 m 로
-    # 나오고(규격 0.70), pitch 21 도에서는 반대로 0.562 m 로 좁아진다. 미터로
-    # 잰 값은 전부 이 축 위에 있으므로 섞으면 폭·전방거리·변화율 한계가 함께
-    # 틀린다. 아래는 실차 직선 5 장의 0.7 m 폭 분산을 최소화해 얻고 시각화로
-    # 육안 검증까지 마친 값이다(docs/camera-calibration.md).
-    # /camera/camera_info 는 전부 0 이라 쓰지 않는다.
+    # 실차 최종본 e902af5의 유효 투영값. 서보 명령 15°와 구분한다.
+    # camera_info가 비어 있던 실차 bag도 이 설정으로 처리한다.
     bev_fx: 261.559
     bev_fy: 261.559
     bev_cx: 231.820
     bev_cy: 169.603
     bev_pitch_down_deg: 15.6
+    # SDF 기하에서 유래한 기존 값. race_yuntae의 반올림값은 0.1076 m.
+    # 별도 실측값이 없어 기존 지면 투영을 보존한다.
+    bev_camera_x_m: 0.107583
+    bev_camera_y_m: 0.0
     bev_camera_z_m: 0.1430
     # 도로가 0.70~0.875 m 인데 기본 창이 ±0.50 m 라, 차가 조금만 치우쳐도
     # 마스크가 도로 경계가 아니라 창 경계에 막힌다(0.8 m 지점 행의 99.8%).
@@ -39,6 +37,4 @@ amet_road_sem:
     # threads=3~4: 120~160ms, max_gap 최대 472ms) — s2-runbook §6.6에서 예측한
     # 그대로다. docs/vehicle-road-v3-test.md §4 참고.
     ncnn_threads: 1
-    # 시맨틱 경계를 **그림자 토픽에만** 싣는다. HSV(bev_node)의 planning_lane 은
-    # 그대로다 — 두 소스를 나란히 두고 비교하는 것이 목적이다.
     publish_boundary_paths: true

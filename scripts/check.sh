@@ -18,6 +18,7 @@ if command -v shellcheck >/dev/null 2>&1; then
 fi
 
 python3 -m compileall -q src
+python3 -m unittest discover -s tools/perception/sim
 python3 - <<'PY'
 from pathlib import Path
 from xml.etree import ElementTree
@@ -67,6 +68,7 @@ if command -v colcon >/dev/null 2>&1 && [[ -f /opt/ros/jazzy/setup.bash ]]; then
   set -u
   colcon test --event-handlers console_direct+
   colcon test-result --verbose
+  python3 scripts/check_profiles.py
 else
   echo "ROS 2 Jazzy/colcon unavailable; completed structural quick checks."
   [[ "${mode}" == "--quick" ]] || {
