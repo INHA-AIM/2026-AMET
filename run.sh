@@ -61,7 +61,8 @@ _amet_run() (
   local -a child_pids=()
   local cleanup_started=false
 
-  # shellcheck disable=SC2317
+  # Invoked by the EXIT, INT and TERM traps in this subshell.
+  # shellcheck disable=SC2317,SC2329
   cleanup() {
     trap - EXIT INT TERM
     [[ "${cleanup_started}" == true ]] && return
@@ -70,7 +71,9 @@ _amet_run() (
       echo
       echo "AMET 노드를 정지합니다..."
       for pid in "${child_pids[@]}"; do
-        kill -0 "${pid}" 2>/dev/null && kill -INT "${pid}" 2>/dev/null || true
+        if kill -0 "${pid}" 2>/dev/null; then
+          kill -INT "${pid}" 2>/dev/null || true
+        fi
       done
       wait "${child_pids[@]}" 2>/dev/null || true
     fi
@@ -86,13 +89,10 @@ _amet_run() (
     *) echo "AMET_ENABLE_MOTION 은 true 또는 false 여야 합니다: ${enable_motion}" >&2; return 1 ;;
   esac
 
-  for pair in "AMET_ENABLE_AVOIDANCE:${AMET_ENABLE_AVOIDANCE:-}"; do
-    local name="${pair%%:*}" value="${pair#*:}"
-    if [[ -n "${value}" && "${value}" != "true" && "${value}" != "false" ]]; then
-      echo "${name} 은 true 또는 false 여야 합니다: ${value}" >&2
-      return 1
-    fi
-  done
+  case "${AMET_ENABLE_AVOIDANCE:-}" in
+    ""|true|false) ;;
+    *) echo "AMET_ENABLE_AVOIDANCE 은 true 또는 false 여야 합니다: ${AMET_ENABLE_AVOIDANCE}" >&2; return 1 ;;
+  esac
   case "${hsv_preset}" in
     measured|wontae) ;;
     *) echo "AMET_HSV_PRESET 은 measured 또는 wontae 여야 합니다: ${hsv_preset}" >&2; return 1 ;;
@@ -238,8 +238,8 @@ else
           source /opt/ros/jazzy/setup.bash
           # shellcheck disable=SC1091
           source install/setup.bash
-          export ROS_DOMAIN_ID="${AMET_TEST_ROS_DOMAIN_ID:-42}" ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-          exec ros2 launch amet_bringup amet.launch.py profile:=mock enable_motion:=false ;;
+          exec env ROS_DOMAIN_ID="${AMET_TEST_ROS_DOMAIN_ID:-42}" ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+            ros2 launch amet_bringup amet.launch.py profile:=mock enable_motion:=false ;;
       esac ;;
     *) echo "Unknown command. See ./run.sh help" >&2; exit 2 ;;
   esac
@@ -249,7 +249,7 @@ unset -f _amet_run
 # 여기서 반환값만 남기고 빠진다.
 if ((_amet_sourced)); then
   unset _amet_sourced
-  return "${_amet_status}" 2>/dev/null || true
+  return "${_amet_status}"
 else
   unset _amet_sourced
   exit "${_amet_status}"
