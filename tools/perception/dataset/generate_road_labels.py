@@ -107,13 +107,8 @@ def resolve_route(world_payload: dict) -> tuple[Path, RouteGeometry]:
 def configured_sim_pitch_down_deg() -> float:
     """Read the simulator camera command; it is the projection source of truth."""
 
-    # ``config/system.yaml`` is the canonical location after the camera/lidar/
-    # planning settings were consolidated.  The old per-profile path is still
-    # accepted so an older checkout, or a worktree holding recorded sessions,
-    # can regenerate labels without being updated first.
-    path = dataset_manifest.REPO_ROOT / "config" / "system.yaml"
-    if not path.is_file():
-        path = dataset_manifest.REPO_ROOT / "config" / "sim" / "system.yaml"
+    # 실차 카메라 설정 변경이 과거 시뮬 라벨에 영향을 주지 않도록 한다.
+    path = dataset_manifest.REPO_ROOT / "config" / "sim" / "system.yaml"
     if not path.is_file():
         raise SystemExit(f"camera settings not found: {path}")
     config = yaml.safe_load(path.read_text(encoding="utf-8"))

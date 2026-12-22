@@ -51,7 +51,6 @@ C++ 플래너와 제어기가 계산한 값은 `runs/replay/<세션>-*/commands.
 | `./run.sh build` | Jazzy에서 전체 워크스페이스 빌드 |
 | `./run.sh test` | 전체 빌드·테스트와 가상 입력 중단 후 정지 검사 |
 | `./run.sh mock` | 가상 센서와 별도 명령 토픽 `/amet/mock/cmd_vel` 사용 |
-| `./run.sh sim` | 외부 PhysiCar Gazebo와 브리지 필요. 대회 서비스 종료 후 미검증 |
 | `./run.sh vehicle` | 실차 환경에서 주행 차단 상태로 실행. 카메라 자세 명령은 발행 가능 |
 | `./run.sh vehicle --enable-motion` | 실차 주행 허용. 대회 설정상 초록 신호가 없어도 40초 후 출발 가능 |
 
@@ -59,10 +58,27 @@ C++ 플래너와 제어기가 계산한 값은 `runs/replay/<세션>-*/commands.
 센서 보정, 정지 장치, 신호 대기 조건을 다시 검증하세요. `AMET_START_TIMEOUT=-1`은
 초록 신호까지 기다립니다. 실차 인지는 Ultralytics와 NCNN 런타임도 필요합니다.
 
-`src/amet_bringup`에서 환경을 선택하고 인지와 계획·제어 패키지는 공통으로 사용합니다.
-실차의 시맨틱 카메라 보정은 `config/system.yaml`의 15.6°, 시뮬레이션은
-`config/sim/road_sem.yaml`과 BEV 기본값 17°를 사용합니다. 카메라 자세 명령 15°와
-영상 투영에 쓰는 유효각은 구분합니다. 구형 실차 CV 경로는 기존 21°를 유지합니다.
+## 설정과 데이터 구분
+
+| 용도 | 위치 | 적용 범위 |
+|---|---|---|
+| 실차 도로 인식 | [vehicle/road_sem.yaml](config/vehicle/road_sem.yaml) | 통합 실행과 단독 비교 실행의 공통 보정 |
+| 카메라 자세, LiDAR, 계획·제어 | [system.yaml](config/system.yaml) | 실차와 mock이 LiDAR 및 제어 설정을 공유 |
+| 가상 센서 시험 | [mock/system.yaml](config/mock/system.yaml) | 센서 입력과 시험용 인지 노드 |
+| 주최 측 시뮬 기록 | [sim](config/sim), [world](config/world) | 과거 라벨·월드 분석용. ROS 설치 대상에서 제외 |
+| 학습·평가 | [tools/perception](tools/perception), [모델 목록](models/manifest.yaml) | 실차와 시뮬 데이터로 학습한 `v4_real_mix` 사용 |
+
+`./run.sh vehicle`과 `ros2 launch amet_bringup amet.launch.py profile:=vehicle`은
+같은 도로 인식 노드와 [실차 보정](docs/camera-calibration.md)을 사용합니다.
+통합 실행은 `/amet/perception/planning_lane`, 단독 `road_sem.launch.py`는
+비교용 `/amet/perception/planning_lane_sem`으로 발행합니다.
+`run.sh`는 순항·최대 속도를 0.6·0.8 m/s로 지정합니다. launch를 직접 실행하면
+별도 지정이 없는 한 system.yaml의 0.5·1.0 m/s를 사용합니다.
+
+과거 시뮬 실행, 정답 발행기, 독립 CV 노드는 이전 통합 커밋 `e9abfe2`에서
+확인할 수 있습니다. `profile:=sim`과 `road_source:=cv`는 현재 지원하지 않습니다.
+모델의 도로 마스크가 유효하지 않을 때 사용하는 내부 CV 처리는 실차 투영을 공유합니다.
+이전 빌드의 실행 파일이나 설정이 남지 않도록 새 작업 폴더에서 빌드하세요.
 
 ## 아키텍처
 
@@ -110,112 +126,18 @@ source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 colcon build --symlink-install
 source install/setup.bash
-ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py enable_motion:=false
+./run.sh mock
 ```
 
-시뮬레이터나 실차에서 실행할 때도 전체 파이프라인 검증이 끝나기 전까지
-`enable_motion:=false`를 유지합니다.
+## 기록을 다시 분석할 때
 
-```bash
-./run.sh sim
-```
-
-## 카메라 데이터 수집
-
-`tools/perception/data_collection/`에는 `/camera/image_raw/compressed` ROS 2
-토픽([interfaces](docs/interfaces.md) 참고)을 구독해 raw 프레임을 저장하는 도구가
-두 가지 있다. 스크립트를 실행하면 바로 수집이 시작되며, 종료하려면 `Ctrl+C`를
-누른다.
-
-- `collect_video.py` — 프레임을 mp4 영상 한 파일로 저장. 훑어보기/기록용으로 가볍다.
-- `collect_frames.py` — 프레임을 개별 이미지 파일로 저장(원본 압축 바이트를
-  디코드·재인코딩 없이 그대로 기록해 mp4 대비 화질 손실이 없다). 라벨링 등
-  프레임 단위 정밀도가 필요할 때 사용.
-
-ROS 2 노드이므로 실행 전에 ROS 2 환경이 sourced 되어 있어야 한다
-(`source /opt/ros/jazzy/setup.bash`, 필요 시 워크스페이스 `install/setup.bash`도).
-`rclpy`, `sensor_msgs`는 pip 패키지가 아니라 ROS 2 설치에 포함되어 있다.
-
-설치 (pip 의존성만):
-
-```bash
-pip install -r tools/perception/data_collection/requirements.txt
-```
-
-실행:
-
-```bash
-source /opt/ros/jazzy/setup.bash
-python tools/perception/data_collection/collect_video.py    # mp4로 저장
-python tools/perception/data_collection/collect_frames.py   # 개별 이미지로 저장
-```
-
-카메라 토픽(`CAMERA_TOPIC`), 저장 폴더(`OUTPUT_DIR`), 수집 FPS(`FPS`)는 각
-스크립트 상단의 설정 값을 수정해서 바꿀 수 있다.
-
-수집 결과물은 파일/폴더명에 수집 시각이 포함되어 여러 사람이 같은 폴더에
-저장해도 덮어쓰지 않는다. 저장 위치는 레포 안의 `data/captures/` 이며 Git에는
-커밋하지 않는다. **데이터가 저장되는 곳은 `data/` 하나뿐이고**, 하위 폴더의 역할과
-로컬 PC로 내보내는 방법은 [`data/README.md`](data/README.md)에 정리돼 있다.
-
-```text
-data/captures/
-  collected_video_YYYYMMDD_HHMMSS.mp4       # collect_video.py 실행마다 1개
-  frames/
-    collected_frames_YYYYMMDD_HHMMSS/       # collect_frames.py 실행마다 폴더 1개
-      frame_000001.jpg
-      frame_000002.jpg
-      ...
-```
-
-수집이 끝나면(Ctrl+C 종료 포함) `docs/perception-workflow.md`의 데이터 수집
-컨벤션에 따라 `data/manifest.yaml`에 수집본 메타데이터(ID, 시각, 수집자,
-Git commit, 저장 경로, FPS, 프레임 수 등)가 자동으로 기록된다. `scenario`와
-`environment` 항목은 `collect_*.py` 에서는 자동으로 채울 수 없어 `TODO` 로 남으므로 직접
-채워 넣는다(세션 녹화 → `generate_labels.py` 경로는 `meta.json` 에서 자동으로 채운다).
-**이 파일은 Git 추적 대상이라 수집 직후 커밋해야** 다음 사람의 `git pull` 이 막히지 않는다. 두 스크립트 모두 이 등록 로직을
-`tools/perception/data_collection/dataset_manifest.py` 공용 모듈로 공유한다.
-
-### 자동 라벨용 동기 수집 (S2)
-
-위 프레임 덤프는 **사진만** 남긴다. 라벨을 손으로 찍지 않고 투영으로 자동 생성하려면
-사진마다 **그때의** 카메라 각도·차량 pose·물체 pose 가 같이 있어야 한다. 그래서 bag 으로
-묶는 경로를 따로 둔다.
-
-```bash
-# 터미널 1·2·3
-ros2 run amet_perception camera_pose_hold    --ros-args --params-file config/system.yaml
-ros2 run amet_perception sim_truth_publisher --ros-args --params-file config/system.yaml
-SCENARIO="설명" ./tools/perception/data_collection/record_session.sh
-```
-
-수집한 bag 이 라벨 생성에 쓸 수 있는 상태인지 검사:
-
-```bash
-python3 tools/perception/data_collection/check_bag.py <세션>/bag
-```
-
-> **시뮬에서 처음 돌린다면 [S2 실증 runbook](docs/perception-s2-runbook.md) 을 먼저 읽으세요.**
-> 이 파이프라인은 ROS 2 와 시뮬레이터가 없는 환경에서 작성돼서, `ros2 topic echo` 의 출력
-> 형식과 20 Hz HTTP 폴링 유지 여부 등 **실측으로만 확인되는 가정**이 남아 있습니다.
-> runbook 의 §4 에 확인 명령과 보고 양식이 있습니다.
-
-### 투영 기반 자동 라벨 생성 (S3)
-
-`check_bag.py` 를 통과한 bag 하나를 YOLO 학습용 `images/`+`labels/` 로 변환한다. 프레임마다
-가장 가까운 시각의 차량 pose·카메라 각도·물체 pose 를 찾아 물체의 3D 바운딩박스를 이미지에
-투영해서 라벨을 계산한다 — 사람이 손으로 박스를 그리지 않는다.
-
-```bash
-python3 tools/perception/dataset/generate_labels.py <세션 디렉터리>
-```
-
-기본적으로 `<세션>/dataset/images/`, `<세션>/dataset/labels/`, `classes.txt` 를 만든다.
-매칭 간격이 `--max-gap-ms`(기본 100ms)를 넘는 프레임은 라벨 위치 오차가 커서 건너뛴다.
-
-**알려진 가정 (아직 눈으로 검증 안 됨, S4 대상)**: pan 은 항상 0 으로 가정, 물체 pose 의
-`z` 를 물체 중심으로 가정(콘은 실측 확인, 다른 물체는 다를 수 있음). 투영 좌표계 변환
-자체는 `tools/perception/dataset/test_camera_projection.py` 로 유닛 테스트돼 있다.
+- 실차 영상과 주행 세션은 [실차 기록 목록](docs/vehicle-bag-inventory.md)을 참고하세요.
+  [실차 수집 도구](tools/perception/vehicle_logging)는 카메라 자세를 명령할 수 있습니다.
+- 시뮬 bag의 정답 토픽을 읽는 [라벨 생성 도구](tools/perception/dataset/generate_labels.py)와
+  [도로 라벨 생성 도구](tools/perception/dataset/generate_road_labels.py)는 오프라인 분석용입니다.
+  [시뮬 데이터 안내](tools/perception/sim/README.md)에 원본 코드와 경로가 있습니다.
+- 세션을 구별할 때는 백업의 `data/sessions.csv`에서 `profile` 열을 확인하세요.
+  시뮬 세션도 기록된 경로가 있으면 `./run.sh replay`로 검토할 수 있습니다.
 
 ## 설계 문서와 대회 당시 기록
 
@@ -227,34 +149,8 @@ python3 tools/perception/dataset/generate_labels.py <세션 디렉터리>
 - [개발 지침](docs/development.md)
 - [인지 파트 개발 지침](docs/perception-workflow.md)
 - [인지 학습 파이프라인 입문](docs/perception-primer.md) — 학습 모델이 처음이라면
-- [S2 수집 실증 runbook](docs/perception-s2-runbook.md) — 시뮬에서 처음 돌릴 때
+- [S2 수집 실증 runbook](docs/perception-s2-runbook.md) — 대회 당시 시뮬 수집 기록
 - [Binary Road Sem runbook](docs/perception-road-sem-runbook.md) — 자동라벨·학습·shadow·sim2real
 - [race-seunghyun final handoff](docs/race-seunghyun-handoff.md) — 최종 실차 코드·검증·rollback 요약
 - [Planning/control runbook](docs/planning-control-runbook.md) — PP·회피·속도계획·실차 시험 절차
 - [시뮬레이터 및 실차 운영 지침](docs/operations.md)
-
-## 차선 검출 코드
-
-source /opt/ros/jazzy/setup.bash
-
-colcon build --symlink-install \
- --packages-up-to amet_perception
-
-source /opt/ros/jazzy/setup.bash
-source ~/physicar_ws/install/setup.bash
-
-python3 -m amet_perception.opencv.bev
-
-## 전역 경로 추종 코드
-
-source /opt/ros/jazzy/setup.bash
-
-colcon build --symlink-install \
- --packages-up-to amet_planning_control
-
-source /opt/ros/jazzy/setup.bash
-source ~/physicar_ws/install/setup.bash
-
-ros2 run amet_planning_control control_node \
- --ros-args \
- --params-file config/system.yaml

@@ -21,7 +21,9 @@ def _launch_nodes(context):
     raw_start_camera_pose_hold = LaunchConfiguration(
         "start_camera_pose_hold"
     ).perform(context)
-    if profile not in {"mock", "sim", "vehicle"}:
+    if road_source != "sem":
+        raise RuntimeError(f"unsupported road source: {road_source}")
+    if profile not in {"mock", "vehicle"}:
         raise RuntimeError(f"unsupported AMET profile: {profile}")
     if traffic_light_source not in {"off", "roi", "wontae"}:
         raise RuntimeError(f"unsupported traffic_light_source: {traffic_light_source}")
@@ -83,17 +85,8 @@ def _launch_nodes(context):
                 f"{raw_camera_confirmation}")
         lidar_overrides["require_camera_confirmation"] = raw_camera_confirmation == "true"
 
-    # road_source 로 **정확히 하나만** 띄운다. 둘 다 띄우면 같은 planning_lane 토픽에
-    # 발행자가 둘 붙어 판제가 두 소스의 메시지를 번갈아 받는다 — 어느 쪽보다도 나쁘다.
-    #
-    #   cv  : bev_node (HSV 흰선·노란선). **기본값이고 지금까지의 동작 그대로다**
-    #   sem : road_sem_node (학습 마스크). 같은 계약에 다섯 경로까지 채운다
-    #
-    # bev_node 는 planning_lane 말고 **/camera/tilt 도 발행**한다. sem 으로 바꾸면
-    # 그게 사라지므로 camera_pose_hold 를 대신 띄운다 — 카메라 각도가 안 잡히면
-    # 지면 투영과 BEV 가 통째로 어긋난다.
-    if road_source == "sem":
-        road_config = config.parent / "sim" / "road_sem.yaml" if profile == "sim" else config
+    if profile == "vehicle":
+        road_config = config.parent / "vehicle" / "road_sem.yaml"
         if not road_config.is_file():
             raise RuntimeError(f"road configuration not found: {road_config}")
         camera_nodes = [
@@ -120,35 +113,23 @@ def _launch_nodes(context):
                 parameters=[str(config)],
             ))
     else:
-        camera_nodes = [
-            Node(
-                package="amet_perception",
-                executable="bev_node",
-                name="amet_bev_sim_capture",
-                output="screen",
-                parameters=[str(config), {"bev_pitch_down_deg": 21.0 if profile == "vehicle" else 17.0}],
-            )
-        ]
-    if profile == "mock":
-        # mock 은 센서를 흉내 내는 것이지 인지를 대신하는 게 아니다. 두 노드를 **함께**
-        # 띄운다 — mock_sensors 가 카메라/스캔/odom/lane 을 내고, perception_node 가
-        # 그걸 받아 `/amet/perception/state` 를 낸다.
-        # 한때 교체로 바뀌면서 state 를 낼 노드가 사라져 mock_e2e 가 깨졌다
-        # (2026-08-25: e2e_probe 가 `state=False` 로 잡았다).
+        mock_config = config.parent / "mock" / "system.yaml"
+        if not mock_config.is_file():
+            raise RuntimeError(f"mock configuration not found: {mock_config}")
         camera_nodes = [
             Node(
                 package="amet_bringup",
                 executable="amet_mock_sensors",
                 name="amet_mock_sensors",
                 output="screen",
-                parameters=[str(config), {"stop_after_sec": mock_stop_after}],
+                parameters=[str(mock_config), {"stop_after_sec": mock_stop_after}],
             ),
             Node(
                 package="amet_perception",
                 executable="perception_node",
                 name="amet_perception",
                 output="screen",
-                parameters=[str(config)],
+                parameters=[str(mock_config)],
             ),
         ]
 
@@ -211,12 +192,9 @@ def generate_launch_description():
         [
             DeclareLaunchArgument(
                 "road_source",
-                default_value="cv",
-                choices=["cv", "sem"],
-                description=(
-                    "planning_lane 을 낼 소스. 기본 cv 는 지금까지의 동작 그대로이고, "
-                    "sem 은 학습 마스크에서 다섯 경로까지 채운다"
-                ),
+                default_value="sem",
+                choices=["sem"],
+                description="Vehicle semantic road recognition with internal CV fallback",
             ),
             DeclareLaunchArgument(
                 "road_model_path",
@@ -233,8 +211,7 @@ def generate_launch_description():
                 description=(
                     "출발선 GO 신호 소스. wontae=원태의 룰베 검출기(기본), "
                     "roi=승현의 고정 ROI 검출기(green_flag_roi->green_flag로 "
-                    "remap), off=신호등 노드 없이(start_timeout_sec:=0 과 "
-                    "같이 쓰지 않으면 판제가 GO를 영원히 못 받는다)"
+                    "remap), off=신호등 노드 없이 실행. 기본 타임아웃 40초 후 출발 가능"
                 ),
             ),
             DeclareLaunchArgument(
@@ -257,9 +234,9 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "profile",
-                default_value="sim",
-                choices=["mock", "sim", "vehicle"],
-                description="Select mock inputs, simulation camera or vehicle calibration",
+                default_value="vehicle",
+                choices=["mock", "vehicle"],
+                description="Vehicle sensors or isolated mock inputs",
             ),
             DeclareLaunchArgument(
                 "enable_motion",
@@ -297,7 +274,7 @@ def generate_launch_description():
                 "require_camera_confirmation", default_value="",
                 choices=["", "true", "false"],
                 description=(
-                    "비우면 config/system.yaml 값(true) 그대로. false로 주면 카메라 "
+                    "비우면 config/system.yaml 값(false) 그대로. false로 주면 카메라 "
                     "검출기(detector.launch.py) 없이 LiDAR 단독 장애물 회피를 켠다 — "
                     "실환경에서 라바콘과 다른 물체를 구분 못 하니 빠른 테스트용으로만"
                 ),

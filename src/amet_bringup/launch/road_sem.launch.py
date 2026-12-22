@@ -15,16 +15,13 @@ def generate_launch_description():
     return LaunchDescription([
         SetEnvironmentVariable("OMP_WAIT_POLICY", "passive"),
         DeclareLaunchArgument(
-            "profile", default_value="sim", choices=["sim", "vehicle", "mock"]
+            "profile", default_value="vehicle", choices=["vehicle"]
         ),
-        # 기본은 레포에 들어 있는 real_mix_v1 이다 (실차 40% + 시뮬 60% 혼합 학습).
-        # 다른 모델을 쓰려면 model_path:=… 로 덮어쓴다. share 로 설치되므로
-        # 실행 위치와 빌드 방식에 상관없이 풀린다.
         DeclareLaunchArgument(
             "model_path",
             default_value=PathJoinSubstitution([
                 FindPackageShare("amet_bringup"),
-                "models", "road_segmentation", "real_mix_v1", "best_ncnn_model",
+                "models", "road_segmentation", "v4_real_mix", "best_ncnn_model",
             ]),
             description="YOLO26 semantic *_ncnn_model directory",
         ),

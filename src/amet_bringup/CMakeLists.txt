@@ -20,9 +20,10 @@ install(
   DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../models/road_segmentation/"
   DESTINATION share/${PROJECT_NAME}/models/road_segmentation
 )
-install(
-  DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../config/"
-  DESTINATION share/${PROJECT_NAME}/config
-)
+# Keep simulation labels, routes and historical parameters out of the ROS install.
+set(AMET_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/../../config")
+install(FILES "${AMET_CONFIG}/system.yaml" DESTINATION share/${PROJECT_NAME}/config)
+install(DIRECTORY "${AMET_CONFIG}/vehicle" "${AMET_CONFIG}/mock"
+  DESTINATION share/${PROJECT_NAME}/config)
 
 ament_package()

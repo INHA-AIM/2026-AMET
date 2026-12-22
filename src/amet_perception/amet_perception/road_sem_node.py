@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from contextlib import suppress
@@ -25,6 +26,31 @@ from amet_perception.road_sem_core import (
     restore_crop_mask,
     validate_drivable_bev,
 )
+
+
+def apply_vehicle_calibration(declare):
+    """Require the full vehicle projection before loading the model or starting ROS I/O."""
+    values = {}
+    for key in ("fx", "fy", "cx", "cy", "pitch_down_deg", "camera_x_m",
+                "camera_y_m", "camera_z_m", "y_half_width_m"):
+        name = "bev_" + key
+        value = float(declare(name, math.nan).value)
+        if not math.isfinite(value):
+            raise ValueError(f"{name} missing or invalid in vehicle/road_sem.yaml")
+        values[key] = value
+
+    if min(values[k] for k in ("fx", "fy", "camera_z_m")) <= 0:
+        raise ValueError("focal lengths and camera height must be positive")
+    if not (0 <= values["cx"] < lane_cv.IMAGE_WIDTH and 0 <= values["cy"] < lane_cv.IMAGE_HEIGHT):
+        raise ValueError("principal point outside the camera image")
+    if not 0 < values["pitch_down_deg"] < 90:
+        raise ValueError("expected downward pitch in (0, 90) degrees")
+
+    # Validate the extent before changing the shared projection.
+    lane_cv.apply_bev_extent(values["y_half_width_m"])
+    lane_cv.apply_camera_intrinsics(values["fx"], values["fy"], values["cx"], values["cy"])
+    lane_cv.apply_camera_pose(values["pitch_down_deg"], values["camera_z_m"],
+                              x_m=values["camera_x_m"], y_m=values["camera_y_m"])
 
 
 class RoadSemNode(Node):
@@ -52,6 +78,8 @@ class RoadSemNode(Node):
         if not 0 <= self._crop_top < 360:
             raise SystemExit("crop_top_px must be in [0, 359]")
 
+        apply_vehicle_calibration(parameter)
+
         threads = int(parameter("ncnn_threads", 2).value)
         available, detail = cpu_budget.effective_cpus()
         if threads <= 0:
@@ -78,8 +106,6 @@ class RoadSemNode(Node):
 
         # Path and drivable grid must share one exact vehicle-frame projection.
         # 시맨틱 마스크에서 5개 track role을 만들어 planning 토픽에 실어 보낸다.
-        # HSV 를 만드는 bev_node 의 /amet/perception/planning_lane 은 건드리지 않는다 —
-        # 두 소스를 같은 계약으로 나란히 두고 비교하는 것이 목적이다.
         self._corridor_width = float(parameter("road_width_m", 0.70).value)
         if not 0.40 <= self._corridor_width <= 1.0:
             raise SystemExit("road_width_m must be in [0.40, 1.0]")
@@ -87,28 +113,6 @@ class RoadSemNode(Node):
             parameter("publish_boundary_paths", True).value
         )
 
-        # Reuse the established map instead of maintaining a second calibration.
-        # 실차 보정을 **맵을 만들기 전에** 주입한다. bev.py 기본값은 Gazebo
-        # 유도라 fx 가 30% 작고 피치가 실차와 다르다 — 그대로 두면 같은 bag 의
-        # 0.8 m 지점 도로 폭이 0.740 m 대신 1.040 m 로 나온다(규격 0.70).
-        # ground_to_pixel 과 road_boundary 의 역투영도 같은 전역을 읽으므로,
-        # 여기서 한 번 주입하면 경계 추출과 BEV 격자가 같은 좌표계에 놓인다.
-        lane_cv.apply_camera_intrinsics(
-            float(parameter("bev_fx", lane_cv.FX).value),
-            float(parameter("bev_fy", lane_cv.FY).value),
-            float(parameter("bev_cx", lane_cv.CX).value),
-            float(parameter("bev_cy", lane_cv.CY).value),
-        )
-        # 가로 폭을 넓히면 도로가 창이 아니라 도로 경계에서 끝나고, 판제가
-        # 라이다 장애물을 road 격자로 거를 때 판단할 근거가 생긴다. remap 이
-        # 0.021 -> 0.030 ms 라 예산에 영향이 없다.
-        lane_cv.apply_bev_extent(
-            float(parameter("bev_y_half_width_m", abs(lane_cv.BEV_Y_MAX)).value))
-        lane_cv.apply_camera_pose(
-            float(parameter("bev_pitch_down_deg",
-                            float(lane_cv.CAMERA_PITCH_DOWN_DEG)).value),
-            float(parameter("bev_camera_z_m", float(lane_cv.CAMERA_Z)).value),
-        )
         self._map_x, self._map_y = lane_cv.build_metric_bev_map()
         self._visible_bev = (self._map_x >= 0.0) & (self._map_y >= float(self._crop_top))
         self._centerline = lane_cv.YellowCenterlineDetector()
@@ -141,13 +145,9 @@ class RoadSemNode(Node):
             f"road Sem ready: {self._camera_topic} -> "
             f"{self._output_topic if self._publisher is not None else 'visualization-only'}; "
             f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, threads={threads}, "
-            # 보정과 BEV 폭을 배너에 찍는다. 이 값들은 config 에서 오는데 어느
-            # config 가 실렸는지는 로그 말고 확인할 방법이 없다 — amet.launch.py 는
-            # config/system.yaml 을, road_sem.launch.py 는 config/<profile>/road_sem.yaml
-            # 을 준다. 시뮬 기본값(fx 201.4, pitch 21)이 찍히면 실차 보정이 안 실린 것이다.
             f"bev=(fx={lane_cv.FX:.1f}, cx={lane_cv.CX:.1f}, "
             f"pitch={float(lane_cv.CAMERA_PITCH_DOWN_DEG):.1f}deg, "
-            f"z={float(lane_cv.CAMERA_POSITION[2]):.4f}m, "
+            f"camera_xyz={lane_cv.CAMERA_POSITION.tolist()}, "
             f"x={lane_cv.BEV_X_MIN:.2f}..{lane_cv.BEV_X_MAX:.2f}m, "
             f"y=+-{abs(lane_cv.BEV_Y_MAX):.2f}m)"
         )
