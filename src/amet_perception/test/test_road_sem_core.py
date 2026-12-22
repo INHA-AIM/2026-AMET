@@ -7,6 +7,7 @@ from amet_perception.road_sem_core import (
     BevGeometry,
     boundary_error_samples,
     build_metric_bev_map,
+    encode_drivable_grid_values,
     keep_vehicle_connected,
     restore_crop_mask,
     validate_drivable_bev,
@@ -57,14 +58,27 @@ class BevTest(unittest.TestCase):
         self.assertTrue(valid, reason)
 
     def test_boundary_errors_report_outward_expansion(self):
-        truth = np.zeros((370, 200), np.uint8)
+        geometry = BevGeometry()
+        truth = np.zeros((geometry.height, geometry.width), np.uint8)
         pred = np.zeros_like(truth)
-        truth[:, 60:140] = 255
-        pred[:, 50:150] = 255
+        centre = geometry.width // 2
+        truth[:, centre - 40:centre + 40] = 255
+        pred[:, centre - 50:centre + 50] = 255
         samples = boundary_error_samples(pred, truth)
         self.assertTrue(samples)
         self.assertTrue(all(item["left_outward_m"] > 0 for item in samples))
         self.assertTrue(all(item["right_outward_m"] > 0 for item in samples))
+
+    def test_drivable_grid_preserves_camera_unknown(self):
+        # BEV rows: far->near; columns: left->right.
+        drivable = np.array([[255, 0], [0, 255]], dtype=np.uint8)
+        visible = np.array([[255, 255], [0, 255]], dtype=np.uint8)
+        values = encode_drivable_grid_values(drivable, visible, 2, 2)
+        # Vehicle grid rows: right->left; columns: near->far.
+        np.testing.assert_array_equal(
+            values,
+            np.array([[0, 100], [-1, 0]], dtype=np.int8),
+        )
 
 
 if __name__ == "__main__":

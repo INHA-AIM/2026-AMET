@@ -10,6 +10,7 @@ __pycache__/
 .env
 .idea/
 .vscode/
+compose.override.yaml
 # 데이터는 전부 data/ 아래에 둔다 (규칙: data/README.md).
 # 추적하는 것은 목록(manifest)·규칙(README)·작은 테스트 fixture 뿐이고,
 # 실체(sessions/ captures/ training/ exports/)는 전부 제외한다.

@@ -1,3 +1,4 @@
+import json
 import math
 import sys
 import threading
@@ -19,8 +20,9 @@ from rclpy.qos import (
     QoSReliabilityPolicy,
 )
 from sensor_msgs.msg import CompressedImage
-from std_msgs.msg import Float64
-from visualization_msgs.msg import MarkerArray
+from std_msgs.msg import Float64, String
+
+from amet_perception.road_sem_core import encode_drivable_grid_values
 
 
 # ============================================================
@@ -83,6 +85,33 @@ FY = FX
 
 CX = IMAGE_WIDTH / 2.0
 CY = IMAGE_HEIGHT / 2.0
+
+
+def apply_camera_intrinsics(fx, fy=None, cx=None, cy=None):
+    """지면 투영에 쓸 내참을 **실행 시** 바꾼다. 기본값은 그대로 둔다.
+
+    위 상수는 Gazebo 에서 유도한 **시뮬 카메라** 값이다. 실차는 다르다:
+
+        fx  201.39 -> 261.559   (+30%)
+        cx  240.0  -> 231.820
+        cy  180.0  -> 169.603
+
+    fx 가 30% 틀리면 같은 픽셀이 30% 다른 각도를 뜻한다. 곧고 평행한 경계가
+    BEV 에서 **V 자로 벌어지는 것**이 그 증상이다.
+
+    ``ground_to_pixel`` · ``build_metric_bev_map`` · ``road_boundary`` 의
+    이미지 역투영이 모두 이 값을 **호출 시점에 전역으로 읽는다.** 그래서 BEV
+    맵을 만들기 **전에** 부르면 된다. 부르지 않으면 기존 값이 유지되므로 지금
+    호출자는 영향이 없다.
+    """
+    global FX, FY, CX, CY
+    FX = float(fx)
+    FY = float(fy if fy is not None else fx)
+    if cx is not None:
+        CX = float(cx)
+    if cy is not None:
+        CY = float(cy)
+    return (FX, FY, CX, CY)
 
 
 # ============================================================
@@ -163,12 +192,12 @@ CAMERA_Z = 0.138362
 # ============================================================
 
 YELLOW_LOW = np.array(
-    [0, 76, 90],
+    [0, 69, 158],
     dtype=np.uint8
 )
 
 YELLOW_HIGH = np.array(
-    [24, 255, 255],
+    [18, 255, 255],
     dtype=np.uint8
 )
 
@@ -176,12 +205,12 @@ YELLOW_HIGH = np.array(
 # 이 범위는 line1 검출에는 사용하지 않고, line1과 연결되는 line2 후보를
 # 찾을 때만 제한적으로 사용한다.
 DISTANT_YELLOW_LOW = np.array(
-    [0, 45, 55],
+    [0, 55, 100],
     dtype=np.uint8
 )
 
 DISTANT_YELLOW_HIGH = np.array(
-    [52, 255, 255],
+    [18, 255, 255],
     dtype=np.uint8
 )
 
@@ -247,10 +276,10 @@ WHITE_ROAD_CONTACT_KERNEL = cv2.getStructuringElement(
 # ============================================================
 
 BEV_X_MIN = 0.15
-BEV_X_MAX = 2.00
+BEV_X_MAX = 1.40
 
-BEV_Y_MIN = -0.50
-BEV_Y_MAX = 0.50
+BEV_Y_MIN = -1.10
+BEV_Y_MAX = 1.10
 
 # 컬러 BEV는 디버그 화면이 켜졌을 때만 생성한다.
 # visualization_mode=off이면 remap, JPEG 인코딩, 웹 전송을 모두
@@ -291,29 +320,44 @@ DRIVABLE_HEIGHT = int(round(
 ))
 DRIVABLE_MIN_COVERAGE = 0.5
 
+
+def apply_bev_extent(y_half_width_m):
+    """Set the BEV lateral half-width before building the metric map.
+
+    실차 기본은 전방 0.15~1.40 m, 좌우 ±1.10 m 다. 코너 경계 p99가
+    |y|=1.11 m까지 도달한 실차 15도 bag 분석을 반영했다.
+
+    좁은 창은 두 가지를 못 하게 한다.
+
+    첫째, 도로가 0.70~0.875 m 인데 창이 1.00 m 라 차가 조금만 치우쳐도 마스크가
+    도로 경계가 아니라 **창 경계**에 막힌다. 20260825_113518_practice1 에서
+    0.8 m 지점 행의 99.8% 가 그랬다.
+
+    둘째, 판제가 라이다 장애물을 road 격자로 거를 때 격자 밖은 "도로 아님"이
+    아니라 **모름**이다. 창이 ±0.50 m 면 그 밖의 콘을 판단할 근거가 없다.
+
+    비용은 거의 없다. remap 이 ±0.50 에서 0.021 ms, ±0.85 에서 0.030 ms 이고
+    (프레임 예산 66.7 ms, road_sem NCNN 이 그중 40~46 ms), 판제로 가는 1 cm
+    격자가 18.5 KB 에서 31.5 KB 로 는다.
+
+    ``build_metric_bev_map`` 과 ``make_planning_drivable_data`` 가 이 값들을
+    호출 시점에 읽으므로, BEV 맵을 만들기 **전에** 부른다. 부르지 않으면 기존
+    호출자는 영향이 없다.
+    """
+    global BEV_Y_MIN, BEV_Y_MAX, BEV_WIDTH
+    global DRIVABLE_Y_MIN_M, DRIVABLE_HEIGHT
+    half = float(y_half_width_m)
+    if not 0.30 <= half <= 1.50:
+        raise ValueError(f"bev_y_half_width_m must be in [0.30, 1.50], got {half}")
+    BEV_Y_MIN = -half
+    BEV_Y_MAX = +half
+    BEV_WIDTH = int(round((BEV_Y_MAX - BEV_Y_MIN) / BEV_RESOLUTION))
+    DRIVABLE_Y_MIN_M = BEV_Y_MIN
+    DRIVABLE_HEIGHT = int(round((BEV_Y_MAX - BEV_Y_MIN) / DRIVABLE_RESOLUTION_M))
+    return (BEV_Y_MIN, BEV_Y_MAX, BEV_WIDTH, DRIVABLE_HEIGHT)
+
 VISUALIZATION_MODE_OFF = "off"
 VISUALIZATION_MODE_GUI = "gui"
-VISUALIZATION_SOURCE_CAMERA = "camera"
-VISUALIZATION_SOURCE_PLANNING_DEBUG = "planning_debug"
-PLANNING_DEBUG_TOPIC = "/amet/planning/debug_markers"
-LEFT_BOUNDARY_MARKER_NAMESPACE = "00_road_edge_left"
-RIGHT_BOUNDARY_MARKER_NAMESPACE = "00_road_edge_right"
-REFERENCE_PATH_MARKER_NAMESPACE = "01_reference_perception"
-LOOKAHEAD_TARGET_MARKER_NAMESPACE = "05_lookahead_target"
-DRIVING_MODE_MARKER_NAMESPACE = "06_driving_mode"
-SIM_PATH_VIEW_X_MIN = -0.25
-SIM_PATH_VIEW_X_MAX = 4.00
-SIM_PATH_VIEW_Y_MIN = -4.00
-SIM_PATH_VIEW_Y_MAX = 4.00
-SIM_PATH_VIEW_RESOLUTION = 0.02
-SIM_PATH_VIEW_WIDTH = int(round(
-    (SIM_PATH_VIEW_Y_MAX - SIM_PATH_VIEW_Y_MIN)
-    / SIM_PATH_VIEW_RESOLUTION
-))
-SIM_PATH_VIEW_HEIGHT = int(round(
-    (SIM_PATH_VIEW_X_MAX - SIM_PATH_VIEW_X_MIN)
-    / SIM_PATH_VIEW_RESOLUTION
-))
 WEB_GUI_HOST = "0.0.0.0"
 WEB_GUI_PORT = 5000
 WEB_GUI_JPEG_QUALITY = 80
@@ -427,6 +471,9 @@ PRIMARY_START_X_WINDOW_M = 0.12
 PRIMARY_MAX_POINT_GAP_M = 0.35
 PRIMARY_MIN_POINT_ADVANCE_M = 0.02
 PRIMARY_MIN_SPAN_M = 0.12
+# line1의 가장 가까운 시작점이 영상 상단에만 있으면 도로 밖 노란
+# 글자나 시설물일 가능성이 높으므로 원본 영상 y=0~180은 거부한다.
+PRIMARY_START_REJECT_MAX_IMAGE_Y_PX = 180.0
 # ㄱ자 도로의 코너 접근 중에는 화면의 정상 점선도 차량 전방 기준
 # 약 70도까지 기울 수 있다. 완전한 횡방향(90도)만 막는다.
 PRIMARY_MAX_HEADING_DEG = 85.0
@@ -435,6 +482,9 @@ PRIMARY_MAX_HEADING_DEG = 85.0
 MIN_SECOND_LINE_INLIERS = 3
 MIN_SECOND_LINE_SPAN_M = 0.25
 MAX_CORNER_ENDPOINT_GAP_M = 0.30
+# 코너는 line1의 관측 끝점보다 앞쪽(차량 쪽)에 생기면 안 된다.
+# 직선 피팅 오차만큼만 끝점 안쪽 교차를 허용한다.
+MAX_CORNER_LINE1_END_BACKTRACK_M = RANSAC_DISTANCE_THRESHOLD
 MAX_SECOND_LINE_POINT_GAP_M = 0.30
 MIN_SECOND_POINTS_NEAR_CORNER = 2
 
@@ -519,6 +569,17 @@ class WhiteLaneResult:
     line2: WhitePathResult
 
 
+@dataclass(frozen=True)
+class TrackPathSet:
+    """Canonical five-path geometry; names describe track roles, not colours."""
+
+    left_track_boundary: WhitePathResult
+    left_lane_center: WhitePathResult
+    track_center: WhitePathResult
+    right_lane_center: WhitePathResult
+    right_track_boundary: WhitePathResult
+
+
 def empty_white_path_result():
     return WhitePathResult(False, [], None)
 
@@ -526,6 +587,11 @@ def empty_white_path_result():
 def empty_white_lane_result():
     empty = empty_white_path_result()
     return WhiteLaneResult(empty, empty, empty, empty, empty)
+
+
+def empty_track_path_set():
+    empty = empty_white_path_result()
+    return TrackPathSet(empty, empty, empty, empty, empty)
 
 
 def metric_points_to_ros(points):
@@ -563,7 +629,7 @@ def set_white_message_path(message, field_name, path_result):
 def make_planning_lane_message(
     result,
     drivable_data,
-    white_result=None
+    track_paths=None
 ):
     """Convert an internal LaneResult to the minimal planning ROS contract.
 
@@ -576,10 +642,20 @@ def make_planning_lane_message(
     has_corner가 False이면 distance_to_corner_m를 사용하면 안 된다.
     """
 
-    if white_result is None:
+    if track_paths is None:
         # 기존 import API 호출자는 흰선 파이프라인을 넘기지 않아도
         # 메시지 형식 변경으로 중단되지 않으며 명시적인 무효값을 보낸다.
-        white_result = empty_white_lane_result()
+        track_paths = empty_track_path_set()
+    elif isinstance(track_paths, WhiteLaneResult):
+        # Legacy CV pipeline adapter. PlanningLaneResult wire fields remain
+        # unchanged so old bags and the simulator can still deserialize them.
+        track_paths = TrackPathSet(
+            track_paths.left,
+            track_paths.line1,
+            track_paths.center,
+            track_paths.line2,
+            track_paths.right,
+        )
 
     message = PlanningLaneResult()
     message.valid = bool(result.valid)
@@ -621,14 +697,13 @@ def make_planning_lane_message(
     )
     message.drivable_data = drivable_data
 
-    # 흰 경계선 2개와 그로부터 만든 CENTER/LINE1/LINE2도 같은
-    # frame_sequence에 넣는다. 각 valid가 False인 경로는 비어 있다.
+    # Canonical roles are mapped to the legacy ROS field names only here.
     for field_name, path_result in (
-        ("white_left", white_result.left),
-        ("white_right", white_result.right),
-        ("white_center", white_result.center),
-        ("white_line1", white_result.line1),
-        ("white_line2", white_result.line2)
+        ("white_left", track_paths.left_track_boundary),
+        ("white_right", track_paths.right_track_boundary),
+        ("white_center", track_paths.track_center),
+        ("white_line1", track_paths.left_lane_center),
+        ("white_line2", track_paths.right_lane_center)
     ):
         set_white_message_path(
             message,
@@ -731,6 +806,29 @@ def build_optical_to_base_rotation():
 R_BASE_FROM_OPTICAL = (
     build_optical_to_base_rotation()
 )
+
+
+def apply_camera_pose(pitch_down_deg=None, height_m=None):
+    """지면 투영에 쓸 카메라 **자세**를 실행 시 바꾼다. 기본값은 그대로 둔다.
+
+    ``CAMERA_PITCH_DOWN_DEG`` 는 시뮬 영상 정합용 경험값이지 물리각이 아니다.
+    실차에서는 그 값이 맞지 않는다 — 도로 폭 0.70 m 가 알려진 값이므로 그것으로
+    역산하면, 폭의 **절대값**이 높이를 정하고 폭이 거리에 따라 변하지 않는 것
+    (**기울기 0**)이 피치를 정한다. 실차에서는 15.6 도다.
+
+    ``R_BASE_FROM_OPTICAL`` 과 ``CAMERA_POSITION`` 을 다시 만든다. BEV 맵을
+    만들기 **전에** 부른다. 부르지 않으면 기존 값이 유지된다.
+    """
+    global CAMERA_PITCH_DOWN_DEG, CAMERA_PITCH_DOWN_RAD
+    global R_BASE_FROM_OPTICAL, CAMERA_POSITION, CAMERA_Z
+    if pitch_down_deg is not None:
+        CAMERA_PITCH_DOWN_DEG = float(pitch_down_deg)
+        CAMERA_PITCH_DOWN_RAD = math.radians(CAMERA_PITCH_DOWN_DEG)
+        R_BASE_FROM_OPTICAL = build_optical_to_base_rotation()
+    if height_m is not None:
+        CAMERA_Z = float(height_m)
+        CAMERA_POSITION = np.array([CAMERA_X, CAMERA_Y, CAMERA_Z], dtype=np.float64)
+    return (CAMERA_PITCH_DOWN_DEG, float(CAMERA_POSITION[2]))
 
 
 CAMERA_POSITION = np.array(
@@ -1179,33 +1277,24 @@ def extract_drivable_center_path(drivable_bev):
     )]
 
 
-def make_planning_drivable_data(drivable_bev):
-    """Convert debug-oriented BEV pixels to vehicle-frame 1cm grid data."""
+def make_planning_drivable_data(drivable_bev, visible_bev=None):
+    """Convert BEV pixels to a vehicle-frame tri-state 1 cm grid.
 
-    reduced_bev = cv2.resize(
+    Values follow OccupancyGrid convention: 0=drivable, 100=observed
+    non-drivable, -1=outside the camera footprint. Legacy callers which omit
+    ``visible_bev`` retain the old behaviour and treat the whole canvas known.
+    """
+
+    if visible_bev is None:
+        visible_bev = np.ones_like(drivable_bev, dtype=np.uint8)
+    grid_values = encode_drivable_grid_values(
         drivable_bev,
-        (DRIVABLE_HEIGHT, DRIVABLE_WIDTH),
-        interpolation=cv2.INTER_AREA
+        visible_bev,
+        DRIVABLE_WIDTH,
+        DRIVABLE_HEIGHT,
+        DRIVABLE_MIN_COVERAGE,
     )
-    drivable = (
-        reduced_bev
-        >= int(round(255 * DRIVABLE_MIN_COVERAGE))
-    )
-
-    # BEV 영상은 위쪽이 먼 +x, 왼쪽이 +y이다.
-    # 판단제어 격자는 x가 내부 열, y가 행이며 둘 다
-    # 최솟값에서 시작하므로 두 축을 뒤집고 전치한다.
-    vehicle_grid = np.flip(
-        drivable,
-        axis=(0, 1)
-    ).T
-    grid_values = np.where(
-        vehicle_grid,
-        0,
-        100
-    ).astype(np.int8)
-    # rosidl_generator_py의 int8[] 필드가 직접 받는
-    # array('b')로 만들어 18,500개 Python int 리스트 변환을 피한다.
+    # rosidl_generator_py int8[] directly accepts array('b').
     grid_data = array("b")
     grid_data.frombytes(
         grid_values.reshape(-1).tobytes()
@@ -1781,250 +1870,6 @@ def render_color_bev_path(
     )
 
 
-def sim_path_to_pixel(point):
-    """Convert base_link metres to the wider simulator-path GUI viewport."""
-
-    return (
-        int(round(
-            (SIM_PATH_VIEW_Y_MAX - point.y)
-            / SIM_PATH_VIEW_RESOLUTION
-        )),
-        int(round(
-            (SIM_PATH_VIEW_X_MAX - point.x)
-            / SIM_PATH_VIEW_RESOLUTION
-        ))
-    )
-
-
-def render_planning_reference_path(
-    path,
-    lookahead_target=None,
-    driving_mode_label=None,
-    left_boundary=None,
-    right_boundary=None
-):
-    """Render road edges, derived centreline, LD waypoint, and drive mode."""
-
-    image = np.full(
-        (SIM_PATH_VIEW_HEIGHT, SIM_PATH_VIEW_WIDTH, 3),
-        (24, 24, 24),
-        dtype=np.uint8
-    )
-
-    # 25 cm grid: top is forward, left is vehicle-left, matching camera BEV.
-    for x_m in np.arange(
-        SIM_PATH_VIEW_X_MIN,
-        SIM_PATH_VIEW_X_MAX + 0.001,
-        0.25
-    ):
-        _column, row = sim_path_to_pixel(MetricPoint(float(x_m), 0.0))
-        if 0 <= row < SIM_PATH_VIEW_HEIGHT:
-            cv2.line(
-                image,
-                (0, row),
-                (SIM_PATH_VIEW_WIDTH - 1, row),
-                (48, 48, 48),
-                1
-            )
-    for y_m in np.arange(
-        SIM_PATH_VIEW_Y_MIN,
-        SIM_PATH_VIEW_Y_MAX + 0.001,
-        0.25
-    ):
-        column, _row = sim_path_to_pixel(
-            MetricPoint(SIM_PATH_VIEW_X_MIN, float(y_m))
-        )
-        if 0 <= column < SIM_PATH_VIEW_WIDTH:
-            cv2.line(
-                image,
-                (column, 0),
-                (column, SIM_PATH_VIEW_HEIGHT - 1),
-                (48, 48, 48),
-                1
-            )
-
-    def path_pixels(metric_path):
-        pixels = []
-        for point in metric_path or []:
-            if not math.isfinite(point.x) or not math.isfinite(point.y):
-                continue
-            column, row = sim_path_to_pixel(point)
-            if (
-                0 <= column < SIM_PATH_VIEW_WIDTH
-                and 0 <= row < SIM_PATH_VIEW_HEIGHT
-            ):
-                pixels.append((column, row))
-        return pixels
-
-    for boundary, color in (
-        (left_boundary, (255, 120, 40)),
-        (right_boundary, (40, 200, 80))
-    ):
-        boundary_pixels = path_pixels(boundary)
-        if len(boundary_pixels) >= 2:
-            cv2.polylines(
-                image,
-                [np.asarray(boundary_pixels, dtype=np.int32)],
-                False,
-                color,
-                2,
-                cv2.LINE_AA
-            )
-
-    pixels = path_pixels(path)
-
-    def perpendicular_distance(metric_point, metric_line):
-        if metric_point is None or metric_line is None or len(metric_line) < 2:
-            return None
-        start = metric_line[0]
-        end = metric_line[-1]
-        dx = end.x - start.x
-        dy = end.y - start.y
-        length = math.hypot(dx, dy)
-        if length <= 1.0e-6:
-            return None
-        return abs(
-            dx * (start.y - metric_point.y)
-            - (start.x - metric_point.x) * dy
-        ) / length
-
-    center_midpoint = path[len(path) // 2] if path else None
-    edge_offsets = [
-        (name, distance)
-        for name, distance in (
-            ("LEFT", perpendicular_distance(center_midpoint, left_boundary)),
-            ("RIGHT", perpendicular_distance(center_midpoint, right_boundary))
-        )
-        if distance is not None
-    ]
-    derived_text = "CENTER SOURCE: WAITING FOR ROAD EDGE"
-    if edge_offsets:
-        source_name, source_offset = min(
-            edge_offsets,
-            key=lambda item: abs(item[1] - WHITE_ROAD_HALF_WIDTH_M)
-        )
-        derived_text = (
-            f"CENTER FROM {source_name} EDGE: {source_offset:.3f} m "
-            f"(target {WHITE_ROAD_HALF_WIDTH_M:.2f} m)"
-        )
-
-    if len(pixels) >= 2:
-        cv2.polylines(
-            image,
-            [np.asarray(pixels, dtype=np.int32)],
-            False,
-            (0, 255, 255),
-            3,
-            cv2.LINE_AA
-        )
-        cv2.circle(image, pixels[-1], 4, (0, 80, 255), -1, cv2.LINE_AA)
-
-    if (
-        lookahead_target is not None
-        and math.isfinite(lookahead_target.x)
-        and math.isfinite(lookahead_target.y)
-    ):
-        target_column, target_row = sim_path_to_pixel(lookahead_target)
-        if (
-            0 <= target_column < SIM_PATH_VIEW_WIDTH
-            and 0 <= target_row < SIM_PATH_VIEW_HEIGHT
-        ):
-            cross_radius = 7
-            cv2.line(
-                image,
-                (target_column - cross_radius, target_row - cross_radius),
-                (target_column + cross_radius, target_row + cross_radius),
-                (255, 0, 255),
-                3,
-                cv2.LINE_AA
-            )
-            cv2.line(
-                image,
-                (target_column - cross_radius, target_row + cross_radius),
-                (target_column + cross_radius, target_row - cross_radius),
-                (255, 0, 255),
-                3,
-                cv2.LINE_AA
-            )
-
-    vehicle_x, vehicle_row = sim_path_to_pixel(MetricPoint(0.0, 0.0))
-    cv2.fillConvexPoly(
-        image,
-        np.asarray(
-            [
-                (vehicle_x, vehicle_row - 11),
-                (vehicle_x - 7, vehicle_row + 2),
-                (vehicle_x + 7, vehicle_row + 2)
-            ],
-            dtype=np.int32
-        ),
-        (255, 180, 0),
-        cv2.LINE_AA
-    )
-    cv2.putText(
-        image,
-        "X: ACTUAL LD WAYPOINT",
-        (5, 64),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.35,
-        (255, 0, 255),
-        1,
-        cv2.LINE_AA
-    )
-    if driving_mode_label:
-        mode_text = str(driving_mode_label).upper()
-        mode_color = (100, 255, 100)
-        if "OBSTACLE" in mode_text:
-            mode_color = (80, 80, 255)
-        elif "R_CORNER" in mode_text:
-            mode_color = (255, 220, 0)
-        elif "CORNER" in mode_text:
-            mode_color = (0, 165, 255)
-        elif "S_CURVE" in mode_text:
-            mode_color = (0, 220, 255)
-        cv2.putText(
-            image,
-            mode_text,
-            (5, 80),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.38,
-            mode_color,
-            1,
-            cv2.LINE_AA
-        )
-    cv2.putText(
-        image,
-        "ROAD EDGES -> CENTER (+/- 0.35 m)",
-        (5, 16),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.38,
-        (230, 230, 230),
-        1,
-        cv2.LINE_AA
-    )
-    cv2.putText(
-        image,
-        derived_text,
-        (5, 32),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.35,
-        (210, 210, 210),
-        1,
-        cv2.LINE_AA
-    )
-    cv2.putText(
-        image,
-        f"BLUE:LEFT GREEN:RIGHT YELLOW:CENTER ({len(path)} pts)",
-        (5, 48),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.35,
-        (210, 210, 210),
-        1,
-        cv2.LINE_AA
-    )
-    return image
-
-
 WEB_GUI_HTML = b"""<!doctype html>
 <html lang=\"ko\">
 <head>
@@ -2069,35 +1914,17 @@ class BevWebViewer:
                     return
 
                 if path in ("/", "/myapp", "/myapp/"):
-                    self._send_page_headers()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(WEB_GUI_HTML)))
+                    self.end_headers()
                     self.wfile.write(WEB_GUI_HTML)
                     return
 
                 self.send_error(404)
 
-            def do_HEAD(self):
-                # BaseHTTPRequestHandler 는 HEAD 를 구현하지 않아 501 을 낸다.
-                # `curl -sI` 같은 상태 점검이 그걸로 실패하므로 헤더만 돌려준다.
-                path = self.path.partition("?")[0]
-
-                if path.endswith("/stream.mjpg"):
-                    self._send_stream_headers()
-                    return
-
-                if path in ("/", "/myapp", "/myapp/"):
-                    self._send_page_headers()
-                    return
-
-                self.send_error(404)
-
-            def _send_page_headers(self):
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(WEB_GUI_HTML)))
-                self.end_headers()
-
-            def _send_stream_headers(self):
+            def _serve_stream(self):
                 self.send_response(200)
                 self.send_header(
                     "Content-Type",
@@ -2105,9 +1932,6 @@ class BevWebViewer:
                 )
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-
-            def _serve_stream(self):
-                self._send_stream_headers()
 
                 last_sequence = -1
                 try:
@@ -2160,13 +1984,8 @@ class BevWebViewer:
         if not success:
             return False
 
-        return self.publish_jpeg(encoded.tobytes())
-
-    def publish_jpeg(self, jpeg):
-        """Publish an already encoded JPEG without performing a second encode."""
-
         with self._condition:
-            self._jpeg = bytes(jpeg)
+            self._jpeg = encoded.tobytes()
             self._sequence += 1
             self._condition.notify_all()
         return True
@@ -3004,12 +2823,19 @@ def detect_white_boundaries(
     return boundaries
 
 
-def build_primary_chain(points, start, second):
+def build_primary_chain(
+    points,
+    start_index,
+    second_index,
+    point_x,
+    point_y,
+    pairwise_distances
+):
     """Follow one straight, gap-limited centroid chain from a near point."""
 
-    dx = second.x - start.x
-    dy = second.y - start.y
-    gap = math.hypot(dx, dy)
+    dx = point_x[second_index] - point_x[start_index]
+    dy = point_y[second_index] - point_y[start_index]
+    gap = pairwise_distances[start_index, second_index]
 
     if (
         dx < PRIMARY_MIN_POINT_ADVANCE_M
@@ -3025,50 +2851,55 @@ def build_primary_chain(points, start, second):
     if heading_deg > PRIMARY_MAX_HEADING_DEG:
         return []
 
-    candidate = line_from_two_points(
-        start,
-        second
-    )
-    if not candidate.valid:
-        return []
-
     direction_x = dx / gap
     direction_y = dy / gap
-    ordered = []
+    start_x = point_x[start_index]
+    start_y = point_y[start_index]
+    ordered_indices = []
 
-    for point in points:
+    # 한 프레임의 중심점은 보통 10개 안팎이므로 후보마다 NumPy 임시
+    # 배열을 만드는 것보다, 위에서 한 번 만든 좌표/거리 배열을 읽는
+    # 짧은 반복이 더 빠르다.
+    for point_index in range(len(points)):
+        relative_x = point_x[point_index] - start_x
+        relative_y = point_y[point_index] - start_y
         along = (
-            (point.x - start.x) * direction_x
-            + (point.y - start.y) * direction_y
+            relative_x * direction_x
+            + relative_y * direction_y
         )
         if along < -RANSAC_DISTANCE_THRESHOLD:
             continue
-        if (
-            point_line_distance(point, candidate)
-            >= RANSAC_DISTANCE_THRESHOLD
-        ):
+        line_distance = abs(
+            relative_x * direction_y
+            - relative_y * direction_x
+        )
+        if line_distance >= RANSAC_DISTANCE_THRESHOLD:
             continue
-        ordered.append((along, point))
+        ordered_indices.append((along, point_index))
 
-    ordered.sort(key=lambda item: item[0])
-    chain = [start]
-    last = start
+    ordered_indices.sort(key=lambda item: item[0])
+
+    chain = [points[start_index]]
+    last_index = start_index
     last_along = 0.0
 
-    for along, point in ordered:
-        if point is start:
+    for along, point_index in ordered_indices:
+        if point_index == start_index:
             continue
         if along <= last_along + 1e-6:
             continue
 
-        point_gap = point_distance(last, point)
+        point_gap = pairwise_distances[
+            last_index,
+            point_index
+        ]
         if point_gap > PRIMARY_MAX_POINT_GAP_M:
             # 같은 무한 직선 위라도 중간 관측이 끊겼으면 도로 밖 물체로
             # 이어 붙이지 않는다.
             break
 
-        chain.append(point)
-        last = point
+        chain.append(points[point_index])
+        last_index = point_index
         last_along = along
 
     return chain
@@ -3080,39 +2911,61 @@ def select_continuous_primary_points(points):
     if len(points) < MIN_LINE_INLIERS:
         return []
 
-    nearest_x = min(point.x for point in points)
+    point_xy = np.asarray(
+        [(point.x, point.y) for point in points],
+        dtype=np.float64
+    )
+    point_x = point_xy[:, 0]
+    point_y = point_xy[:, 1]
+    coordinate_differences = (
+        point_xy[:, None, :]
+        - point_xy[None, :, :]
+    )
+    pairwise_distances = np.hypot(
+        coordinate_differences[:, :, 0],
+        coordinate_differences[:, :, 1]
+    )
+
+    nearest_x = float(np.min(point_x))
     start_x_max = min(
         PRIMARY_SEED_MAX_X_M,
         nearest_x + PRIMARY_START_X_WINDOW_M
     )
-    start_points = [
-        point
-        for point in points
-        if point.x <= start_x_max
-    ]
+    start_indices = np.flatnonzero(
+        point_x <= start_x_max
+    )
 
     # 차량 가까이에 실제 노란 점이 없으면 멀리 있는 차량이나 시설물만으로
     # 주행선을 새로 만들지 않는다.
-    if not start_points:
+    if not len(start_indices):
         return []
 
     best_chain = []
     best_score = None
 
-    for start in start_points:
-        for second in points:
-            if second is start:
+    for start_index_value in start_indices:
+        start_index = int(start_index_value)
+        for second_index in range(len(points)):
+            if second_index == start_index:
                 continue
 
             chain = build_primary_chain(
                 points,
-                start,
-                second
+                start_index,
+                second_index,
+                point_x,
+                point_y,
+                pairwise_distances
             )
             if len(chain) < MIN_LINE_INLIERS:
                 continue
 
-            span = point_set_span(chain)
+            # build_primary_chain()이 후보선 진행 방향으로 정렬했으므로
+            # 모든 점 쌍을 다시 비교하지 않고 양 끝점 거리만 사용한다.
+            span = point_distance(
+                chain[0],
+                chain[-1]
+            )
             if span < PRIMARY_MIN_SPAN_M:
                 continue
 
@@ -3121,7 +2974,7 @@ def select_continuous_primary_points(points):
             score = (
                 len(chain),
                 span,
-                -start.x
+                -points[start_index].x
             )
             if best_score is None or score > best_score:
                 best_score = score
@@ -3137,6 +2990,17 @@ def fit_primary_line(points):
         points
     )
     if len(primary_points) < MIN_LINE_INLIERS:
+        return LineModel(), []
+
+    start_pixel = ground_to_pixel(
+        primary_points[0].x,
+        primary_points[0].y
+    )
+    if (
+        start_pixel is None
+        or start_pixel[1]
+        <= PRIMARY_START_REJECT_MAX_IMAGE_Y_PX
+    ):
         return LineModel(), []
 
     line = refine_line(
@@ -3271,11 +3135,83 @@ def nearest_point_distance(reference, points):
     )
 
 
+def primary_line_endpoints(line, points):
+    """Return the vehicle-near start and observed far end of line1."""
+
+    if not line.valid or not points:
+        return None, None
+
+    start = nearest_projected_point(
+        points,
+        line
+    )
+    if start is None:
+        return None, None
+
+    end = farthest_projected_point(
+        points,
+        line,
+        start
+    )
+    return start, end
+
+
+def corner_connects_to_primary_end(
+    corner,
+    line1,
+    line1_points,
+    line1_start=None,
+    line1_end=None
+):
+    """Accept a corner only at or just beyond line1's observed far end."""
+
+    if line1_start is None or line1_end is None:
+        line1_start, line1_end = primary_line_endpoints(
+            line1,
+            line1_points
+        )
+    if line1_start is None or line1_end is None:
+        return False
+
+    line1_length = point_distance(
+        line1_start,
+        line1_end
+    )
+    if line1_length < 1e-8:
+        return False
+
+    if (
+        point_distance(corner, line1_end)
+        > MAX_CORNER_ENDPOINT_GAP_M
+    ):
+        return False
+
+    direction_x = (
+        line1_end.x - line1_start.x
+    ) / line1_length
+    direction_y = (
+        line1_end.y - line1_start.y
+    ) / line1_length
+    beyond_end = (
+        (corner.x - line1_end.x) * direction_x
+        + (corner.y - line1_end.y) * direction_y
+    )
+
+    # 무한직선 교차점이 line1의 중간이나 차량 가까운 시작점에 생기면
+    # 실제 관측 끝점과의 거리가 30 cm 이내여도 코너로 인정하지 않는다.
+    return (
+        beyond_end
+        >= -MAX_CORNER_LINE1_END_BACKTRACK_M
+    )
+
+
 def connected_corner_candidate(
     line1,
     line1_points,
     line2,
-    line2_points
+    line2_points,
+    line1_start=None,
+    line1_end=None
 ):
     """Accept line2 only when its measured segment connects to line1."""
 
@@ -3308,13 +3244,14 @@ def connected_corner_candidate(
     ):
         return None
 
-    # 무한 직선끼리 교차하는 것만으로는 부족하다. 실제로 관측된 두 선분의
-    # 끝이 교차점 가까이에 있어야 도로의 연속된 코너로 판단한다.
-    if (
-        nearest_point_distance(
-            corner,
-            line1_points
-        ) > MAX_CORNER_ENDPOINT_GAP_M
+    # line1의 아무 점이 아니라 차량에서 먼 실제 관측 끝점에만 line2를
+    # 연결한다. 선분 중간이나 시작점에서 생긴 가상 교차점은 거부한다.
+    if not corner_connects_to_primary_end(
+        corner,
+        line1,
+        line1_points,
+        line1_start,
+        line1_end
     ):
         return None
 
@@ -3415,6 +3352,13 @@ def fit_connected_second_line(
     if not line1.valid or not line1_points:
         return LineModel(), [], None
 
+    line1_start, line1_end = primary_line_endpoints(
+        line1,
+        line1_points
+    )
+    if line1_start is None or line1_end is None:
+        return LineModel(), [], None
+
     line1_end_x = max(
         point.x
         for point in line1_points
@@ -3473,11 +3417,13 @@ def fit_connected_second_line(
             ):
                 continue
 
-            line1_gap = nearest_point_distance(
+            if not corner_connects_to_primary_end(
                 corner,
-                line1_points
-            )
-            if line1_gap > MAX_CORNER_ENDPOINT_GAP_M:
+                line1,
+                line1_points,
+                line1_start,
+                line1_end
+            ):
                 continue
 
             base_direction = line_direction(candidate)
@@ -3536,7 +3482,9 @@ def fit_connected_second_line(
                     line1,
                     line1_points,
                     refined,
-                    refined_chain
+                    refined_chain,
+                    line1_start,
+                    line1_end
                 )
                 if accepted_corner is None:
                     continue
@@ -3545,9 +3493,9 @@ def fit_connected_second_line(
                     accepted_corner,
                     refined_chain
                 )
-                accepted_line1_gap = nearest_point_distance(
+                accepted_line1_gap = point_distance(
                     accepted_corner,
-                    line1_points
+                    line1_end
                 )
                 span = point_set_span(
                     refined_chain,
@@ -3812,56 +3760,19 @@ def append_segment(
 # ============================================================
 
 class SimulatorCameraCapture(Node):
-    """Capture camera frames and optionally render controller debug output."""
+    """Keep the PhysiCar camera tilted and retain the latest JPEG frame."""
 
     def __init__(self, node_name="amet_bev_sim_capture"):
         super().__init__(
             node_name
         )
+        pitch = self.declare_parameter("bev_pitch_down_deg", float(CAMERA_PITCH_DOWN_DEG))
+        apply_camera_pose(pitch_down_deg=pitch.value)
 
         self.frame = None
         self.frame_sequence = 0
         self.tilt_sent = False
         self.camera_ready_at = float("inf")
-        self.web_viewer = None
-        self.visualization_source = str(
-            self.declare_parameter(
-                "visualization_source",
-                VISUALIZATION_SOURCE_CAMERA
-            ).value
-        ).strip().lower()
-
-        if self.visualization_source not in (
-            VISUALIZATION_SOURCE_CAMERA,
-            VISUALIZATION_SOURCE_PLANNING_DEBUG
-        ):
-            raise RuntimeError(
-                "visualization_source must be 'camera' or 'planning_debug'"
-            )
-
-        if (
-            self.visualization_source
-            == VISUALIZATION_SOURCE_PLANNING_DEBUG
-        ):
-            self.planning_debug_topic = str(
-                self.declare_parameter(
-                    "planning_debug_topic",
-                    PLANNING_DEBUG_TOPIC
-                ).value
-            )
-            self.planning_debug_subscription = self.create_subscription(
-                MarkerArray,
-                self.planning_debug_topic,
-                self.on_planning_debug,
-                10
-            )
-            # Viewer-only mode must not command the camera or subscribe to its
-            # frames. The semantic node remains the sole lane publisher.
-            self.tilt_publisher = None
-            self.image_subscription = None
-            self.initial_tilt_timer = None
-            self.tilt_timer = None
-            return
 
         self.tilt_publisher = (
             self.create_publisher(
@@ -3894,62 +3805,6 @@ class SimulatorCameraCapture(Node):
                 self.publish_tilt
             )
         )
-
-    def on_planning_debug(self, message):
-        """Draw the controller reference path, actual LD target, and mode."""
-
-        if self.web_viewer is None:
-            return
-
-        path = None
-        left_boundary = None
-        right_boundary = None
-        lookahead_target = None
-        driving_mode_label = None
-        for marker in message.markers:
-            if marker.ns not in (
-                LEFT_BOUNDARY_MARKER_NAMESPACE,
-                RIGHT_BOUNDARY_MARKER_NAMESPACE,
-                REFERENCE_PATH_MARKER_NAMESPACE,
-                LOOKAHEAD_TARGET_MARKER_NAMESPACE,
-                DRIVING_MODE_MARKER_NAMESPACE
-            ):
-                continue
-            if marker.header.frame_id != "base_link":
-                self.get_logger().warning(
-                    "Ignoring planning marker outside base_link: "
-                    f"{marker.header.frame_id}"
-                )
-                return
-            marker_path = [
-                MetricPoint(float(point.x), float(point.y))
-                for point in marker.points
-            ]
-            if marker.ns == LEFT_BOUNDARY_MARKER_NAMESPACE:
-                left_boundary = marker_path
-            elif marker.ns == RIGHT_BOUNDARY_MARKER_NAMESPACE:
-                right_boundary = marker_path
-            elif marker.ns == REFERENCE_PATH_MARKER_NAMESPACE:
-                path = marker_path
-            elif marker.ns == LOOKAHEAD_TARGET_MARKER_NAMESPACE and marker.points:
-                point = marker.points[0]
-                lookahead_target = MetricPoint(
-                    float(point.x),
-                    float(point.y)
-                )
-            elif marker.ns == DRIVING_MODE_MARKER_NAMESPACE:
-                driving_mode_label = str(marker.text)
-
-        if path is not None and len(path) >= 2:
-            self.web_viewer.publish(
-                render_planning_reference_path(
-                    path,
-                    lookahead_target,
-                    driving_mode_label,
-                    left_boundary,
-                    right_boundary
-                )
-            )
 
     def publish_initial_tilt(self):
 
@@ -4148,56 +4003,12 @@ def process_frame(
     outgoing_end = None
 
     if has_corner:
-
-        near1 = (
-            nearest_projected_point(
-                line1_points,
-                line1
-            )
-        )
-
-        near2 = (
-            nearest_projected_point(
-                line2_points,
-                line2
-            )
-        )
-
-        d1 = math.hypot(
-            near1.x,
-            near1.y
-        )
-
-        d2 = math.hypot(
-            near2.x,
-            near2.y
-        )
-
-        if d1 <= d2:
-
-            incoming_line = line1
-            outgoing_line = line2
-
-            incoming_points = (
-                line1_points
-            )
-
-            outgoing_points = (
-                line2_points
-            )
-
-        else:
-
-            incoming_line = line2
-            outgoing_line = line1
-
-            incoming_points = (
-                line2_points
-            )
-
-            outgoing_points = (
-                line1_points
-            )
+        # line1은 차량 가까운 점에서 시작하도록 이미 선택된 진입선이다.
+        # 거리 비교로 line1/line2를 뒤집지 않고 line2를 진출선으로 고정한다.
+        incoming_line = line1
+        outgoing_line = line2
+        incoming_points = line1_points
+        outgoing_points = line2_points
 
         incoming_start = (
             nearest_projected_point(
@@ -4363,23 +4174,25 @@ def consume_cli_visualization_mode():
 
 
 def main():
+    detector = YellowCenterlineDetector()
+
     cli_visualization_mode = consume_cli_visualization_mode()
     rclpy.init()
     node = SimulatorCameraCapture()
-    # GUI가 planning debug를 표시하더라도 카메라 인지와 중심선 발행은
-    # 중단하지 않는다. visualization_source는 화면에 그릴 소스만 선택한다.
-    planning_lane_topic = None
-    planning_lane_publisher = None
-    if node.visualization_source == VISUALIZATION_SOURCE_CAMERA:
-        planning_lane_topic = node.declare_parameter(
-            "planning_lane_topic",
-            PLANNING_LANE_TOPIC
-        ).value
-        planning_lane_publisher = node.create_publisher(
-            PlanningLaneResult,
-            planning_lane_topic,
-            PLANNING_QOS
-        )
+    planning_lane_topic = node.declare_parameter(
+        "planning_lane_topic",
+        PLANNING_LANE_TOPIC
+    ).value
+    planning_lane_publisher = node.create_publisher(
+        PlanningLaneResult,
+        planning_lane_topic,
+        PLANNING_QOS
+    )
+    # road_sem_node의 ~/latency와 같은 이름·스키마로 낸다 — 실증 중 지연이
+    # 어디서 나는지(카메라 디코드/인지/후처리 중 어느 쪽) bag 하나로 두 경로를
+    # 같이 비교할 수 있게. record_vehicle_session.sh가 -a로 전부 받으므로
+    # 이 토픽도 자동으로 bag에 남는다.
+    latency_publisher = node.create_publisher(String, "~/latency", 5)
     visualization_mode = str(
         node.declare_parameter(
             "visualization_mode",
@@ -4423,32 +4236,6 @@ def main():
                 f"Cannot start BEV web GUI on port {web_gui_port}: "
                 f"{error}"
             ) from error
-
-    node.web_viewer = web_viewer
-    if (
-        node.visualization_source
-        == VISUALIZATION_SOURCE_PLANNING_DEBUG
-    ):
-        if not show_gui:
-            raise RuntimeError(
-                "planning_debug visualization requires visualization_mode=gui"
-            )
-        node.get_logger().info(
-            "Viewer-only mode: visualizing road edges and the controller's "
-            f"base_link reference from {node.planning_debug_topic}; "
-            f"web GUI=http://localhost:{web_gui_port}"
-        )
-        try:
-            rclpy.spin(node)
-        except KeyboardInterrupt:
-            node.get_logger().info("Ctrl+C detected")
-        finally:
-            web_viewer.close()
-            node.destroy_node()
-            rclpy.shutdown()
-        return
-
-    detector = YellowCenterlineDetector()
     deadline = time.monotonic() + CAMERA_CAPTURE_TIMEOUT_SEC
     last_sequence = 0
     processed_frames = 0
@@ -4534,7 +4321,8 @@ def main():
                 drivable_bev
             )
             drivable_data = make_planning_drivable_data(
-                drivable_bev
+                drivable_bev,
+                (bev_map_x >= 0.0) & (bev_map_y >= 0.0)
             )
             planning_message = make_planning_lane_message(
                 result,
@@ -4554,11 +4342,7 @@ def main():
                 planning_message
             )
 
-            if (
-                show_gui
-                and node.visualization_source
-                == VISUALIZATION_SOURCE_CAMERA
-            ):
+            if show_gui:
                 visualization_started_at = time.perf_counter()
                 color_bev = render_color_bev_path(
                     frame,
@@ -4641,6 +4425,13 @@ def main():
                     f"corner={result.has_corner}, "
                     f"confidence={result.confidence:.2f}"
                 )
+                latency_publisher.publish(String(data=json.dumps({
+                    "camera_fps": round(camera_fps, 2),
+                    "processed_fps": round(output_fps, 2),
+                    "dropped_frames": dropped_frames,
+                    "total_ms_avg": round(average_processing_ms, 2),
+                    "total_ms_max": round(maximum_processing_ms, 2),
+                })))
                 processed_frames = 0
                 report_started_at = now
                 report_started_sequence = last_sequence
@@ -4649,12 +4440,15 @@ def main():
                 visualization_time_total_sec = 0.0
 
     except KeyboardInterrupt:
-        node.get_logger().info("Ctrl+C detected")
+        # rclpy의 SIGINT 처리기가 ROS context를 먼저 닫을 수 있으므로
+        # 종료 알림은 rosout publisher 대신 표준 출력으로 남긴다.
+        print("Ctrl+C detected", flush=True)
     finally:
         if web_viewer is not None:
             web_viewer.close()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

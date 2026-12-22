@@ -6,7 +6,11 @@ x-amet-common: &amet-common
   stdin_open: true
   tty: true
   volumes:
-    - .:/workspace
+    - type: bind
+      source: .
+      target: /workspace
+      bind:
+        create_host_path: false
   working_dir: /workspace
   environment:
     ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
@@ -30,8 +34,17 @@ services:
     <<: *amet-common
     profiles: [ml]
     volumes:
-      - .:/workspace
-      - ../runs:/runs:ro
+      - type: bind
+        source: .
+        target: /workspace
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../runs
+        target: /runs
+        read_only: true
+        bind:
+          create_host_path: false
     build:
       context: .
       dockerfile: docker/Dockerfile.ml

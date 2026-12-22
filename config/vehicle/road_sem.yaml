@@ -7,10 +7,38 @@ amet_road_sem:
     crop_top_px: 72
     input_height: 192
     input_width: 320
+    # ── 실차 카메라 보정 — **확정. 바꾸지 않는다** ──
+    # opencv/bev.py 의 기본값은 Gazebo 유도라 fx 가 30% 작고 시뮬 유효각은 17 도다.
+    # 그대로 두면 같은 bag 의 0.8 m 지점 도로 폭이 0.740 m 대신 1.040 m 로
+    # 나오고(규격 0.70), pitch 21 도에서는 반대로 0.562 m 로 좁아진다. 미터로
+    # 잰 값은 전부 이 축 위에 있으므로 섞으면 폭·전방거리·변화율 한계가 함께
+    # 틀린다. 아래는 실차 직선 5 장의 0.7 m 폭 분산을 최소화해 얻고 시각화로
+    # 육안 검증까지 마친 값이다(docs/camera-calibration.md).
+    # /camera/camera_info 는 전부 0 이라 쓰지 않는다.
+    bev_fx: 261.559
+    bev_fy: 261.559
+    bev_cx: 231.820
+    bev_cy: 169.603
+    bev_pitch_down_deg: 15.6
+    bev_camera_z_m: 0.1430
+    # 도로가 0.70~0.875 m 인데 기본 창이 ±0.50 m 라, 차가 조금만 치우쳐도
+    # 마스크가 도로 경계가 아니라 창 경계에 막힌다(0.8 m 지점 행의 99.8%).
+    # 판제가 라이다 장애물을 이 격자로 거르므로, 격자 밖은 "도로 아님"이 아니라
+    # 모름이다 — 좁으면 그 밖의 콘을 판단할 근거가 없다.
+    bev_y_half_width_m: 1.10
+    road_width_m: 0.70
     # Metric BEV is imported from opencv/bev.py so path and road use one map.
     min_road_width_m: 0.4
     max_road_width_m: 1.1
     cv_fallback_enabled: true
     publish_debug_image: false
     latency_log_period_sec: 5.0
-    ncnn_threads: 2
+    # 실측(2026-08-25, 4코어 Pi급 보드, road_sem_thread_sweep.sh): threads=1이
+    # total_ms_median 40~46ms(예산 66.7ms), keep_ratio 1.0, 15fps 유지로 유일하게
+    # 안정적이었다. 2 이상은 스핀 대기로 급격히 느려진다(threads=2: 52~114ms,
+    # threads=3~4: 120~160ms, max_gap 최대 472ms) — s2-runbook §6.6에서 예측한
+    # 그대로다. docs/vehicle-road-v3-test.md §4 참고.
+    ncnn_threads: 1
+    # 시맨틱 경계를 **그림자 토픽에만** 싣는다. HSV(bev_node)의 planning_lane 은
+    # 그대로다 — 두 소스를 나란히 두고 비교하는 것이 목적이다.
+    publish_boundary_paths: true

@@ -18,7 +18,11 @@
 
 ## 실차 bag 임시 녹화
 
-실차에서 카메라, LiDAR, odometry와 제어 명령을 SQLite3 bag으로 저장한다.
+실차에서 공식 입력 토픽(카메라, LiDAR, odometry, 제어 명령)과 그 위에서 도는 인지·경로계획
+출력까지 bag 으로 저장한다. 도구는
+[`record_vehicle_session.sh`](../tools/perception/vehicle_logging/record_vehicle_session.sh) 다
+(`record_vehicle_bag.sh` 는 옛 버전 — 화이트리스트 방식이라 인지 쪽에서 토픽 이름을 바꾸면
+녹화 목록도 같이 고쳐야 했다. 지금은 쓰지 않는다).
 
 ### 실행 명령
 
@@ -29,81 +33,46 @@ cd ~/physicar_ws/2026-AMET
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 
-bash tools/perception/vehicle_logging/record_vehicle_bag.sh \
-  coex \
-  day \
-  lane_follow
+LOCATION=coex SCENARIO="차로 추종, 낮" TAG=lane_follow \
+  ./tools/perception/vehicle_logging/record_vehicle_session.sh
 ```
 
-인자는 차례대로 `<장소> <조명> <주행조건>`이다. 각 값에는 영문 소문자, 숫자,
-`_`, `-`만 사용한다. 스크립트는 같은 조건으로 저장된 기존 세션을 확인하고
-`take01`, `take02`처럼 다음 회차 번호를 자동으로 붙인다. 녹화는 `Ctrl+C`로 종료한다.
+인자는 위치 인자가 아니라 **환경변수**로 넘긴다.
 
-```text
-이름 규칙: YYYYMMDD_HHMMSS_<장소>_<조명>_<주행조건>_takeNN
-예시:     20260825_143022_coex_day_lane_follow_take01
-```
-
-각 인자의 예시는 다음과 같다.
-
-| 인자 | 의미 | 예시 |
+| 환경변수 | 의미 | 예시 |
 |---|---|---|
-| 장소 | 데이터를 수집한 장소 | `coex`, `space_share` |
-| 조명 | 주행 당시 조명 조건 | `day`, `night`, `bright`, `dim` |
-| 주행조건 | 데이터의 주요 특징 | `lane_follow`, `curve`, `lane_loss` |
+| `LOCATION` | 데이터를 수집한 장소 (펜스 유무가 달라 시나리오가 갈린다) | `coex`, `space_share` |
+| `SCENARIO` | 시나리오 메모 | `"콘 6개 예선배치, 출발선 30초 정지"` |
+| `TAG` | 세션 폴더명에 덧붙일 짧은 태그 | `lane_follow`, `night`, `curve` |
+| `NOTES` | 자유 메모 | — |
+| `EXCLUDE_TOPICS` | 기본 제외 목록에 덧붙여 더 뺄 토픽 (공백 구분) | `"/camera/camera_info /diagnostics"` |
 
-같은 `coex day lane_follow` 조건으로 다시 실행하면 기존 `take01`을 찾아 새 세션을
-`take02`로 저장한다. 날짜가 달라져도 동일 조건의 기존 세션 전체를 기준으로 다음
-회차를 계산한다.
+세션 폴더명은 `YYYYMMDD_HHMMSS<_TAG>` 형태다(예: `20260825_143022_lane_follow`).
+`LOCATION`/`SCENARIO`/`NOTES`는 `meta.json` 에 기록되고, take 번호 자동 부여는 하지 않는다
+— 같은 조건을 여러 번 찍고 싶으면 `TAG` 를 `lane_follow_1`, `lane_follow_2` 처럼 직접 구분한다.
+녹화는 `Ctrl+C`로 종료한다.
 
-기본 녹화 토픽은 다음과 같다.
-
-```text
-/camera/image_raw/compressed
-/scan_filtered
-/odom
-/imu
-/cmd_vel
-```
-
-인지 및 경로 계획 결과도 같은 bag에 넣으려면 `EXTRA_TOPICS`를 지정한다.
-
-```bash
-EXTRA_TOPICS="/amet/perception/planning_lane /obstacles" \
-bash tools/perception/vehicle_logging/record_vehicle_bag.sh \
-  coex \
-  day \
-  lane_follow
-```
-
-위 명령은 다음 구조를 만든다. 실제 날짜와 시각은 녹화를 시작한 시점의
-`YYYYMMDD_HHMMSS` 값이다.
+토픽은 화이트리스트가 아니라 **`ros2 bag record -a`(전체 토픽)** 로 받는다 — 인지·경로계획
+쪽에서 토픽 이름을 바꾸거나 새 디버그 토픽을 추가해도 이 스크립트를 고칠 필요가 없고,
+녹화 도중 새로 뜨는 토픽도 계속 잡힌다. 기본으로 빼는 건 원본 대비 불필요하게 커지는 것뿐이다.
 
 ```text
-data/
-└── sessions/
-    └── 20260825_143022_coex_day_lane_follow_take01/
-        └── bag/
-            ├── metadata.yaml
-            └── *.db3
+/camera/image_raw     compressed 본이 따로 있어 raw 까지 받으면 용량만 두 배다
+/rosout                사람이 읽는 로그 텍스트
+/parameter_events      파라미터 변경 이벤트
 ```
 
-- `bag/`: SQLite3 형식으로 녹화된 ROS 메시지 원본. `--storage sqlite3` 옵션으로 `.db3` 파일을 생성한다.
-
-인지 및 경로 계획 결과도 필요하면 관련 토픽을 명령 끝에 추가한다.
+더 빼고 싶은 토픽이 있으면 `EXCLUDE_TOPICS` 에 공백으로 이어 적는다. 반대로 특정 토픽만
+디버그용으로 짧게 받고 싶을 때는 `ros2 bag record` 를 직접 쓴다.
 
 ```bash
 ros2 bag record \
-  --storage sqlite3 \
   -o data/sessions/$(date +%Y%m%d_%H%M%S)_vehicle_debug/bag \
   /camera/image_raw/compressed \
   /scan_filtered \
   /odom \
   /cmd_vel \
-  /amet/perception/planning_lane \
-  /obstacles \
-  /amet/planning/debug_markers \
-  /lidar/debug_markers
+  /amet/perception/state
 ```
 
 녹화 결과는 다음 명령으로 확인하거나 재생한다.
@@ -255,3 +224,22 @@ for e in yaml.safe_load(open("data/manifest.yaml"))["datasets"]:
     print("O" if p.exists() else "X", e["id"], p)
 PY
 ```
+
+## `review/` — 검토용 렌더
+
+`review/<날짜>_<주제>/` 에 시각화 결과를 모은다. 예: `review/20260826_road_paths/`.
+
+렌더는 재생성 가능한 산출물이라 커밋하지 않는다(`data/**` 가 이미 gitignore 다).
+대신 **어떤 bag·모델·파라미터로 만들었는지**를 그 폴더의 `README.md` 에 적는다 —
+그게 없으면 몇 시간 뒤에 자기가 만든 그림도 해석하지 못한다.
+
+같은 대상을 여러 번 그릴 때는 **단계마다 폴더를 나누고 번호를 붙인다**
+(`1_no_calibration`, `2_intrinsics_only`, ...). 무엇이 무엇을 고쳤는지가 남는다.
+
+도구 기본 출력이 이 규칙을 따른다:
+
+```bash
+python3 tools/perception/dataset/render_road_paths_review.py --bag … --model …
+#  -> data/review/<오늘>_road_paths/
+```
+

@@ -13,10 +13,11 @@ set +u
 source install/setup.bash
 set -u
 
-export ROS_DOMAIN_ID="${AMET_TEST_ROS_DOMAIN_ID:-231}"
+export ROS_DOMAIN_ID="${AMET_TEST_ROS_DOMAIN_ID:-42}"
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 log_file="${TMPDIR:-/tmp}/amet-mock-e2e.log"
 setsid ros2 launch amet_bringup amet.launch.py profile:=mock enable_motion:=true \
-  mock_stop_after_sec:=4.0 \
+  mock_stop_after_sec:=4.0 start_timeout_sec:=0 lane_loss_creep_speed_mps:=0 \
   >"${log_file}" 2>&1 &
 launch_pid=$!
 cleanup() {

@@ -33,26 +33,10 @@ amet_perception:
     # e2e_probe 는 `state.valid` 를 본다.
     placeholder_valid: true
 
-amet_road_sem:
-  ros__parameters:
-    # 예전 bev_node UX 복원: 포트 5000 의 PhysiCar MYAPP 카드에서 인지 결과를 본다.
-    # 노드 기본값은 둘 다 false 다 — 대회 주행에서 기본으로 켜지지 않게 하고,
-    # 켜는 결정은 이 파일에서만 한다.
-    publish_debug_image: true
-    web_gui_enabled: true
-    web_gui_port: 5000
-    # 15 fps 전부 그리면 total_ms_p95 가 프레임 예산 66.7 ms 를 넘본다.
-    # 3 프레임마다 1장(=5 fps)이면 사람이 보기엔 충분하고 비용은 1/3 이다.
-    debug_frame_interval: 3
-
 amet_bev_sim_capture:
   ros__parameters:
-    # 카메라 인지와 PlanningLaneResult 발행은 항상 수행하고, GUI에는
-    # 제어기가 실제 사용한 중심선·LD waypoint·활성 모드를 표시한다.
-    visualization_source: planning_debug
     planning_lane_topic: /amet/perception/planning_lane
-    planning_debug_topic: /amet/planning/debug_markers
-    visualization_mode: gui
+    visualization_mode: "off"
     web_gui_port: 5000
 
 lidar_obstacle_detector:
@@ -64,18 +48,50 @@ lidar_obstacle_detector:
     debug_marker_lifetime_sec: 0.25
     range_threshold: 0.10
     min_valid_range: 0.01
-    max_valid_range: 3.00
-    max_obstacle_center_range: 3.00
-    cone_diameter_min: 0.10
+    max_valid_range: 2.20
+    # base_link 기준 복합 ROI: 근거리 원(차 옆·통과 후 20 cm)과
+    # 전방 직사각형(계획 지평)의 합집합을 클러스터링 전에 적용한다.
+    # 코너에서 차량 헤딩과 차로 접선이 달라져도 옆 콘을 놓치지 않고,
+    # 완전히 뒤쪽인 클러스터와 1.40 m 밖 잡음은 제거한다.
+    near_roi_radius: 0.70
+    near_roi_x_min: -0.20
+    roi_x_min: 0.0
+    roi_x_max: 1.40
+    roi_y_half_width: 0.90
+    cone_diameter_min: 0.01
     cone_diameter_max: 0.40
-    min_cluster_points: 5
-    physical_cone_radius: 0.12
-    obstacle_radius: 0.17
+    min_cluster_points: 2
+    max_cluster_points: 20
+    # LiDAR가 보는 원뿔 몸통 단면은 실차 bag p95 반폭 약 5.5 cm다. 6 cm는
+    # 표면점에서 중심을 복원할 때만 쓰고, 14 cm는 20 cm 정사각 받침의 외접원으로
+    # 판제 충돌 검사에만 쓴다. 두 반경의 역할을 섞지 않는다.
+    physical_cone_radius: 0.06
+    obstacle_radius: 0.14
     lidar_x_offset: -0.027
     lidar_y_offset: 0.00
     lidar_yaw_offset: 0.00
     hold_match_distance: 0.30
     hold_frames: 1
+    # 장애물 회피는 지금 의도적으로 꺼져 있다 — LiDAR 라바콘 회피 코드는 다른
+    # 브랜치에서 확인 후 반영 예정(2026-08-26). 카메라 검출기(camera_obstacle_topic)
+    # 를 아무도 띄우지 않으므로 require_camera_confirmation:true 인 채로는
+    # LiDAR가 뭘 보든 항상 빈 ObstacleArray만 나간다(실측 확인) — 판제는 그
+    # 빈 배열을 "장애물 없음"으로 받아 정상 주행하고, obstacle_timeout_sec
+    # 게이트도 이 빈 배열이 꾸준히 오므로 막히지 않는다. **되살릴 때는 검증된
+    # 카메라 검출기를 같이 띄우거나 이 값을 false로 내려라** — false로만
+    # 내리면 검증 안 된 LiDAR 단독 회피가 그대로 켜진다.
+    # 실환경에서는 2D LiDAR 형상만으로 라바콘과 작은 주변 물체를 구분할 수 없다.
+    # YOLO가 base_link 좌표로 낸 cone 후보와 가까운 LiDAR 클러스터만 사용한다.
+    # **끈다.** 연산량 때문에 객체인식 모델을 쓰지 않기로 했고, 애초에
+    # amet.launch.py 는 detector_node 를 띄우지 않는다. 그런데 true 이면
+    # 카메라 확인이 없을 때 노드가 장애물을 **하나도 발행하지 않는다**
+    # (obstacles.clear() 후 5 초에 한 번 경고). 실제로 20260826_023842 주행에서
+    # /obstacles 787 개 메시지가 전부 빈 배열이었다 — 못 피한 게 아니라
+    # 판제가 장애물을 한 번도 받은 적이 없다. 조용히 회피가 꺼지는 설정이다.
+    require_camera_confirmation: false
+    camera_obstacle_topic: /amet_detector/camera_obstacles
+    camera_match_distance: 0.50
+    camera_max_age_sec: 0.25
 
 amet_planning_control:
   ros__parameters:
@@ -84,64 +100,83 @@ amet_planning_control:
     obstacle_topic: /obstacles
     odom_topic: /odom
     output_topic: /cmd_vel
-    planning_debug_topic: /amet/planning/debug_markers
-    publish_planning_debug: true
     publish_rate_hz: 20.0
-    input_timeout_sec: 0.5
-    obstacle_timeout_sec: 0.3
-    odom_timeout_sec: 0.3
-    enable_motion: true
+    input_timeout_sec: 1.5
+    obstacle_timeout_sec: 0.5
+    odom_timeout_sec: 0.5
+    # 실차 구동은 명시적으로 허용할 때만 활성화한다.
+    enable_motion: false
+    # 출발선에서 확정 GREEN을 한 번 받을 때까지 실제 cmd_vel을 차단한다.
+    # 신호등을 몇 초 기다릴지. -1=초록까지 무한정, 0=즉시 출발, 40=40초 뒤 자동 출발.
+    # 기본 40 — 인식이 실패해도 그 자리에 멈춰 있지 않고 출발한다(빨간불 자동
+    # 출발은 10초 페널티지만, 못 움직이는 것보다는 낫다는 판단).
+    start_timeout_sec: 40.0
+    # 출발 뒤 인지·계획·LiDAR·odom이 일시적으로 끊겨도 마지막 조향각을
+    # 유지하고 이 속도로 계속 전진한다. 한 번도 추종하지 못했으면 저속 직진한다.
+    # 출발 전과 enable_motion=false만 0속도를 유지한다. 0=실패 시 정지.
+    lane_loss_creep_speed_mps: 0.10
+    # 신호등-바퀴 연결만 보는 벤치 테스트 전용. 경기 설정에서는 항상 0.
+    test_creep_speed_mps: 0.0
+    # 21점 fit이 점 부족/짧은 지평으로만 실패했을 때, 성긴 추종선 0.30 m
+    # 방향을 이전 조향에 30% 섞는다. 물리·envelope·충돌 거부에는 적용하지 않는다.
+    five_line_recovery_lookahead_m: 0.30
+    five_line_recovery_blend_ratio: 0.30
+    enable_avoidance: true
+    start_signal_topic: /traffic_light/green_flag
 
-    # 전방 경로의 현재 방향 대비 최대 헤딩 변화를 사용한다.
-    driving_mode_selection:
-      preview_distance_m: 2.5
-      s_curve_min_angle_deg: 10.0
-      corner_min_angle_deg: 80.0
+    # 공식 실차 형상: body 반길이 0.135 m, 바퀴 포함 반폭 0.0975 m.
+    # 외곽 경계는 주행 envelope로 쓰고, 경계 자체가 아닌 차 반폭만큼 안쪽을
+    # 차량 중심의 비상 한계로 삼는다. 장애물 원 외곽에서는 별도 3 cm를 남긴다.
+    vehicle_half_length_m: 0.135
+    vehicle_half_width_m: 0.0975
+    road_edge_margin_m: 0.0
+    # 차체 전체를 도로 안에 가두지 않는다. 최소 1 cm라도 트랙 횡단면과
+    # 겹치면 주행 후보로 허용하고, 완전 이탈만 hard reject한다.
+    minimum_track_overlap_m: 0.01
+    obstacle_clearance_margin_m: 0.03
+    avoidance_activation_x_m: 1.40
+    avoidance_confirm_frames: 2
+    pass_confirm_frames: 2
+    obstacle_match_distance_m: 0.30
 
-    # mode index: 0=straight, 1=s_curve, 2=corner, 3=obstacle, 4=r_corner
-    # 각 모드의 speed와 LD는 여기서 독립적으로 조정한다.
-    driving_modes:
-      straight:
-        speed_mps: 1.00
-        lookahead_m: 1.30
-      s_curve:
-        speed_mps: 0.30
-        lookahead_m: 0.4
-      corner:
-        speed_mps: 0.50
-        lookahead_m: 0.80
-      r_corner:
-        speed_mps: 0.20
-        lookahead_m: 0.8
-      obstacle:
-        speed_mps: 0.20
-        lookahead_m: 0.20
+    # 4~6개 인지점을 차량 원점/현재 헤딩에 고정한 곡선으로 바꿔 21점화한다.
+    # 최대 조향각에서 2도를 뺀 값으로 곡률 한계를 자동 계산한다.
+    enable_path_conditioner: true
+    conditioned_path_point_count: 21
+    path_anchor_distance_m: 0.20
+    path_steering_margin_deg: 2.0
+    # 현재 경로를 우선하고 부족한 먼 점만 odom 보상한 과거 경로로 메운다.
+    enable_path_memory: true
+    path_memory_sec: 0.40
+    path_memory_minimum_horizon_m: 0.45
+    path_memory_append_gap_m: 0.03
+    path_memory_max_pose_jump_m: 0.50
+    path_memory_max_yaw_jump_deg: 45.0
+    # odom 보상 뒤에도 10 cm/20 deg 이상 순간 이동한 corridor는 한 프레임
+    # 메모리로 대체하고, 같은 새 관측이 2프레임 이어질 때만 교체한다.
+    path_memory_max_lateral_jump_m: 0.10
+    path_memory_max_heading_jump_deg: 20.0
+    path_memory_jump_confirm_frames: 2
+    feasible_path_memory_sec: 0.40
 
-    # 후보 경로 생성 및 비용
-    local_planner:
-      candidate_path_count: 19
-      lateral_sample_spacing_m: 0.1
-      planning_horizon_m: 1.20
-      path_sample_spacing_m: 0.04
-      center_offset_weight: 0.3
-      smoothness_weight: 0.15
-      drivable_area_weight: 0.0
-      obstacle_collision_weight: 100.0
-      obstacle_preview_horizon_m: 1.50
-      corner_candidate_horizon_m: 1.80
-      corner_candidate_min_angle_deg: 60.0
-      corner_preview_hold_sec: 0.90
-      preview_cost_spread_candidates: 7
-      preview_cost_spread_decay: 0.9
-      hold_sec: 0.50
-      # 새 후보의 비용이 현재 후보보다 이 값 이상 낮아야 전환 검사를 시작한다.
-      path_switch_cost_margin: 0.0
-      # 같은 새 후보가 연속으로 우세해야 실제 선택 경로를 변경한다.
-      path_switch_confirmation_frames: 1
-
-    # Advanced Stanley 조향 제어
+    # 공통 차량 형상과 제어기별 lookahead
     wheelbase_m: 0.18
     control_point_offset_m: 0.0
+    lookahead_min_m: 0.12
+    lookahead_max_m: 0.40
+    lookahead_speed_gain_sec: 1.0
+    corner_lookahead_m: 0.06
+    # 실제 /cmd_vel 제어기. PP가 기본이며 Stanley는 rollback용으로 남긴다.
+    controller_mode: pure_pursuit
+    pure_pursuit_lookahead_min_m: 0.25
+    pure_pursuit_lookahead_max_m: 0.45
+    pure_pursuit_lookahead_speed_gain_sec: 0.45
+
+    # 9단계. 회피 중에는 자동 비활성화되며, 1.0도 안쪽 차로 중심을 넘지 않는다.
+    enable_corner_inside_blend: true
+    corner_inside_ratio: 1.0
+    corner_inside_curvature_m_inv: 0.45
+    corner_inside_transition_m: 0.25
     stanley_gain_low_speed: 1.4
     stanley_gain_high_speed: 0.1
     gain_speed_min_mps: 0.0
@@ -149,15 +184,35 @@ amet_planning_control:
     stanley_softening_mps: 0.3
 
     # 속도 및 차량 한계
+    cruise_speed_mps: 0.5
+    minimum_speed_mps: 0.15
+    corner_speed_mps: 0.1
+    corner_slow_distance_m: 0.65
     minimum_confidence: 0.0
-    # 모든 모드의 speed_mps에 공통으로 적용되는 최종 안전 상한이다.
     maximum_speed_mps: 1.0
-    maximum_steering_angle_rad: 0.349066
-    maximum_steering_rate_rps: 1.5
-    maximum_yaw_rate_rps: 0.40
-    maximum_lateral_acceleration_mps2: 0.40
+    maximum_steering_angle_rad: 0.3490658504
+    maximum_steering_rate_rps: 10.471975512
+    # max_speed=1.5 m/s로 늘려도 20deg 곡률·a_y=2.5m/s^2 감속이 만드는
+    # 최대 yaw 약 2.25rad/s를 자르지 않는 10% 여유값. 전방 곡률 속도
+    # 계획을 넣은 뒤에는 그 planner의 a_y 기준으로 다시 연동해야 한다.
+    maximum_yaw_rate_rps: 2.50
+    # 출력 조향각 기반 최후 안전장치. 정상 감속은 전방 경로
+    # 곡률 기반 속도 계획에서 담당하므로 실차 운영 영역에서는 개입하지 않는다.
+    maximum_lateral_acceleration_mps2: 2.50
     maximum_acceleration_mps2: 0.25
     maximum_deceleration_mps2: 0.50
+
+    # 7단계 전방 경로 곡률 속도계획. 좌/우는 곡률 절댓값으로 동일하게 다룬다.
+    # 2.5 m/s^2는 위의 느슨한 최후 보호치이고, 평상시 코너 속도는 이 0.8로 정한다.
+    enable_curvature_speed_planner: true
+    speed_preview_min_m: 0.20
+    speed_preview_max_m: 1.20
+    corner_enter_curvature_m_inv: 0.55
+    corner_exit_curvature_m_inv: 0.35
+    speed_corner_enter_confirm_frames: 2
+    speed_corner_exit_confirm_frames: 3
+    planned_lateral_acceleration_mps2: 0.80
+    corner_approach_buffer_m: 0.10
 
 amet_mock_sensors:
   ros__parameters:
@@ -167,3 +222,45 @@ amet_mock_sensors:
     planning_lane_topic: /amet/perception/planning_lane
     publish_rate_hz: 10.0
     stop_after_sec: 0.0
+
+# road_source:=sem 으로 주행할 때 쓰는 값. cv(기본)로 돌 때는 이 노드가 뜨지 않으므로
+# 아무 영향이 없다. 값 근거는 config/vehicle/road_sem.yaml 과 같다.
+amet_road_sem:
+  ros__parameters:
+    camera_topic: /camera/image_raw/compressed
+    crop_top_px: 72
+    input_height: 192
+    input_width: 320
+    # ── 실차 카메라 보정 — **확정. 바꾸지 않는다** ──
+    # opencv/bev.py 의 기본값은 Gazebo 유도라 fx 가 30% 작고 시뮬 유효각은 17 도다.
+    # 그대로 두면 같은 bag 의 0.8 m 지점 도로 폭이 0.740 m 대신 1.040 m 로
+    # 나오고(규격 0.70), pitch 21 도에서는 반대로 0.562 m 로 좁아진다. 미터로
+    # 잰 값은 전부 이 축 위에 있으므로 섞으면 폭·전방거리·변화율 한계가 함께
+    # 틀린다. 아래는 실차 직선 5 장의 0.7 m 폭 분산을 최소화해 얻고 시각화로
+    # 육안 검증까지 마친 값이다(docs/camera-calibration.md).
+    # /camera/camera_info 는 전부 0 이라 쓰지 않는다.
+    bev_fx: 261.559
+    bev_fy: 261.559
+    bev_cx: 231.820
+    bev_cy: 169.603
+    bev_pitch_down_deg: 15.6
+    bev_camera_z_m: 0.1430
+    # 도로가 0.70~0.875 m 인데 기본 창이 ±0.50 m 라, 차가 조금만 치우쳐도
+    # 마스크가 도로 경계가 아니라 창 경계에 막힌다(0.8 m 지점 행의 99.8%).
+    # 판제가 라이다 장애물을 이 격자로 거르므로, 격자 밖은 "도로 아님"이 아니라
+    # 모름이다 — 좁으면 그 밖의 콘을 판단할 근거가 없다.
+    # 20260825 15° bag 2,160프레임: x=1.4 m 코너 경계 |y| p99=1.11 m.
+    # 전방은 노면 존재율과 모델 종방향 해상도가 급격히 떨어지는 1.40 m로 제한한다.
+    bev_y_half_width_m: 1.10
+    road_width_m: 0.70
+    min_road_width_m: 0.4
+    max_road_width_m: 1.1
+    # 실차 실측: threads=1 만 예산(66.7ms) 안에 든다. 2 이상은 스핀 대기로
+    # 급격히 느려진다(2: 52~114ms, 3~4: 120~160ms) — docs/vehicle-road-v3-test.md §4.
+    ncnn_threads: 1
+    # 모델이 gate 를 못 넘는 프레임에서 CV 로 떨어진다. 주행 중에는 켜 둔다 —
+    # 경로가 통째로 비는 것보다 낫다.
+    cv_fallback_enabled: true
+    publish_debug_image: false
+    # 시맨틱 마스크에서 다섯 경로(white_*)를 만들어 채운다.
+    publish_boundary_paths: true

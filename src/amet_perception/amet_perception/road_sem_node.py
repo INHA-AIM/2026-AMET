@@ -18,7 +18,6 @@ from std_msgs.msg import String
 
 from amet_perception import cpu_budget
 from amet_perception import road_boundary
-from amet_perception import road_sem_view
 from amet_perception.opencv import bev as lane_cv
 from amet_perception.road_sem_core import (
     keep_vehicle_connected,
@@ -42,20 +41,6 @@ class RoadSemNode(Node):
         self._input_width = int(parameter("input_width", 320).value)
         self._fallback_enabled = bool(parameter("cv_fallback_enabled", True).value)
         self._publish_debug_enabled = bool(parameter("publish_debug_image", False).value)
-        self._web_gui_enabled = bool(parameter("web_gui_enabled", False).value)
-        self._web_gui_port = int(parameter("web_gui_port", lane_cv.WEB_GUI_PORT).value)
-        # 오버레이 렌더 + JPEG 인코딩은 실측 프레임당 +6.5 ms 다(2 ms -> 8.5 ms).
-        # 15 fps 전부 그리면 total p95 가 프레임 예산 66.7 ms 를 넘본다. N 프레임마다
-        # 한 장만 그려서 사람이 보기엔 충분한 rate 를 유지하면서 비용을 1/N 로 줄인다.
-        self._debug_frame_interval = int(parameter("debug_frame_interval", 1).value)
-        if self._debug_frame_interval < 1:
-            raise SystemExit("debug_frame_interval must be >= 1")
-        # 발행한 PlanningLaneResult(drivable 격자 + white_* 경로)를 오른쪽에 같이
-        # 그린다. 카메라 오버레이는 메시지 **이전**의 마스크라 판제가 받는 값을
-        # 보여주지 못한다. 끄면 예전처럼 마스크만 나온다.
-        self._show_planning_panel = bool(
-            parameter("debug_show_planning_panel", True).value
-        )
         self._publish_planning_output = bool(
             parameter("publish_planning_output", True).value
         )
@@ -67,12 +52,6 @@ class RoadSemNode(Node):
         if not 0 <= self._crop_top < 360:
             raise SystemExit("crop_top_px must be in [0, 359]")
 
-        # 다섯 경로(white_left/right/center/line1/line2)를 **시맨틱 마스크에서** 만든다.
-        # 계약과 판제는 그대로다 — 근거만 HSV 흰선에서 학습 마스크로 바뀐다.
-        # 끄면 예전처럼 다섯 경로가 전부 invalid 로 나간다.
-        self._publish_boundary_paths = bool(
-            parameter("publish_boundary_paths", True).value
-        )
         threads = int(parameter("ncnn_threads", 2).value)
         available, detail = cpu_budget.effective_cpus()
         if threads <= 0:
@@ -98,8 +77,40 @@ class RoadSemNode(Node):
             self.get_logger().warning("OMP_WAIT_POLICY is not passive")
 
         # Path and drivable grid must share one exact vehicle-frame projection.
+        # 시맨틱 마스크에서 5개 track role을 만들어 planning 토픽에 실어 보낸다.
+        # HSV 를 만드는 bev_node 의 /amet/perception/planning_lane 은 건드리지 않는다 —
+        # 두 소스를 같은 계약으로 나란히 두고 비교하는 것이 목적이다.
+        self._corridor_width = float(parameter("road_width_m", 0.70).value)
+        if not 0.40 <= self._corridor_width <= 1.0:
+            raise SystemExit("road_width_m must be in [0.40, 1.0]")
+        self._publish_boundary_paths = bool(
+            parameter("publish_boundary_paths", True).value
+        )
+
         # Reuse the established map instead of maintaining a second calibration.
+        # 실차 보정을 **맵을 만들기 전에** 주입한다. bev.py 기본값은 Gazebo
+        # 유도라 fx 가 30% 작고 피치가 실차와 다르다 — 그대로 두면 같은 bag 의
+        # 0.8 m 지점 도로 폭이 0.740 m 대신 1.040 m 로 나온다(규격 0.70).
+        # ground_to_pixel 과 road_boundary 의 역투영도 같은 전역을 읽으므로,
+        # 여기서 한 번 주입하면 경계 추출과 BEV 격자가 같은 좌표계에 놓인다.
+        lane_cv.apply_camera_intrinsics(
+            float(parameter("bev_fx", lane_cv.FX).value),
+            float(parameter("bev_fy", lane_cv.FY).value),
+            float(parameter("bev_cx", lane_cv.CX).value),
+            float(parameter("bev_cy", lane_cv.CY).value),
+        )
+        # 가로 폭을 넓히면 도로가 창이 아니라 도로 경계에서 끝나고, 판제가
+        # 라이다 장애물을 road 격자로 거를 때 판단할 근거가 생긴다. remap 이
+        # 0.021 -> 0.030 ms 라 예산에 영향이 없다.
+        lane_cv.apply_bev_extent(
+            float(parameter("bev_y_half_width_m", abs(lane_cv.BEV_Y_MAX)).value))
+        lane_cv.apply_camera_pose(
+            float(parameter("bev_pitch_down_deg",
+                            float(lane_cv.CAMERA_PITCH_DOWN_DEG)).value),
+            float(parameter("bev_camera_z_m", float(lane_cv.CAMERA_Z)).value),
+        )
         self._map_x, self._map_y = lane_cv.build_metric_bev_map()
+        self._visible_bev = (self._map_x >= 0.0) & (self._map_y >= float(self._crop_top))
         self._centerline = lane_cv.YellowCenterlineDetector()
         self._publisher = (
             self.create_publisher(
@@ -115,24 +126,6 @@ class RoadSemNode(Node):
             if self._publish_debug_enabled
             else None
         )
-        self._web_viewer = None
-        if self._web_gui_enabled:
-            try:
-                self._web_viewer = lane_cv.BevWebViewer(
-                    lane_cv.WEB_GUI_HOST,
-                    self._web_gui_port,
-                )
-                self.get_logger().info(
-                    "road Sem web GUI ready: "
-                    f"http://0.0.0.0:{self._web_gui_port}/myapp/ "
-                    f"(every {self._debug_frame_interval} frame(s))"
-                )
-            except OSError as exc:
-                self.get_logger().warning(
-                    f"cannot start road Sem web GUI on port {self._web_gui_port}: "
-                    f"{exc}; continuing without web visualization"
-                )
-        self._debug_render_enabled = self._debug is not None or self._web_viewer is not None
         self.create_subscription(
             CompressedImage, self._camera_topic, self._on_image, qos_profile_sensor_data
         )
@@ -147,7 +140,16 @@ class RoadSemNode(Node):
         self.get_logger().info(
             f"road Sem ready: {self._camera_topic} -> "
             f"{self._output_topic if self._publisher is not None else 'visualization-only'}; "
-            f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, threads={threads}"
+            f"crop={self._crop_top}, input={self._input_width}x{self._input_height}, threads={threads}, "
+            # 보정과 BEV 폭을 배너에 찍는다. 이 값들은 config 에서 오는데 어느
+            # config 가 실렸는지는 로그 말고 확인할 방법이 없다 — amet.launch.py 는
+            # config/system.yaml 을, road_sem.launch.py 는 config/<profile>/road_sem.yaml
+            # 을 준다. 시뮬 기본값(fx 201.4, pitch 21)이 찍히면 실차 보정이 안 실린 것이다.
+            f"bev=(fx={lane_cv.FX:.1f}, cx={lane_cv.CX:.1f}, "
+            f"pitch={float(lane_cv.CAMERA_PITCH_DOWN_DEG):.1f}deg, "
+            f"z={float(lane_cv.CAMERA_POSITION[2]):.4f}m, "
+            f"x={lane_cv.BEV_X_MIN:.2f}..{lane_cv.BEV_X_MAX:.2f}m, "
+            f"y=+-{abs(lane_cv.BEV_Y_MAX):.2f}m)"
         )
 
     def _set_ncnn_threads(self, count: int) -> None:
@@ -240,54 +242,38 @@ class RoadSemNode(Node):
                 # silently replacing it with the CV fallback.
                 source = "semantic_invalid"
 
-        # 발행자가 없으면(검증 모드) 아래 diagnostic 이 planning_message 를 읽다가
-        # NameError 로 매 프레임 죽는다. 시각화도 이 값을 쓰므로 먼저 정의해 둔다.
-        planning_message = None
-        boundary_detail = {}
         if self._publisher is not None:
-            drivable_data = lane_cv.make_planning_drivable_data(drivable_bev)
-            white_result = None
+            drivable_data = lane_cv.make_planning_drivable_data(
+                drivable_bev, self._visible_bev)
+            track_paths = None
+            boundary_detail = {}
             if self._publish_boundary_paths:
-                # 마스크가 gate 를 못 넘었으면(drivable_bev 가 비었으면) 경로도 내지
-                # 않는다. 못 믿는 마스크에서 뽑은 경계를 판제에 주면 안 된다.
-                white_result, boundary_detail = road_boundary.build_lane_result(
-                    drivable_bev
-                )
+                # **BEV가 아니라 이미지 마스크**에서 뽑는다. 이미지 경계를
+                # 직접 지면으로 투영해 BEV 격자 양자화로 곡률을 잃지 않는다.
+                # 마스크 경계와 **노란 중앙선을 함께** 넣는다. 어느 하나만 관측돼도
+                # 폭 0.7 m 가 나머지를 정하므로 다섯이 모두 나오고, 같은 곡선의
+                # 평행 이동이라 길이와 곡률이 서로 어긋나지 않는다.
+                centre_points = lane_result.path if lane_result.valid else None
+                # 5개 track role이 **한 곡선의 강체 오프셋**이다. 역할마다 y = cubic(x)
+                # 를 따로 맞추던 예전 방식은 가까운 점선 하나나 세로에 가까운
+                # 코너에서 계수가 크게 흔들렸다 — 20260826_023842 에서 heading
+                # 이 60 도를 넘은 프레임이 유효 프레임의 9.4%, 최대 99.9 도,
+                # 부호가 프레임마다 뒤집혔고 조향 포화가 46% 였다. 공통 근거리
+                # track pose 로 시작하는 parametric 곡선은 수직 코너에서도
+                # 특이해지지 않으면서, 차량이 중앙에서 벗어난 횡오차는 보존한다.
+                corridor, boundary_detail = road_boundary.build_three_line_corridor(
+                    road_mask, centre_points, lane_width_m=self._corridor_width)
+                corridor_lane, corridor_paths = road_boundary.corridor_to_track_paths(
+                    corridor, lane_result.frame_sequence)
+                if corridor_lane.valid:
+                    # Primary path도 같은 track_center로 바꿔 wire field 간 형상이
+                    # 서로 달라지지 않게 한다.
+                    lane_result = corridor_lane
+                    track_paths = corridor_paths
             planning_message = lane_cv.make_planning_lane_message(
-                lane_result, drivable_data, white_result
+                lane_result, drivable_data, track_paths
             )
             self._publisher.publish(planning_message)
-        diagnostic = {
-            "frame_sequence": int(lane_result.frame_sequence),
-            "source": source,
-            "semantic_gate": reason,
-            "lane_valid": bool(lane_result.valid),
-            "lane_confidence": round(float(lane_result.confidence), 3),
-            "boundary": {
-                "left": bool(getattr(planning_message, "white_left_valid", False)),
-                "right": bool(getattr(planning_message, "white_right_valid", False)),
-                "center": bool(getattr(planning_message, "white_center_valid", False)),
-                "line1": bool(getattr(planning_message, "white_line1_valid", False)),
-                "line2": bool(getattr(planning_message, "white_line2_valid", False)),
-                **boundary_detail,
-            },
-            **detail,
-        }
-        self._diagnostics.publish(String(data=json.dumps(diagnostic)))
-        if (
-            self._debug_render_enabled
-            and self._frame_sequence % self._debug_frame_interval == 0
-        ):
-            self._publish_debug(
-                frame,
-                road_mask,
-                yellow,
-                lane_result,
-                source,
-                reason,
-                message,
-                planning_message,
-            )
         finished = time.perf_counter()
         if self._last_publish_time is not None:
             self._publish_gaps_ms.append((finished - self._last_publish_time) * 1e3)
@@ -300,19 +286,28 @@ class RoadSemNode(Node):
             (finished - started) * 1e3,
         )
         self._times.append(timing)
+        diagnostic = {
+            "frame_sequence": int(lane_result.frame_sequence),
+            "source": source,
+            "semantic_gate": reason,
+            "lane_valid": bool(lane_result.valid),
+            "lane_confidence": round(float(lane_result.confidence), 3),
+            "boundary": {
+                "left_track_boundary": bool(planning_message.white_left_valid),
+                "left_lane_center": bool(planning_message.white_line1_valid),
+                "track_center": bool(planning_message.white_center_valid),
+                "right_lane_center": bool(planning_message.white_line2_valid),
+                "right_track_boundary": bool(planning_message.white_right_valid),
+                **boundary_detail,
+            },
+            **detail,
+        }
+        self._diagnostics.publish(String(data=json.dumps(diagnostic)))
+        if self._debug is not None:
+            self._publish_debug(frame, road_mask, yellow, lane_result, source, reason, message)
         self._report_if_due()
 
-    def _publish_debug(
-        self,
-        frame,
-        road,
-        yellow,
-        lane_result,
-        source,
-        reason,
-        message,
-        planning_message=None,
-    ) -> None:
+    def _publish_debug(self, frame, road, yellow, lane_result, source, reason, message) -> None:
         overlay = frame.copy()
         colour = np.zeros_like(frame)
         colour[road > 0] = (30, 180, 40)
@@ -329,12 +324,6 @@ class RoadSemNode(Node):
             1,
             cv2.LINE_AA,
         )
-        if self._show_planning_panel:
-            # 왼쪽은 마스크(인지가 본 것), 오른쪽은 발행한 메시지(판제가 받는 것).
-            # 둘을 나란히 놓으면 마스크는 좋은데 경로가 invalid 인 경우를 바로 안다.
-            overlay = np.hstack(
-                (overlay, road_sem_view.render_planning_message_bev(planning_message))
-            )
         ok, encoded = cv2.imencode(".jpg", overlay, (cv2.IMWRITE_JPEG_QUALITY, 80))
         if not ok:
             return
@@ -342,15 +331,7 @@ class RoadSemNode(Node):
         output.header = message.header
         output.format = "jpeg"
         output.data = encoded.tobytes()
-        if self._debug is not None:
-            self._debug.publish(output)
-        if self._web_viewer is not None:
-            self._web_viewer.publish_jpeg(output.data)
-
-    def close(self) -> None:
-        if self._web_viewer is not None:
-            self._web_viewer.close()
-            self._web_viewer = None
+        self._debug.publish(output)
 
     def _report_if_due(self) -> None:
         now = time.monotonic()
@@ -385,8 +366,9 @@ class RoadSemNode(Node):
         # 심각도를 변수에 담아 **한 호출 지점**에서 부르면 rclpy 가
         # "Logger severity cannot be changed between calls" 로 예외를 던진다.
         # 그 예외가 아래 _last_report 갱신 전에 나기 때문에, 한 번 건강 상태가
-        # 뒤집히면 **이후 모든 프레임이 계속 실패한다** (실측 10 초에 135 건).
-        # 호출 지점을 severity 마다 따로 둔다.
+        # 뒤집히면 **이후 모든 프레임이 계속 실패한다** (실측 18 초에 469 건).
+        # 호출 지점을 severity 마다 따로 두고, 보고 실패가 프레임 처리를 죽이지
+        # 않도록 격리한다.
         report = json.dumps(summary)
         try:
             if unhealthy:
@@ -394,8 +376,6 @@ class RoadSemNode(Node):
             else:
                 self.get_logger().info(report)
         except Exception:
-            # 보고 실패가 프레임 처리를 죽여선 안 된다. 아래 초기화까지 못 가면
-            # 다음 프레임에서 같은 실패가 다시 나고, 그대로 영원히 반복된다.
             pass
         self._times.clear()
         self._publish_gaps_ms.clear()
@@ -413,7 +393,6 @@ def main(args=None) -> None:
         pass
     finally:
         with suppress(KeyboardInterrupt):
-            node.close()
             node.destroy_node()
             rclpy.try_shutdown()
 

@@ -11,9 +11,9 @@ import numpy as np
 @dataclass(frozen=True)
 class BevGeometry:
     x_min_m: float = 0.15
-    x_max_m: float = 2.00
-    y_min_m: float = -0.50
-    y_max_m: float = 0.50
+    x_max_m: float = 1.40
+    y_min_m: float = -1.10
+    y_max_m: float = 1.10
     resolution_m: float = 0.005
 
     @property
@@ -23,6 +23,41 @@ class BevGeometry:
     @property
     def width(self) -> int:
         return int(round((self.y_max_m - self.y_min_m) / self.resolution_m))
+
+
+#: 코리도를 표본하는 전방 거리. 0.9 m 아래에서는 87 도 화각으로 양쪽 도로
+#: 경계를 물리적으로 볼 수 없으므로(0.4 m 에서 ±0.38 m), 가까운 표본은 폭이
+#: 아니라 절두체를 말한다. 그래도 남겨 두는 것은 한쪽 경계만으로도 중심을
+#: 복원할 수 있기 때문이다.
+CORRIDOR_SAMPLE_DISTANCES_M = (0.20, 0.35, 0.50, 0.70, 0.95, 1.20)
+ROAD_WIDTH_M = 0.70
+SOURCE_ROAD = 1
+SOURCE_YELLOW = 2
+SOURCE_CV_FALLBACK = 4
+
+
+@dataclass(frozen=True)
+class CorridorPoint:
+    """중심 한 점과 **측정된** 좌·우 여유.
+
+    공칭 폭의 절반이 아니라 점마다 잰 값이다. 차가 도로 가운데 있지 않을 때
+    좌우가 다르고, 그 비대칭이 파생 경로를 경계 안에 유지해 준다.
+    """
+
+    x: float
+    y: float
+    left_clearance_m: float
+    right_clearance_m: float
+
+
+@dataclass(frozen=True)
+class RoadCorridorResult:
+    valid: bool
+    points: tuple[CorridorPoint, ...]
+    confidence: float
+    source_flags: int
+    surface_target_valid: bool
+    surface_target: tuple[float, float]
 
 
 def restore_crop_mask(mask: np.ndarray, crop_top: int, full_shape=(360, 480)) -> np.ndarray:
@@ -139,6 +174,52 @@ def mask_to_bev(mask: np.ndarray, map_x: np.ndarray, map_y: np.ndarray) -> np.nd
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0,
     )
+
+
+def encode_drivable_grid_values(
+    drivable_bev: np.ndarray,
+    visible_bev: np.ndarray,
+    output_x_cells: int,
+    output_y_cells: int,
+    min_coverage: float = 0.5,
+) -> np.ndarray:
+    """Return a vehicle-frame tri-state grid: free=0, occupied=100, unknown=-1.
+
+    The IPM canvas is rectangular but the camera footprint inside it is a
+    trapezoid. Treating the unseen triangles as non-drivable made LiDAR cones
+    disappear merely because the camera could not observe their cell.
+    """
+
+    if drivable_bev.shape != visible_bev.shape or drivable_bev.ndim != 2:
+        raise ValueError("drivable_bev and visible_bev must be same-sized 2-D arrays")
+    if output_x_cells <= 0 or output_y_cells <= 0:
+        raise ValueError("output grid dimensions must be positive")
+    if not 0.0 < min_coverage <= 1.0:
+        raise ValueError("min_coverage must be in (0, 1]")
+
+    output_size = (int(output_y_cells), int(output_x_cells))
+    reduced_drivable = cv2.resize(
+        (drivable_bev > 0).astype(np.uint8) * 255,
+        output_size,
+        interpolation=cv2.INTER_AREA,
+    )
+    reduced_visible = cv2.resize(
+        (visible_bev > 0).astype(np.uint8) * 255,
+        output_size,
+        interpolation=cv2.INTER_AREA,
+    )
+    threshold = int(round(255 * min_coverage))
+    drivable = reduced_drivable >= threshold
+    visible = reduced_visible >= threshold
+
+    # BEV rows are far->near and columns left->right. The ROS grid is indexed
+    # from x_min and y_min, so reverse both axes and transpose to [y, x].
+    drivable_grid = np.flip(drivable, axis=(0, 1)).T
+    visible_grid = np.flip(visible, axis=(0, 1)).T
+    values = np.full(drivable_grid.shape, -1, dtype=np.int8)
+    values[visible_grid] = 100
+    values[visible_grid & drivable_grid] = 0
+    return values
 
 
 def row_bounds(bev: np.ndarray, row: int, geometry=BevGeometry()) -> tuple[float, float] | None:

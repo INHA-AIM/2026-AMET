@@ -11,8 +11,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}"
 
 mapfile -t shell_files < <(find . -type f -name '*.sh' \
-  -not -path './build/*' -not -path './install/*' -not -path './log/*')
-bash -n "${shell_files[@]}"
+  -not -path './.venv/*' -not -path './build/*' -not -path './install/*' -not -path './log/*')
+for script in "${shell_files[@]}"; do bash -n "$script"; done
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck "${shell_files[@]}" .githooks/pre-push
 fi
@@ -27,7 +27,8 @@ packages = sorted(Path("src").glob("*/package.xml"))
 # (2026-08-23 amet_lidar_perception 머지 때 실제로 발생).
 expected = {
     "amet_msgs", "amet_perception", "amet_lidar_perception",
-    "amet_planning_control", "amet_control", "amet_bringup",
+    "amet_planning_control", "amet_bringup",
+    "amet_yellow_centerline", "amet_traffic_light",
 }
 found = set()
 for package_xml in packages:
@@ -42,13 +43,13 @@ PY
 
 # Personal paths and common secret forms must never enter tracked team content.
 if rg -n -P '/home/(?!(?:physicar|ros)(?:/|\b))|/Users/|[A-Za-z]:\\\\|wsl\.localhost' . \
-    --hidden --glob '!.git/**' --glob '!build/**' --glob '!install/**' \
+    --hidden --glob '!.git' --glob '!.git/**' --glob '!build/**' --glob '!install/**' \
     --glob '!log/**' --glob '!scripts/check.sh'; then
   echo "Personal absolute path detected." >&2
   exit 1
 fi
 if rg -n '(BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{20,})' . \
-    --hidden --glob '!.git/**' --glob '!build/**' --glob '!install/**' \
+    --hidden --glob '!.git' --glob '!.git/**' --glob '!build/**' --glob '!install/**' \
     --glob '!log/**' --glob '!scripts/check.sh'; then
   echo "Possible secret detected." >&2
   exit 1

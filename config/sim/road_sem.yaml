@@ -13,3 +13,4 @@ amet_road_sem:
     publish_debug_image: true
     latency_log_period_sec: 5.0
     ncnn_threads: 2
+    publish_boundary_paths: true

@@ -82,17 +82,17 @@ class MockSensors(Node):
         lane.heading_rad = 0.0
         lane.has_corner = False
         lane.distance_to_corner_m = 0.0
-        lane.white_center_valid = True
-        lane.white_center_heading_rad = 0.0
-        for x in (0.20, 0.50, 1.00):
-            point = LanePoint()
-            point.x = x
-            point.y = 0.0
-            lane.path.append(point)
-            center_point = LanePoint()
-            center_point.x = x
-            center_point.y = 0.0
-            lane.white_center_path.append(center_point)
+        # Straight corridor with the same five paths used in test_lane_pick.cpp.
+        def straight(offset):
+            return [LanePoint(x=0.20 + 0.10 * i, y=offset) for i in range(11)]
+
+        lane.path = straight(0.0)
+        lane.white_left_valid = lane.white_right_valid = True
+        lane.white_line1_valid = lane.white_line2_valid = True
+        lane.white_left_path = straight(0.36)
+        lane.white_right_path = straight(-0.36)
+        lane.white_line1_path = straight(0.18)
+        lane.white_line2_path = straight(-0.18)
         self._planning_lane.publish(lane)
 
 

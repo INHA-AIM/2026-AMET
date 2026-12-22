@@ -1,5 +1,4 @@
 #include "Planning/planning.hpp"
-#include "CollisionCheck/collision_check.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +10,11 @@ using namespace std;
 
 namespace
 {
+constexpr float64 kEnvelopeToleranceM = 1.0e-6;
+
+}  // namespace
+
+// ==================== 플래닝 파라미터 검증 ====================
 void RequirePositive(float64 value, const char * name)
 {
   if (!IsFinite(value) || value <= 0.0) {
@@ -18,58 +22,176 @@ void RequirePositive(float64 value, const char * name)
   }
 }
 
-float64 SmoothStep(float64 ratio)
+struct RoadCrossSection
 {
-  const float64 t = ClampValue(ratio, 0.0, 1.0);
-  return t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
-}
-}  // namespace
+  bool valid{false};
+  Point2D left;
+  Point2D right;
+};
 
-// YAML 후보 경로 설정의 홀수 개수·양수 거리·비음수 비용을 시작 전에 검사한다.
-// ==================== 플래닝 파라미터 검증 ====================
-void ValidatePlanningParameters(const PlanningParameters & parameters)
+RoadCrossSection ProjectRoadCrossSection(
+  const Point2D & point, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary)
 {
-  if (parameters.candidate_path_count < 1U || parameters.candidate_path_count % 2U == 0U) {
-    throw std::invalid_argument("candidate_path_count must be a positive odd number");
-  }
-  RequirePositive(parameters.lateral_sample_spacing_m, "lateral_sample_spacing_m");
-  RequirePositive(parameters.planning_horizon_m, "planning_horizon_m");
-  RequirePositive(parameters.path_sample_spacing_m, "path_sample_spacing_m");
-  if (!IsFinite(parameters.center_offset_weight) || parameters.center_offset_weight < 0.0 ||
-    !IsFinite(parameters.smoothness_weight) || parameters.smoothness_weight < 0.0 ||
-    !IsFinite(parameters.drivable_area_weight) || parameters.drivable_area_weight < 0.0 ||
-    !IsFinite(parameters.obstacle_collision_weight) || parameters.obstacle_collision_weight < 0.0 ||
-    !IsFinite(parameters.obstacle_preview_horizon_m) ||
-    parameters.obstacle_preview_horizon_m <= 0.0 ||
-    !IsFinite(parameters.corner_candidate_horizon_m) ||
-    parameters.corner_candidate_horizon_m < parameters.planning_horizon_m ||
-    !IsFinite(parameters.preview_cost_spread_decay) ||
-    parameters.preview_cost_spread_decay < 0.0 || parameters.preview_cost_spread_decay > 1.0)
+  RoadCrossSection result;
+  if (left_boundary.path.size() != right_boundary.path.size() ||
+    left_boundary.path.size() < 2U)
   {
-    throw std::invalid_argument("planning weights must be finite and non-negative");
+    return result;
   }
+
+  float64 nearest_squared = std::numeric_limits<float64>::infinity();
+  std::size_t nearest_segment = 0U;
+  float64 nearest_ratio = 0.0;
+  const std::size_t last_segment = left_boundary.path.size() - 2U;
+  for (std::size_t index = 0U; index <= last_segment; ++index) {
+    const Point2D centre_from{
+      0.5 * (left_boundary.path[index].x + right_boundary.path[index].x),
+      0.5 * (left_boundary.path[index].y + right_boundary.path[index].y)};
+    const Point2D centre_to{
+      0.5 * (left_boundary.path[index + 1U].x + right_boundary.path[index + 1U].x),
+      0.5 * (left_boundary.path[index + 1U].y + right_boundary.path[index + 1U].y)};
+    const float64 dx = centre_to.x - centre_from.x;
+    const float64 dy = centre_to.y - centre_from.y;
+    const float64 length_squared = dx * dx + dy * dy;
+    if (length_squared <= 1.0e-12) {continue;}
+    const float64 raw_ratio =
+      ((point.x - centre_from.x) * dx + (point.y - centre_from.y) * dy) /
+      length_squared;
+    const float64 clamped_ratio = std::clamp(raw_ratio, 0.0, 1.0);
+    const float64 projected_x = centre_from.x + clamped_ratio * dx;
+    const float64 projected_y = centre_from.y + clamped_ratio * dy;
+    const float64 distance_squared =
+      (point.x - projected_x) * (point.x - projected_x) +
+      (point.y - projected_y) * (point.y - projected_y);
+    if (distance_squared >= nearest_squared) {continue;}
+    nearest_squared = distance_squared;
+    nearest_segment = index;
+    // 차량 원점은 첫 0.20 m 단면보다 뒤에 있다. 첫/마지막 segment만 선형
+    // 외삽해 근거리도 같은 도로 폭과 방향으로 검사한다.
+    nearest_ratio = ((index == 0U && raw_ratio < 0.0) ||
+      (index == last_segment && raw_ratio > 1.0)) ? raw_ratio : clamped_ratio;
+  }
+  if (!IsFinite(nearest_squared)) {return result;}
+
+  const auto interpolate = [&](const PlanningLane & boundary) {
+      const Point2D & from = boundary.path[nearest_segment];
+      const Point2D & to = boundary.path[nearest_segment + 1U];
+      return Point2D{from.x + nearest_ratio * (to.x - from.x),
+        from.y + nearest_ratio * (to.y - from.y)};
+    };
+  result.left = interpolate(left_boundary);
+  result.right = interpolate(right_boundary);
+  result.valid = true;
+  return result;
 }
 
-bool ShouldRunLocalPlanner(
-  const std::vector<Point2D> & reference_path,
-  const std::vector<Obstacle2D> & obstacles,
+bool FootprintOverlapsAt(
+  const Point2D & centre, float64 tangent_x, float64 tangent_y,
+  const Point2D & left, const Point2D & right,
   const PlanningParameters & parameters)
 {
-  if (reference_path.size() < 2U || obstacles.empty()) return false;
-  PlanningParameters preview_parameters = parameters;
-  preview_parameters.planning_horizon_m = parameters.obstacle_preview_horizon_m;
-  const std::vector<Point2D> preview_path = SampleReferencePath(
-    reference_path, preview_parameters);
-  return CountCollidingPathPoints(preview_path, obstacles) > 0U;
+  const float64 tangent_length = std::hypot(tangent_x, tangent_y);
+  const float64 across_x = left.x - right.x;
+  const float64 across_y = left.y - right.y;
+  const float64 road_width = std::hypot(across_x, across_y);
+  if (tangent_length <= 1.0e-8 || road_width <= 1.0e-8) {return false;}
+
+  const float64 tx = tangent_x / tangent_length;
+  const float64 ty = tangent_y / tangent_length;
+  const float64 nx = across_x / road_width;
+  const float64 ny = across_y / road_width;
+  const float64 centre_from_right = (centre.x - right.x) * nx + (centre.y - right.y) * ny;
+  const float64 body_extent =
+    parameters.vehicle_half_length_m * std::abs(tx * nx + ty * ny) +
+    parameters.vehicle_half_width_m * std::abs(-ty * nx + tx * ny);
+  // 도로 횡단면 [0,width]와 차체 횡단면 [d-e,d+e]의 실제 겹침 길이.
+  // 차체 전체를 가두지 않고 트랙에서 완전히 떨어질 때만 hard reject한다.
+  const float64 overlap = std::max(0.0,
+    std::min(road_width, centre_from_right + body_extent) -
+    std::max(0.0, centre_from_right - body_extent));
+  return overlap + kEnvelopeToleranceM >= parameters.minimum_track_overlap_m;
 }
+
+bool SegmentInsideEnvelope(
+  const Point2D & from, const Point2D & to, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary, const PlanningParameters & parameters)
+{
+  const float64 dx = to.x - from.x;
+  const float64 dy = to.y - from.y;
+  const float64 length = std::hypot(dx, dy);
+  if (length <= 1.0e-8) {return false;}
+  const std::size_t samples = std::max<std::size_t>(
+    1U, static_cast<std::size_t>(std::ceil(length / 0.02)));
+  for (std::size_t sample = 0U; sample <= samples; ++sample) {
+    const float64 local = static_cast<float64>(sample) / static_cast<float64>(samples);
+    const Point2D centre{from.x + local * dx, from.y + local * dy};
+    const RoadCrossSection cross_section = ProjectRoadCrossSection(
+      centre, left_boundary, right_boundary);
+    if (!cross_section.valid || !FootprintOverlapsAt(
+        centre, dx, dy, cross_section.left, cross_section.right, parameters))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+void ValidatePlanningParameters(const PlanningParameters & parameters)
+{
+  RequirePositive(parameters.vehicle_half_length_m, "vehicle_half_length_m");
+  RequirePositive(parameters.vehicle_half_width_m, "vehicle_half_width_m");
+  RequirePositive(parameters.avoidance_activation_x_m, "avoidance_activation_x_m");
+  RequirePositive(parameters.obstacle_match_distance_m, "obstacle_match_distance_m");
+  if (!IsFinite(parameters.road_edge_margin_m) || parameters.road_edge_margin_m < 0.0 ||
+    !IsFinite(parameters.minimum_track_overlap_m) ||
+    parameters.minimum_track_overlap_m < 0.0 ||
+    !IsFinite(parameters.obstacle_clearance_margin_m) ||
+    parameters.obstacle_clearance_margin_m < 0.0 ||
+    parameters.avoidance_confirm_frames < 1U || parameters.pass_confirm_frames < 1U)
+  {
+    throw std::invalid_argument("invalid obstacle avoidance geometry or confirmation count");
+  }
+}
+
+bool IsUsableReferenceLane(const PlanningLane & lane)
+{
+  if (!lane.valid || lane.path.size() < 2U || !IsFinite(lane.heading_rad)) {return false;}
+  for (const auto & point : lane.path) {
+    if (!IsFinite(point.x) || !IsFinite(point.y)) {return false;}
+  }
+  return true;
+}
+
+bool IsTrackPathInsideEnvelope(
+  const PlanningLane & lane, const PlanningLane & left_boundary,
+  const PlanningLane & right_boundary, const PlanningParameters & parameters)
+{
+  if (!IsUsableReferenceLane(lane)) {return false;}
+  if (!IsUsableReferenceLane(left_boundary) || !IsUsableReferenceLane(right_boundary)) {
+    // 이전 bag의 3선/단일선 메시지는 경계가 없을 수 있다. 이 경우 기존 동작을
+    // 유지하되, 경계가 있는 새 corridor에서는 아래 footprint 검사를 강제한다.
+    return true;
+  }
+  if (left_boundary.path.size() != right_boundary.path.size()) {return false;}
+  for (std::size_t index = 0U; index + 1U < lane.path.size(); ++index) {
+    if (!SegmentInsideEnvelope(
+        lane.path[index], lane.path[index + 1U], left_boundary, right_boundary, parameters))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 
 // 주행가능영역 격자 메타데이터와 배열 크기가 서로 일치하는지 검사한다.
 // ==================== 주행가능영역 비용 ====================
 bool IsDrivableGridValid(const DrivableGrid & grid)
 {
   return IsFinite(grid.resolution_m) && grid.resolution_m > 0.0 &&
-    IsFinite(grid.x_min_m) && IsFinite(grid.y_min_m) && grid.width > 0U && grid.height > 0U &&
-    grid.data.size() == grid.width * grid.height;
+         IsFinite(grid.x_min_m) && IsFinite(grid.y_min_m) && grid.width > 0U && grid.height > 0U &&
+         grid.data.size() == grid.width * grid.height;
 }
 
 // base_link 미터 좌표를 주행가능영역의 정수 격자 좌표로 변환한다.
@@ -77,294 +199,15 @@ bool WorldToDrivableGrid(
   const Point2D & point, const DrivableGrid & grid,
   std::size_t & x_index, std::size_t & y_index)
 {
-  if (!IsDrivableGridValid(grid) || !IsFinite(point.x) || !IsFinite(point.y)) return false;
+  if (!IsDrivableGridValid(grid) || !IsFinite(point.x) || !IsFinite(point.y)) {return false;}
   const auto grid_x = static_cast<long long>(std::floor(
-    (point.x - grid.x_min_m) / grid.resolution_m));
+      (point.x - grid.x_min_m) / grid.resolution_m));
   const auto grid_y = static_cast<long long>(std::floor(
-    (point.y - grid.y_min_m) / grid.resolution_m));
+      (point.y - grid.y_min_m) / grid.resolution_m));
   if (grid_x < 0 || grid_y < 0 ||
     grid_x >= static_cast<long long>(grid.width) ||
-    grid_y >= static_cast<long long>(grid.height)) return false;
+    grid_y >= static_cast<long long>(grid.height)) {return false;}
   x_index = static_cast<std::size_t>(grid_x);
   y_index = static_cast<std::size_t>(grid_y);
   return true;
-}
-
-// 후보 경로에서 주행불가능 셀 또는 격자 밖에 놓인 점의 개수를 센다.
-std::size_t CountNonDrivablePathPoints(
-  const std::vector<Point2D> & path, const DrivableGrid & grid)
-{
-  std::size_t violation_count = 0U;
-  for (const auto & point : path) {
-    std::size_t x_index = 0U;
-    std::size_t y_index = 0U;
-    if (!WorldToDrivableGrid(point, grid, x_index, y_index)) {
-      ++violation_count;
-      continue;
-    }
-    const std::size_t index = y_index * grid.width + x_index;
-    if (grid.data[index] != 0) ++violation_count;
-  }
-  return violation_count;
-}
-
-// 후보 경로점이 주행불가능 셀 또는 격자 밖에 놓인 비율만큼 높은 비용을 계산한다.
-float64 CalculateDrivableAreaCost(
-  const std::vector<Point2D> & path, const DrivableGrid & grid,
-  const PlanningParameters & parameters)
-{
-  if (path.empty() || !IsDrivableGridValid(grid)) return parameters.drivable_area_weight;
-  const std::size_t violation_count = CountNonDrivablePathPoints(path, grid);
-  return parameters.drivable_area_weight * static_cast<float64>(violation_count) /
-         static_cast<float64>(path.size());
-}
-
-// 차량 최근접 투영점부터 시작하는 전역 기준 경로를 일정한 호 길이 간격으로 샘플링한다.
-// ==================== 후보 경로 생성 ====================
-std::vector<Point2D> SampleReferencePath(
-  const std::vector<Point2D> & reference_path, const PlanningParameters & parameters)
-{
-  std::vector<Point2D> sampled;
-  if (reference_path.size() < 2U) {
-    return sampled;
-  }
-  sampled.push_back(reference_path.front());
-  float64 next_distance = parameters.path_sample_spacing_m;
-  float64 traversed = 0.0;
-  for (std::size_t index = 0; index + 1U < reference_path.size(); ++index) {
-    const Point2D & start = reference_path[index];
-    const Point2D & end = reference_path[index + 1U];
-    const float64 dx = end.x - start.x;
-    const float64 dy = end.y - start.y;
-    const float64 length = Normalize2D(dx, dy);
-    if (length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
-      continue;
-    }
-    while (next_distance <= std::min(traversed + length, parameters.planning_horizon_m)) {
-      const float64 ratio = (next_distance - traversed) / length;
-      sampled.push_back(Point2D{start.x + ratio * dx, start.y + ratio * dy});
-      next_distance += parameters.path_sample_spacing_m;
-    }
-    traversed += length;
-    if (traversed >= parameters.planning_horizon_m) {
-      break;
-    }
-  }
-  if (sampled.size() == 1U && reference_path.size() >= 2U) {
-    sampled.push_back(reference_path[1U]);
-  }
-  return sampled;
-}
-
-// 기준 경로의 법선 방향으로 5차 smooth-step 횡이동을 적용해 후보 경로 하나를 만든다.
-std::vector<Point2D> CalculateCandidatePath(
-  const std::vector<Point2D> & sampled_reference, float64 lateral_offset_m)
-{
-  std::vector<Point2D> candidate;
-  if (sampled_reference.size() < 2U || !IsFinite(lateral_offset_m)) {
-    return candidate;
-  }
-  std::vector<float64> accumulated(sampled_reference.size(), 0.0);
-  for (std::size_t index = 1; index < sampled_reference.size(); ++index) {
-    accumulated[index] = accumulated[index - 1U] + Normalize2D(
-      sampled_reference[index].x - sampled_reference[index - 1U].x,
-      sampled_reference[index].y - sampled_reference[index - 1U].y);
-  }
-  const float64 total_length = accumulated.back();
-  if (total_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
-    return candidate;
-  }
-  candidate.reserve(sampled_reference.size());
-  for (std::size_t index = 0; index < sampled_reference.size(); ++index) {
-    const std::size_t previous = index == 0U ? 0U : index - 1U;
-    const std::size_t next = index + 1U < sampled_reference.size() ? index + 1U : index;
-    const float64 tangent_x = sampled_reference[next].x - sampled_reference[previous].x;
-    const float64 tangent_y = sampled_reference[next].y - sampled_reference[previous].y;
-    const float64 tangent_length = Normalize2D(tangent_x, tangent_y);
-    if (tangent_length <= std::sqrt(c_MIN_SEGMENT_LENGTH_SQUARED)) {
-      return {};
-    }
-    const float64 applied_offset = lateral_offset_m * SmoothStep(accumulated[index] / total_length);
-    candidate.push_back(Point2D{
-      sampled_reference[index].x - tangent_y / tangent_length * applied_offset,
-      sampled_reference[index].y + tangent_x / tangent_length * applied_offset});
-  }
-  return candidate;
-}
-
-// 윤태 팀원의 IsCollision 함수를 각 후보 경로점에 호출해 충돌 후보를 폐기한다.
-// ==================== 후보 경로 평가·선택 ====================
-bool IsPathCollision(
-  const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters)
-{
-  (void)parameters;
-  if (path.size() < 2U) {
-    return true;
-  }
-  for (const auto & obstacle : obstacles) {
-    if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y) ||
-      !IsFinite(obstacle.radius) || obstacle.radius < 0.0)
-    {
-      return true;
-    }
-    for (const auto & point : path) {
-      // IsCollision()은 base_link 원점에 놓인 차량과 장애물의 거리를 검사하므로,
-      // 후보 경로점을 임시 원점으로 삼은 상대 장애물 좌표를 전달한다.
-      Obstacle2D relative_obstacle = obstacle;
-      relative_obstacle.x -= point.x;
-      relative_obstacle.y -= point.y;
-      if (IsCollision(relative_obstacle)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-// 각 경로점이 하나 이상의 장애물 원과 겹치는지 검사해 중복 없이 센다.
-std::size_t CountCollidingPathPoints(
-  const std::vector<Point2D> & path, const std::vector<Obstacle2D> & obstacles)
-{
-  for (const auto & obstacle : obstacles) {
-    if (!IsFinite(obstacle.x) || !IsFinite(obstacle.y) ||
-      !IsFinite(obstacle.radius) || obstacle.radius < 0.0)
-    {
-      return path.size();
-    }
-  }
-
-  std::size_t collision_count = 0U;
-  for (const auto & point : path) {
-    for (const auto & obstacle : obstacles) {
-      Obstacle2D relative_obstacle = obstacle;
-      relative_obstacle.x -= point.x;
-      relative_obstacle.y -= point.y;
-      if (IsCollision(relative_obstacle)) {
-        ++collision_count;
-        break;
-      }
-    }
-  }
-  return collision_count;
-}
-
-// 충돌한 경로점의 비율에 YAML 가중치를 곱해 연속적인 장애물 비용을 만든다.
-float64 CalculateObstacleCollisionCost(
-  std::size_t collision_count, std::size_t path_point_count,
-  const PlanningParameters & parameters)
-{
-  if (path_point_count == 0U) return parameters.obstacle_collision_weight;
-  return parameters.obstacle_collision_weight * static_cast<float64>(collision_count) /
-         static_cast<float64>(path_point_count);
-}
-
-// 중앙선 이탈·방향 변화·주행가능영역·장애물 충돌 비용을 합산한다.
-float64 CalculatePathCost(
-  const std::vector<Point2D> & path, float64 lateral_offset_m, float64 drivable_area_cost,
-  float64 obstacle_collision_cost,
-  const PlanningParameters & parameters)
-{
-  float64 heading_change = 0.0;
-  for (std::size_t index = 1; index + 1U < path.size(); ++index) {
-    const float64 first_heading = std::atan2(
-      path[index].y - path[index - 1U].y, path[index].x - path[index - 1U].x);
-    const float64 second_heading = std::atan2(
-      path[index + 1U].y - path[index].y, path[index + 1U].x - path[index].x);
-    heading_change += std::abs(NormalizeAngle(second_heading - first_heading));
-  }
-  return parameters.center_offset_weight * std::abs(lateral_offset_m) +
-         parameters.smoothness_weight * heading_change + drivable_area_cost +
-         obstacle_collision_cost;
-}
-
-bool IsCandidateSwitchWorthwhile(
-  float64 current_cost,
-  float64 proposed_cost,
-  float64 cost_margin)
-{
-  return IsFinite(current_cost) && IsFinite(proposed_cost) && IsFinite(cost_margin) &&
-    cost_margin >= 0.0 && current_cost - proposed_cost > cost_margin;
-}
-
-// 횡방향 후보마다 비용을 계산하고 충돌 후보도 폐기하지 않은 채 최소비용 경로를 선택한다.
-PlanningResult PlanLocalPathWithPreviewCosts(
-  const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters,
-  const std::vector<float64> & preview_collision_costs)
-{
-  PlanningResult result;
-  result.candidate_count = parameters.candidate_path_count;
-  if (!reference_lane.valid || reference_lane.path.size() < 2U) {
-    return result;
-  }
-  for (const auto & point : reference_lane.path) {
-    if (!IsFinite(point.x) || !IsFinite(point.y)) {
-      return result;
-    }
-  }
-  const auto sampled = SampleReferencePath(reference_lane.path, parameters);
-  if (sampled.size() < 2U) {
-    return result;
-  }
-  const int half = static_cast<int>(parameters.candidate_path_count / 2U);
-  float64 best_cost = std::numeric_limits<float64>::infinity();
-  for (int sample = -half; sample <= half; ++sample) {
-    const float64 offset = static_cast<float64>(sample) * parameters.lateral_sample_spacing_m;
-    const auto candidate = CalculateCandidatePath(sampled, offset);
-    CandidatePath candidate_debug;
-    candidate_debug.path = candidate;
-    candidate_debug.lateral_offset_m = offset;
-    const std::size_t collision_count = CountCollidingPathPoints(candidate, obstacles);
-    candidate_debug.obstacle_collision_ratio = candidate.empty() ? 1.0 :
-      static_cast<float64>(collision_count) / static_cast<float64>(candidate.size());
-    candidate_debug.obstacle_collision_cost = CalculateObstacleCollisionCost(
-      collision_count, candidate.size(), parameters);
-    candidate_debug.collision = candidate.size() < 2U || collision_count > 0U;
-    candidate_debug.drivable_area_cost = CalculateDrivableAreaCost(
-      candidate, reference_lane.drivable_grid, parameters);
-    candidate_debug.cost = CalculatePathCost(
-      candidate, offset, candidate_debug.drivable_area_cost,
-      candidate_debug.obstacle_collision_cost, parameters);
-    const std::size_t candidate_index = static_cast<std::size_t>(sample + half);
-    float64 spread_preview_cost = 0.0;
-    for (std::size_t preview_index = 0U;
-      preview_index < preview_collision_costs.size(); ++preview_index)
-    {
-      if (!IsFinite(preview_collision_costs[preview_index]) ||
-        preview_collision_costs[preview_index] <= 0.0)
-      {
-        continue;
-      }
-      const std::size_t index_distance = candidate_index > preview_index ?
-        candidate_index - preview_index : preview_index - candidate_index;
-      if (index_distance > parameters.preview_cost_spread_candidates) continue;
-      const float64 propagated_cost = preview_collision_costs[preview_index] *
-        std::pow(parameters.preview_cost_spread_decay, static_cast<float64>(index_distance));
-      spread_preview_cost = std::max(spread_preview_cost, propagated_cost);
-    }
-    candidate_debug.cost += spread_preview_cost;
-    result.candidates.push_back(candidate_debug);
-    if (!candidate_debug.collision) ++result.collision_free_count;
-    const float64 cost = candidate_debug.cost;
-    if (cost < best_cost) {
-      best_cost = cost;
-      result.status = PlanningStatus::kPlanned;
-      result.selected_lateral_offset_m = offset;
-      result.selected_lane = reference_lane;
-      result.selected_lane.path = candidate;
-      result.selected_lane.valid = true;
-    }
-  }
-  if (!result.valid()) {
-    result.status = PlanningStatus::kNoSafePath;
-  }
-  return result;
-}
-
-PlanningResult PlanLocalPath(
-  const PlanningLane & reference_lane, const std::vector<Obstacle2D> & obstacles,
-  const PlanningParameters & parameters)
-{
-  return PlanLocalPathWithPreviewCosts(reference_lane, obstacles, parameters, {});
 }

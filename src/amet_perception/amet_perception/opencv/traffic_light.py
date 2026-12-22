@@ -5,7 +5,13 @@ import numpy as np
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (
+    DurabilityPolicy,
+    HistoryPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+    qos_profile_sensor_data,
+)
 
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool
@@ -21,11 +27,15 @@ CAMERA_TOPIC = "/camera/image_raw/compressed"
 # ============================================================
 # ROI
 #
-# x = 0 ~ 299   : 제거
-# x = 300 ~ 끝  : 사용
+# 안승현의 traffic_light_roi.py ROI_PRESETS["current"] 와 같은 박스 —
+# 08-25 실측 램프 위치에 맞춘 가장 좁은 창(오검이 제일 적다). 예전엔
+# x>=300 전체 높이를 다 봐서 관중석·트랙 마커까지 들어왔다.
 # ============================================================
 
-ROI_X_START = 300
+ROI_X0 = 360
+ROI_Y0 = 85
+ROI_X1 = 470
+ROI_Y1 = 165
 
 
 # ============================================================
@@ -33,7 +43,7 @@ ROI_X_START = 300
 # ============================================================
 
 # RED 1
-# H : 0 ~ 14
+# H : 0 ~ 8
 # S : 170 ~ 255
 # V : 156 ~ 255
 
@@ -43,7 +53,7 @@ RED1_LOW = np.array(
 )
 
 RED1_HIGH = np.array(
-    [14, 255, 255],
+    [8, 255, 255],
     dtype=np.uint8
 )
 
@@ -65,17 +75,28 @@ RED2_HIGH = np.array(
 
 
 # GREEN
-# H : 51 ~ 70
-# S : 141 ~ 255
-# V : 197 ~ 255
+#
+# 20260826_121721 4:00-4:12(빨강->초록 전환 4:08), 안승현 ROI 박스 안에서
+# 직접 측정. 빨강/초록 둘 다 밝은 픽셀 대다수는 H 20~35(배경·바닥·전환 중
+# 애매한 색)라서 H 하한만으로는 못 가른다 — 그 구간을 공유한다. 갈리는 건
+# 꼬리: 초록일 때만 H>=55 이면서 V>=210 인 픽셀이 유의미하게 나온다(빨강은
+# 같은 H 대역에서 V 가 208을 못 넘었다).
+#
+# **예전 범위(H 20~78, S 152~255, V 205~255)를 fallback 으로 OR 하지 말 것**
+# — 그 범위가 정확히 빨강(호박색으로 찍힘)을 초록으로 오검출시키던 범위다.
+# 같은 bag 의 빨간불 구간(3600-3718) 60프레임 전부에서 재현 확인함.
+#
+# H : 55 ~ 110
+# S : 20 ~ 255 (이 대역 픽셀은 채도가 낮다 — S로는 못 거른다)
+# V : 210 ~ 255
 
 GREEN_LOW = np.array(
-    [51, 141, 197],
+    [55, 20, 210],
     dtype=np.uint8
 )
 
 GREEN_HIGH = np.array(
-    [70, 255, 255],
+    [110, 255, 255],
     dtype=np.uint8
 )
 
@@ -83,21 +104,28 @@ GREEN_HIGH = np.array(
 # ============================================================
 # Pixel Threshold
 #
-# 현재는 임시값.
-# 실제 픽셀 수 보고 조정하면 됨.
+# GREEN: 20260826_121721 4:00-4:12 실측 — 좁은 ROI 박스 안이라 신호가 원래
+# 작다(초록 확정 구간 중앙값 116px, 가장 약한 프레임 0~9px). 기존 50은 그
+# 약한 프레임들을 놓친다. 10으로 낮췄다 — 같은 구간에서 빨강은 전부 0px 라
+# 여유는 충분하다.
 # ============================================================
 
 RED_PIXEL_THRESHOLD = 50
-GREEN_PIXEL_THRESHOLD = 50
+GREEN_PIXEL_THRESHOLD = 10
 
 
 # ============================================================
 # GREEN Confirm
 #
-# GREEN 3프레임 연속 검출 시 출발
+# GREEN 최초 1프레임 검출 시 즉시 출발
 # ============================================================
 
-GREEN_CONFIRM_FRAMES = 3
+GREEN_CONFIRM_FRAMES = 1
+
+# GREEN 확정 후에는 카메라 연산을 즉시 중단하고, True만 5초 동안
+# 기존 카메라 주기와 같은 15 Hz로 발행한 뒤 노드를 종료한다.
+GREEN_FLAG_PUBLISH_DURATION_SEC = 5.0
+GREEN_FLAG_PUBLISH_PERIOD_SEC = 1.0 / 15.0
 
 
 # ============================================================
@@ -109,6 +137,15 @@ class TrafficLightDetector(Node):
     def __init__(self):
 
         super().__init__("traffic_light_detector")
+
+        # ROI 를 파라미터로 연다. 기본값은 안승현의 현재 박스와 같다.
+        # 실차에서는 출발 위치와 신호등 위치가 고정이라 이 창 하나로 충분하지만,
+        # 그 위치가 카메라 화각 안 어디에 오는지는 그날 재봐야 한다.
+        #   ros2 run amet_perception traffic_light_node --ros-args -p roi_x0:=330 -p roi_y0:=60 -p roi_x1:=480 -p roi_y1:=210
+        self._roi_x0 = int(self.declare_parameter("roi_x0", ROI_X0).value)
+        self._roi_y0 = int(self.declare_parameter("roi_y0", ROI_Y0).value)
+        self._roi_x1 = int(self.declare_parameter("roi_x1", ROI_X1).value)
+        self._roi_y1 = int(self.declare_parameter("roi_y1", ROI_Y1).value)
 
         # GREEN 연속 검출 횟수
         self.green_count = 0
@@ -124,6 +161,10 @@ class TrafficLightDetector(Node):
 
         # delay를 한 번만 출력하기 위한 변수
         self.delay_printed = False
+
+        # GREEN 확정 후 True만 발행하는 경량 타이머
+        self.green_publish_deadline = None
+        self.green_publish_timer = None
 
 
         # ----------------------------------------------------
@@ -145,11 +186,77 @@ class TrafficLightDetector(Node):
         # True  : 출발 가능
         # ----------------------------------------------------
 
+        green_flag_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
         self.green_pub = self.create_publisher(
             Bool,
             "/traffic_light/green_flag",
-            10
+            green_flag_qos
         )
+        # 판제가 늦게 시작해도 현재 출발 상태를 즉시 받을 수 있게
+        # transient-local 표본으로 저장한다.
+        self.green_pub.publish(Bool(data=False))
+
+
+    def publish_green_true(self):
+
+        flag_msg = Bool()
+        flag_msg.data = True
+        self.green_pub.publish(flag_msg)
+
+
+    def start_green_flag_broadcast(self):
+        """Stop camera work, publish True for five seconds, then exit."""
+
+        if self.green_publish_timer is not None:
+            return
+
+        now = time.perf_counter()
+        self.green_publish_deadline = (
+            now + GREEN_FLAG_PUBLISH_DURATION_SEC
+        )
+
+        # 확정된 첫 프레임에서 기다리지 않고 즉시 True를 한 번 보낸다.
+        self.publish_green_true()
+
+        # 이후에는 카메라 메시지 자체를 받지 않으므로 JPEG 디코딩, HSV,
+        # 픽셀 계수 및 디버그 시각화 연산이 모두 중단된다.
+        if self.camera_sub is not None:
+            self.destroy_subscription(self.camera_sub)
+            self.camera_sub = None
+
+        self.green_publish_timer = self.create_timer(
+            GREEN_FLAG_PUBLISH_PERIOD_SEC,
+            self.green_flag_timer_callback
+        )
+
+
+    def green_flag_timer_callback(self):
+
+        if (
+            self.green_publish_deadline is not None
+            and time.perf_counter() < self.green_publish_deadline
+        ):
+            self.publish_green_true()
+            return
+
+        timer = self.green_publish_timer
+        self.green_publish_timer = None
+        if timer is not None:
+            timer.cancel()
+            self.destroy_timer(timer)
+
+        self.get_logger().info(
+            "GREEN flag published for 5 seconds; shutting down"
+        )
+
+        # 노드 프로세스까지 종료해 이후 CPU 자원 사용을 없앤다.
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
     # ========================================================
@@ -166,12 +273,6 @@ class TrafficLightDetector(Node):
         # ====================================================
 
         if self.green_flag:
-
-            flag_msg = Bool()
-            flag_msg.data = True
-
-            self.green_pub.publish(flag_msg)
-
             return
 
 
@@ -200,20 +301,17 @@ class TrafficLightDetector(Node):
         # ROI Check
         # ====================================================
 
-        if width <= ROI_X_START:
+        if width <= self._roi_x0 or height <= self._roi_y0:
             return
 
 
         # ====================================================
-        # ROI
-        #
-        # x = 0 ~ 299 제거
-        # x = 300 ~ 끝 사용
+        # ROI — 안승현의 박스와 같은 창(x0,y0)-(x1,y1)
         # ====================================================
 
         roi = frame[
-            :,
-            ROI_X_START:width
+            self._roi_y0:self._roi_y1,
+            self._roi_x0:self._roi_x1
         ]
 
 
@@ -295,8 +393,7 @@ class TrafficLightDetector(Node):
         #
         # RED를 먼저 볼 필요 없음.
         #
-        # 처음부터 GREEN이어도
-        # 3프레임 연속이면 FLAG=True
+        # 처음 GREEN이 검출된 프레임에 바로 FLAG=True
         # ====================================================
 
         if state == "GREEN":
@@ -336,6 +433,23 @@ class TrafficLightDetector(Node):
                     time.perf_counter()
                     - self.first_green_time
                 )
+
+            print(
+                f"\rRED={red_pixels:5d} | "
+                f"GREEN={green_pixels:5d} | "
+                f"FLAG=True"
+            )
+
+            if self.flag_delay is not None:
+                print(
+                    f"GREEN FLAG DELAY: "
+                    f"{self.flag_delay:.4f} sec "
+                    f"({self.flag_delay * 1000:.1f} ms)"
+                )
+                self.delay_printed = True
+
+            self.start_green_flag_broadcast()
+            return
 
 
         # ====================================================
@@ -397,11 +511,11 @@ class TrafficLightDetector(Node):
         debug = frame.copy()
 
 
-        # ROI 시작 위치 표시
-        cv2.line(
+        # ROI 박스 표시
+        cv2.rectangle(
             debug,
-            (ROI_X_START, 0),
-            (ROI_X_START, height - 1),
+            (self._roi_x0, self._roi_y0),
+            (self._roi_x1, self._roi_y1),
             (255, 255, 255),
             2
         )
@@ -463,7 +577,9 @@ def main(args=None):
 
         node.destroy_node()
 
-        rclpy.shutdown()
+        if rclpy.ok():
+
+            rclpy.shutdown()
 
         cv2.destroyAllWindows()
 

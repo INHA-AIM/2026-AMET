@@ -1,24 +1,82 @@
 # AMET 자율주행 스택
 
-AMET는 자율주행 모빌리티 엑스포 대회를 위한 ROS 2 Jazzy 워크스페이스입니다.
-대회 환경과 연결되는 외부 인터페이스는 안정적으로 유지하고, 인지·판단·제어 구현은
-각 파트가 독립적으로 발전시킬 수 있도록 구성합니다.
+2026 AMET 대회가 끝난 뒤 실차 코드를 기준으로 정리한 ROS 2 Jazzy 워크스페이스입니다.
+현재 실행과 개발은 `main`에서 시작하세요. 로봇은 반납했고 주최 측 시뮬레이터 서비스는
+종료됐습니다. 가상 센서로 입출력과 정지를 시험하거나, 별도로 보관한 bag으로
+경로 선택과 제어 출력을 재현할 수 있습니다.
+
+## 대회 당시 코드 찾기
+
+| 참고할 내용 | 보존 태그 | 커밋 |
+|---|---|---|
+| 대회 후 정리한 실차 코드 | `archive/amet-2026/race-seunghyun` | `e902af5` |
+| 주최 측 시뮬레이터용 이전 main | `archive/amet-2026/main` | `eff4550` |
+| 정리 전 원격 race_yuntae | `archive/amet-2026/race_yuntae` | `d02fa60` |
+
+다른 실험도 `archive/amet-2026/<원래 브랜치명>`으로 찾을 수 있습니다.
+보존 태그는 당시 코드를 기록하며, 각 실험의 성공 여부는 별도로 확인해야 합니다.
+이전 버전은 주행이 기본으로 허용될 수 있습니다. 코드를 비교하려면 다음 명령을 사용하세요.
+
+```bash
+git fetch origin --tags
+git tag --list 'archive/amet-2026/*'
+git diff --stat archive/amet-2026/race-seunghyun..main
+```
+
+[실차 인수인계](docs/race-seunghyun-handoff.md)와 [제어 구조](docs/planning-control-runbook.md)를 함께 보세요.
+
+## 로봇 없이 다시 확인하기
+
+데이터 백업을 복원한 다음 저장소 루트에서 실행합니다. Python 3.12, C++17
+컴파일러와 `rosbags`가 필요합니다. 주최 측 서비스에 연결하지 않습니다.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install rosbags==0.11.5
+./run.sh replay 20260826_094102
+./run.sh replay 20260824_083924_v15_auto_lap
+```
+
+`data/sessions.csv`에서 `planning_lane_count`가 양수인 세션을 고릅니다.
+다른 위치의 bag 디렉터리를 직접 지정하거나 `AMET_SESSION_ROOT`를 설정해도 됩니다.
+재생은 기록된 유효 주 경로와 가까운 시각의 장애물·주행 상태를 사용합니다.
+C++ 플래너와 제어기가 계산한 값은 `runs/replay/<세션>-*/commands.tsv`에 남습니다.
+첫 네 열은 프레임 번호, 경로 역할, 조향각(rad), 속도(m/s)입니다. ROS 토픽은 발행하지
+않습니다. 카메라 추론, 실차 출발 게이트, 폐루프 주행은 이 검사 범위 밖입니다.
+
+## 실행 모드
+
+| 명령 | 동작 |
+|---|---|
+| `./run.sh build` | Jazzy에서 전체 워크스페이스 빌드 |
+| `./run.sh test` | 전체 빌드·테스트와 가상 입력 중단 후 정지 검사 |
+| `./run.sh mock` | 가상 센서와 별도 명령 토픽 `/amet/mock/cmd_vel` 사용 |
+| `./run.sh sim` | 외부 PhysiCar Gazebo와 브리지 필요. 대회 서비스 종료 후 미검증 |
+| `./run.sh vehicle` | 실차 환경에서 주행 차단 상태로 실행. 카메라 자세 명령은 발행 가능 |
+| `./run.sh vehicle --enable-motion` | 실차 주행 허용. 대회 설정상 초록 신호가 없어도 40초 후 출발 가능 |
+
+실차는 반납되어 현재 코드의 물리 동작을 검증하지 못했습니다. 배포 전 모델과
+센서 보정, 정지 장치, 신호 대기 조건을 다시 검증하세요. `AMET_START_TIMEOUT=-1`은
+초록 신호까지 기다립니다. 실차 인지는 Ultralytics와 NCNN 런타임도 필요합니다.
+
+`src/amet_bringup`에서 환경을 선택하고 인지와 계획·제어 패키지는 공통으로 사용합니다.
+실차의 시맨틱 카메라 보정은 `config/system.yaml`의 15.6°, 시뮬레이션은
+`config/sim/road_sem.yaml`과 BEV 기본값 17°를 사용합니다. 카메라 자세 명령 15°와
+영상 투영에 쓰는 유효각은 구분합니다. 구형 실차 CV 경로는 기존 21°를 유지합니다.
 
 ## 아키텍처
 
 ```text
-/camera/image_raw/compressed
-            |
-            v
-amet_perception -> /amet/perception/planning_lane
-                              |
-             /odom + /obstacles
-                              v
-                  amet_planning_control -> /cmd_vel
+카메라 -> amet_perception -> /amet/perception/planning_lane
+                                      |
+/odom --------------------------------+
+                                      v
+                       amet_planning_control -> /cmd_vel
 ```
 
-주최 측 공식 제어 토픽인 `/cmd_vel`은 `amet_planning_control`만 발행합니다. 시뮬레이터와
-실차 프로필을 포함한 모든 환경에서 차량 동작은 기본적으로 비활성화되어 있습니다.
+실차 명령 토픽은 `/cmd_vel`입니다. 기본 실행은 주행을 차단합니다.
+기존 대회 방식인 `source ./run.sh`는 환경변수를 읽습니다.
+[당시 실행 기록](docs/vehicle-run-commands.md)의 주행 허용 예제에 유의하세요.
 
 ## Docker로 빠르게 시작하기
 
@@ -59,7 +117,7 @@ ROS_DOMAIN_ID=42 ros2 launch amet_bringup amet.launch.py enable_motion:=false
 `enable_motion:=false`를 유지합니다.
 
 ```bash
-AMET_PROFILE=sim AMET_ENABLE_MOTION=false ./run.sh
+./run.sh sim
 ```
 
 ## 카메라 데이터 수집
@@ -159,15 +217,10 @@ python3 tools/perception/dataset/generate_labels.py <세션 디렉터리>
 `z` 를 물체 중심으로 가정(콘은 실측 확인, 다른 물체는 다를 수 있음). 투영 좌표계 변환
 자체는 `tools/perception/dataset/test_camera_projection.py` 로 유닛 테스트돼 있다.
 
-## 팀 개발 절차
+## 설계 문서와 대회 당시 기록
 
-인지 파트의 역할 분담, 데이터 관리, 라벨링, 디렉터리 구성 및 모델 비교 기준은
-[인지 파트 개발 지침](docs/perception-workflow.md)에 정리되어 있습니다. 주최 측에서
-제공한 Codespace에는 팀 저장소를 클론하여 시뮬레이터 검증을 진행할 수 있습니다.
-대회 전에는 작은 수정도 Codespace에서 바로 반영할 수 있지만, 검증 후 즉시 커밋하고
-push하여 Codespace에만 존재하는 변경 사항을 남기지 않습니다.
-
-팀 개발 및 배포 규칙은 다음 문서를 참고합니다.
+아래 문서에는 대회 당시의 Codespace, 실차 환경과 실험 절차가 포함돼 있습니다.
+현재 실행 명령과 주행 허용 조건은 이 README의 실행 모드를 기준으로 확인하세요.
 
 - [아키텍처](docs/architecture.md)
 - [인터페이스](docs/interfaces.md)
@@ -176,6 +229,8 @@ push하여 Codespace에만 존재하는 변경 사항을 남기지 않습니다.
 - [인지 학습 파이프라인 입문](docs/perception-primer.md) — 학습 모델이 처음이라면
 - [S2 수집 실증 runbook](docs/perception-s2-runbook.md) — 시뮬에서 처음 돌릴 때
 - [Binary Road Sem runbook](docs/perception-road-sem-runbook.md) — 자동라벨·학습·shadow·sim2real
+- [race-seunghyun final handoff](docs/race-seunghyun-handoff.md) — 최종 실차 코드·검증·rollback 요약
+- [Planning/control runbook](docs/planning-control-runbook.md) — PP·회피·속도계획·실차 시험 절차
 - [시뮬레이터 및 실차 운영 지침](docs/operations.md)
 
 ## 차선 검출 코드
@@ -190,28 +245,8 @@ source ~/physicar_ws/install/setup.bash
 
 python3 -m amet_perception.opencv.bev
 
-## 인지 중심선 추종 코드
+## 전역 경로 추종 코드
 
-`amet_perception`은 카메라 결과를 차량 좌표계의 `PlanningLaneResult.path`로
-발행합니다. `amet_planning_control`은 `/amet/perception/planning_lane`을
-구독해 평상시에는 해당 중심선을 직접 추종하고, LiDAR 장애물이 활성화될 때만
-같은 중심선에서 로컬 후보 경로를 샘플링합니다. 시뮬레이터 map pose나
-`route.json` 전역 경로는 제어 입력으로 사용하지 않습니다.
-
-GT에서 구현한 모드별 속도·LD, 장거리 장애물 미리보기, 후보 경로 전환 안정화,
-실제 LD waypoint 및 디버그 마커 발행은 동일하게 유지됩니다. 기준 중심선은
-`/amet/planning/debug_markers`의 `01_reference_perception` 마커로 확인할 수
-있습니다.
-
-주행 파라미터는 `config/system.yaml`의 `driving_modes`에서 모드별로 조정합니다.
-전방 `driving_mode_selection.preview_distance_m` 구간의 최대 헤딩 변화가 10도
-이상 `corner_min_angle_deg` 미만이면 `s_curve(1)`입니다. 코너 기준 이상에서는
-좌회전을 `corner(2)`, 우회전을 `r_corner(4)`로 처리합니다. 10도 미만은
-`straight(0)`이며, LiDAR 장애물이 활성 영역에 들어오면 `obstacle(3)`이
-우선합니다.
-각 모드는 독립적인 `speed_mps`와 `lookahead_m`를 사용합니다.
-
-```bash
 source /opt/ros/jazzy/setup.bash
 
 colcon build --symlink-install \
@@ -223,4 +258,3 @@ source ~/physicar_ws/install/setup.bash
 ros2 run amet_planning_control control_node \
  --ros-args \
  --params-file config/system.yaml
-```

@@ -1,5 +1,6 @@
 #include "amet_lidar_perception/obstacle_detector.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -10,11 +11,12 @@ namespace amet_lidar_perception
 
 std::vector<std::vector<Point2D>> FilterObstacleCandidates(
   const std::vector<std::vector<Point2D>> & clusters,
-  double diameter_min, double diameter_max, std::size_t min_cluster_points)
+  double diameter_min, double diameter_max, std::size_t min_cluster_points,
+  std::size_t max_cluster_points)
 {
   std::vector<std::vector<Point2D>> candidates;
   for (const auto & cluster : clusters) {
-    if (cluster.size() < min_cluster_points) {
+    if (cluster.size() < min_cluster_points || cluster.size() > max_cluster_points) {
       continue;
     }
     const double width = ClusterWidth(cluster);
@@ -25,33 +27,14 @@ std::vector<std::vector<Point2D>> FilterObstacleCandidates(
   return candidates;
 }
 
-std::vector<std::vector<Point2D>> FilterCandidatesByCenterRange(
-  const std::vector<std::vector<Point2D>> & candidates,
-  const Point2D & lidar_origin, double physical_radius,
-  double max_center_range)
-{
-  std::vector<std::vector<Point2D>> in_range;
-  for (const auto & candidate : candidates) {
-    const auto center = EstimateClusterCenter(candidate, lidar_origin, physical_radius);
-    const double distance = std::hypot(
-      center.x - lidar_origin.x, center.y - lidar_origin.y);
-    if (distance <= max_center_range) {
-      in_range.push_back(candidate);
-    }
-  }
-  return in_range;
-}
-
 std::vector<DetectedObstacle> DetectObstacles(
   const std::vector<std::vector<Point2D>> & clusters,
   const Point2D & lidar_origin, double physical_radius, double safety_radius,
   double diameter_min, double diameter_max, std::size_t min_cluster_points,
-  double max_center_range)
+  std::size_t max_cluster_points)
 {
-  const auto width_candidates = FilterObstacleCandidates(
-    clusters, diameter_min, diameter_max, min_cluster_points);
-  const auto candidates = FilterCandidatesByCenterRange(
-    width_candidates, lidar_origin, physical_radius, max_center_range);
+  const auto candidates = FilterObstacleCandidates(
+    clusters, diameter_min, diameter_max, min_cluster_points, max_cluster_points);
   std::vector<DetectedObstacle> obstacles;
   obstacles.reserve(candidates.size());
   for (const auto & candidate : candidates) {
@@ -59,6 +42,37 @@ std::vector<DetectedObstacle> DetectObstacles(
     obstacles.push_back(DetectedObstacle{center.x, center.y, safety_radius});
   }
   return obstacles;
+}
+
+std::vector<DetectedObstacle> FilterByCameraConfirmation(
+  const std::vector<DetectedObstacle> & lidar_obstacles,
+  const std::vector<DetectedObstacle> & camera_obstacles,
+  double match_distance)
+{
+  std::vector<bool> camera_used(camera_obstacles.size(), false);
+  std::vector<DetectedObstacle> confirmed;
+  confirmed.reserve(std::min(lidar_obstacles.size(), camera_obstacles.size()));
+
+  for (const auto & lidar : lidar_obstacles) {
+    std::size_t best_index = camera_obstacles.size();
+    double best_distance = match_distance;
+    for (std::size_t i = 0; i < camera_obstacles.size(); ++i) {
+      if (camera_used[i]) {
+        continue;
+      }
+      const double distance = std::hypot(
+        lidar.x - camera_obstacles[i].x, lidar.y - camera_obstacles[i].y);
+      if (distance <= best_distance) {
+        best_distance = distance;
+        best_index = i;
+      }
+    }
+    if (best_index < camera_obstacles.size()) {
+      camera_used[best_index] = true;
+      confirmed.push_back(lidar);
+    }
+  }
+  return confirmed;
 }
 
 std::vector<HeldObstacle> UpdateHold(

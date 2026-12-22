@@ -10,3 +10,7 @@ test_data/*
 !test_data/README.md
 __pycache__
 *.pyc
+data/
+runs/
+.pytest_cache/
+*.pt

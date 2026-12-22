@@ -8,6 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
       libgl1 \
       python3-colcon-common-extensions \
+      # OpenCV **C++ 개발 헤더**. python3-opencv 는 파이썬 바인딩만 준다.
+      # amet_traffic_light / amet_yellow_centerline 의 CMakeLists 가
+      # find_package(OpenCV REQUIRED ...) 를 하므로 이게 없으면 CI 가
+      # "FindOpenCV.cmake 를 못 찾는다" 로 죽는다.
+      libopencv-dev \
       python3-opencv \
       python3-pip \
       python3-pytest \
@@ -24,8 +29,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       sudo \
     && rm -rf /var/lib/apt/lists/*
 
-# 한 번은 pytest 는 있는데 cv2 가 없는 이미지가 남아, 위 목록을 고쳤는데도 인지
-# 테스트가 죽은 적이 있다. 빌드가 스스로 파이썬 바인딩을 증명하게 한다.
 RUN python3 -c "import cv2; print('OpenCV Python', cv2.__version__)"
 
 RUN python3 -m venv --system-site-packages /opt/amet-ml \
