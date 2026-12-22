@@ -3,8 +3,10 @@
 검출 모델은 **쓰지 않는다.** 콘 회피는 LiDAR 가 맡고, 신호등은 출발 위치와 등 위치가
 고정이라 **고정 ROI** 로 본다. 카메라 연산은 road 하나에 몰아준다.
 
-브랜치는 `race` 다. 모델은 `models/road_segmentation/v3_binary/best_ncnn_model` 에
-들어 있으므로 `git pull` 만 하면 된다.
+이 문서는 당시 실험 기록이다. 정리 전 `race`의 마지막 상태는
+`archive/amet-2026/race`에서 확인할 수 있다. 모델 위치는
+`models/road_segmentation/v3_binary/best_ncnn_model`이다.
+이전 버전은 주행이 기본 허용될 수 있다. 현재 사용법은 [README](../README.md)를 따른다.
 
 ---
 
@@ -13,7 +15,9 @@
 이후 항목 대부분이 이 bag 을 입력으로 쓴다. **차량 시간이 가장 비싼 자원이다.**
 
 ```bash
-cd ~/2026-AMET && git checkout race && git pull
+cd ~/2026-AMET
+git fetch origin --tags
+git switch --detach archive/amet-2026/race
 colcon build --symlink-install && source install/setup.bash
 ./tools/perception/vehicle_logging/record_vehicle_session.sh
 ```

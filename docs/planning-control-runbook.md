@@ -1,6 +1,6 @@
 # Planning and control runbook
 
-이 문서는 `race-seunghyun` 실차 프로필의 현재 동작을 설명한다. 과거의 9/11개
+이 문서는 `archive/amet-2026/race-seunghyun`에서 이어진 `main`의 실차 프로필을 설명한다. 과거의 9/11개
 횡오프셋 후보, 별도 `amet_control`, PP shadow, planning debug marker는 더 이상
 실행 경로에 없다. 메시지 필드와 좌표계의 상세 계약은 [interfaces.md](interfaces.md)를
 따른다.
@@ -78,15 +78,18 @@ planning에서 중복 가산하지 않는다.
 한 번도 정상 경로를 얻지 못했으면 저속 직진한다. 정지는 출발 전 또는
 `enable_motion=false`일 때만 의도된 동작이다.
 
-## Build and run on the competition robot
+## 대회 로봇의 실행 환경
+
+로봇 반납 후에는 아래 절차를 실차에서 검증하지 못했다. 기록을 재생하려면
+[오프라인 재생 안내](../README.md#로봇-없이-다시-확인하기)를 따른다.
 
 대회 진입점 `/home/physicar/physicar_ws/run.sh`는 팀 저장소의 스크립트를 명시적으로
 source하는 얇은 wrapper다. 실제 설정과 launch 로직은 `2026-AMET/run.sh`에만 둔다.
 
 ```bash
 cd /home/physicar/physicar_ws/2026-AMET
-git switch race-seunghyun
-git pull
+git switch main
+git pull --ff-only origin main
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 ```

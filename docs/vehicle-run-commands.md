@@ -34,16 +34,16 @@ AMET_ENABLE_MOTION=true source ./run.sh
 운영자의 터미널을 통째로 닫았다.
 
 
-실차는 `merge_logic` 상태다. 내 스택을 시험하려면 **브랜치를 바꿔 빌드**해야 한다.
-아래 순서를 위에서부터 따른다 — 앞이 안 되면 뒤는 의미가 없다.
+## 0. 당시 실험 코드 확인과 빌드
 
-## 0. 브랜치 전환과 빌드
+정리 전 원격 `race_yuntae`의 마지막 상태를 확인하는 절차다. 대회 후 실차 완성본은
+`archive/amet-2026/race-seunghyun`에서 확인한다. 예전 태그에서는 주행이 기본으로
+활성화될 수 있다. 아래 명령은 작업 내역이 없는 별도 복제본을 기준으로 한다.
 
 ```bash
 cd ~/2026-AMET
-git stash -u                      # merge_logic 쪽 미커밋이 있으면 보관
-git fetch origin --prune
-git checkout race_yuntae && git pull --rebase origin race_yuntae
+git fetch origin --tags
+git switch --detach archive/amet-2026/race_yuntae
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 source install/setup.bash
@@ -58,7 +58,8 @@ source install/setup.bash
 디렉터리가 섞인 것**이다(`--symlink-install` 과 일반 빌드를 오갔을 때).
 `rm -rf build install log` 후 다시 빌드하면 낫는다.
 
-**돌아갈 때**는 `git checkout merge_logic && colcon build --symlink-install` 이다.
+당시 비교 대상은 `archive/amet-2026/merge_logic`이다. 현재 버전으로 돌아갈 때는
+`git switch main`을 실행한 뒤 다시 빌드한다.
 
 ## 1. 녹화는 항상 같이 돈다
 

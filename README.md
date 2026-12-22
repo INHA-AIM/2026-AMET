@@ -1,10 +1,29 @@
 # AMET 자율주행 스택
 
-2026 AMET 종료 후 정리한 ROS 2 Jazzy 워크스페이스입니다. 실차 기준은
-`race-seunghyun`의 `e902af5`입니다. 이전 시뮬레이션용 main은
-`archive/amet-2026/main`, 실차 원본은 `archive/amet-2026/race-seunghyun`에서
-확인할 수 있습니다. [실차 인수인계](docs/race-seunghyun-handoff.md)와
-[제어 구조](docs/planning-control-runbook.md)를 함께 보세요.
+2026 AMET 대회가 끝난 뒤 실차 코드를 기준으로 정리한 ROS 2 Jazzy 워크스페이스입니다.
+현재 실행과 개발은 `main`에서 시작하세요. 로봇은 반납했고 주최 측 시뮬레이터 서비스는
+종료됐습니다. 가상 센서로 입출력과 정지를 시험하거나, 별도로 보관한 bag으로
+경로 선택과 제어 출력을 재현할 수 있습니다.
+
+## 대회 당시 코드 찾기
+
+| 참고할 내용 | 보존 태그 | 커밋 |
+|---|---|---|
+| 대회 후 정리한 실차 코드 | `archive/amet-2026/race-seunghyun` | `e902af5` |
+| 주최 측 시뮬레이터용 이전 main | `archive/amet-2026/main` | `eff4550` |
+| 정리 전 원격 race_yuntae | `archive/amet-2026/race_yuntae` | `d02fa60` |
+
+다른 실험도 `archive/amet-2026/<원래 브랜치명>`으로 찾을 수 있습니다.
+보존 태그는 당시 코드를 기록하며, 각 실험의 성공 여부는 별도로 확인해야 합니다.
+이전 버전은 주행이 기본으로 허용될 수 있습니다. 코드를 비교하려면 다음 명령을 사용하세요.
+
+```bash
+git fetch origin --tags
+git tag --list 'archive/amet-2026/*'
+git diff --stat archive/amet-2026/race-seunghyun..main
+```
+
+[실차 인수인계](docs/race-seunghyun-handoff.md)와 [제어 구조](docs/planning-control-runbook.md)를 함께 보세요.
 
 ## 로봇 없이 다시 확인하기
 
@@ -198,15 +217,10 @@ python3 tools/perception/dataset/generate_labels.py <세션 디렉터리>
 `z` 를 물체 중심으로 가정(콘은 실측 확인, 다른 물체는 다를 수 있음). 투영 좌표계 변환
 자체는 `tools/perception/dataset/test_camera_projection.py` 로 유닛 테스트돼 있다.
 
-## 팀 개발 절차
+## 설계 문서와 대회 당시 기록
 
-인지 파트의 역할 분담, 데이터 관리, 라벨링, 디렉터리 구성 및 모델 비교 기준은
-[인지 파트 개발 지침](docs/perception-workflow.md)에 정리되어 있습니다. 주최 측에서
-제공한 Codespace에는 팀 저장소를 클론하여 시뮬레이터 검증을 진행할 수 있습니다.
-대회 전에는 작은 수정도 Codespace에서 바로 반영할 수 있지만, 검증 후 즉시 커밋하고
-push하여 Codespace에만 존재하는 변경 사항을 남기지 않습니다.
-
-팀 개발 및 배포 규칙은 다음 문서를 참고합니다.
+아래 문서에는 대회 당시의 Codespace, 실차 환경과 실험 절차가 포함돼 있습니다.
+현재 실행 명령과 주행 허용 조건은 이 README의 실행 모드를 기준으로 확인하세요.
 
 - [아키텍처](docs/architecture.md)
 - [인터페이스](docs/interfaces.md)

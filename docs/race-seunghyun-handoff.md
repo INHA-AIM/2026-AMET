@@ -1,11 +1,12 @@
 # race-seunghyun final handoff
 
-## Branch decision
+## 실차 코드 이력
 
-`race_yuntae`에서 실차 bag으로 검증한 최종 인지·계획·제어 상태를
-`race-seunghyun`의 기준으로 사용한다. 기존 `race-seunghyun` 포인터는
-`backup/race-seunghyun-before-final-20260830`에 보존한다. 기존 브랜치의 검증되지
-않은 후보 구현을 부분 merge하지 않고, 검증한 소스 트리를 그대로 옮긴다.
+이 문서는 대회 후 정리한 실차 버전의 기록이다. 당시 로컬 `race_yuntae`의
+`fdd6e14`를 바탕으로 작업한 실차 기준점은 `archive/amet-2026/race-seunghyun`
+(`e902af5`)이다. 원격 `race_yuntae`의 보존 태그는 그보다 앞선 `d02fa60`을 가리킨다.
+정리 전 `race-seunghyun`의 커밋은 `a2f0347`이다.
+현재 진입점과 주행 차단 기본값은 [README](../README.md)를 따른다.
 
 ## What is active
 
